@@ -743,7 +743,7 @@ impl<'a, P: LlmProvider> ChannelRecapPipeline<'a, P> {
     ) -> Result<(), ChannelRecapPipelineError> {
         let result_value = serde_json::to_value(result)?;
         let result_bytes = serde_json::to_vec(&result_value)?;
-        let result_digest_hex = format!("{:x}", Sha256::digest(result_bytes));
+        let result_digest_hex = hex::encode(Sha256::digest(result_bytes));
         let coverage = serde_json::to_value(result.coverage)?;
         let mut transaction = self
             .database

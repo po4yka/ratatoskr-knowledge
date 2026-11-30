@@ -283,7 +283,7 @@ fn captured_at(captured_at: &str) -> Result<SocialSourceSnapshot, Box<dyn std::e
     Ok(snapshot)
 }
 
-async fn count(database: &TestDatabase, sql: &str) -> Result<i64, sqlx::Error> {
+async fn count(database: &TestDatabase, sql: &'static str) -> Result<i64, sqlx::Error> {
     sqlx::query_scalar(sql)
         .fetch_one(database.database.pool())
         .await
@@ -297,11 +297,13 @@ async fn assert_derived_state_removed(
 ) -> Result<(), sqlx::Error> {
     for table in ["source_refs", "search_documents", "embedding_chunks"] {
         let sql = format!("select count(*) from knowledge.{table} where source_ref_id = $1");
-        let gone: i64 = sqlx::query_scalar(&sql)
+        // The SQL text is fixed text plus a table name or value that the test chose; no runtime input.
+        let gone: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(sql.as_str()))
             .bind(removed)
             .fetch_one(database.database.pool())
             .await?;
-        let remaining: i64 = sqlx::query_scalar(&sql)
+        // The SQL text is fixed text plus a table name or value that the test chose; no runtime input.
+        let remaining: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(sql.as_str()))
             .bind(kept)
             .fetch_one(database.database.pool())
             .await?;
@@ -722,15 +724,17 @@ async fn user_requested_archive_tombstone_is_deduplicated_and_scoped()
         "search_documents",
         "embedding_chunks",
     ] {
-        let target_count: i64 = sqlx::query_scalar(&format!(
+        // The SQL text is fixed text plus a table name or value that the test chose; no runtime input.
+        let target_count: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
             "select count(*) from knowledge.{table} where source_ref_id = $1"
-        ))
+        )))
         .bind(target)
         .fetch_one(database.database.pool())
         .await?;
-        let sibling_count: i64 = sqlx::query_scalar(&format!(
+        // The SQL text is fixed text plus a table name or value that the test chose; no runtime input.
+        let sibling_count: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
             "select count(*) from knowledge.{table} where source_ref_id = $1"
-        ))
+        )))
         .bind(sibling)
         .fetch_one(database.database.pool())
         .await?;

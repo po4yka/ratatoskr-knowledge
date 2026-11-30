@@ -58,7 +58,7 @@ pub(crate) async fn delete_recap_state(
 
 async fn delete_table(
     transaction: &mut sqlx::Transaction<'_, sqlx::Postgres>,
-    table: &str,
+    table: &'static str,
     tenant_ref: &str,
 ) -> Result<u64, DeletionError> {
     let sql = match table {
@@ -72,7 +72,8 @@ async fn delete_table(
              )"
         ),
     };
-    sqlx::query(&sql)
+    // The table name is a `&'static str` from `DELETION_ORDER`.
+    sqlx::query(sqlx::AssertSqlSafe(sql))
         .bind(tenant_ref)
         .execute(&mut **transaction)
         .await

@@ -36,7 +36,7 @@ async fn exists(root: &Path, hex: &str) -> bool {
 }
 
 fn sha_hex(value: &str) -> String {
-    format!("{:x}", Sha256::digest(value.as_bytes()))
+    hex::encode(Sha256::digest(value.as_bytes()))
 }
 
 fn content_digest(hex: &str) -> Result<ContentDigest, ratatoskr_identifiers::IdentifierError> {
@@ -442,7 +442,8 @@ async fn recap_rows(
             ),
         };
         counts.push(
-            sqlx::query_scalar(&sql)
+            // The SQL text is fixed text plus a table name or value that the test chose; no runtime input.
+            sqlx::query_scalar(sqlx::AssertSqlSafe(sql.as_str()))
                 .bind(owner)
                 .fetch_one(database.database.pool())
                 .await?,

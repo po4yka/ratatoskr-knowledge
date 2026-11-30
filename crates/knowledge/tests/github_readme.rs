@@ -21,7 +21,7 @@ fn reference(bytes: &[u8]) -> Result<BlobRef, Box<dyn std::error::Error>> {
         owner_service: BlobOwner::parse("ratatoskr-github")?,
         digest: ContentDigest {
             algorithm: DigestAlgorithm::Sha256,
-            hex: DigestHex::parse(&format!("{:x}", Sha256::digest(bytes)))?,
+            hex: DigestHex::parse(&hex::encode(Sha256::digest(bytes)))?,
         },
         media_type: MediaType::parse("text/markdown")?,
         length_bytes: u64::try_from(bytes.len())?,

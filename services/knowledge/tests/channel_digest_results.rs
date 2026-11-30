@@ -185,7 +185,7 @@ async fn seed_completed_recap(
         "coverage": {"selected_count": 1, "included_count": 1, "omitted_count": 0, "channel_count": 1},
         "warnings": []
     });
-    let digest = format!("{:x}", Sha256::digest(serde_json::to_vec(&recap)?));
+    let digest = hex::encode(Sha256::digest(serde_json::to_vec(&recap)?));
     let coverage = recap.get("coverage").ok_or("recap coverage is missing")?;
     sqlx::query(
         "insert into knowledge.channel_recap_results

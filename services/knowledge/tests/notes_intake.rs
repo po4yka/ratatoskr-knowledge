@@ -473,11 +473,12 @@ async fn redelivery_after_a_missed_removal_removes_the_file() -> TestResult {
     // What a removal that committed between the claim and the persisted analysis leaves, when the
     // worker then dies before its check: the connection is removed, the guard row is gone and the
     // analysis stays.
-    sqlx::raw_sql(&format!(
+    // Fixed text plus the test's `OWNER` and `CONNECTION` constants.
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
         "insert into knowledge.notes_disconnections (tenant_ref, connection_id)
          values ('{OWNER}', '{CONNECTION}');
          delete from knowledge.notes_files;"
-    ))
+    )))
     .execute(setup.database.database.pool())
     .await?;
     setup

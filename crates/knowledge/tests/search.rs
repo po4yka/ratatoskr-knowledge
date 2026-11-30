@@ -518,7 +518,7 @@ async fn insert_fixture_chunk(
     let chunk_text = format!("{}\n\n{}", doc.title, doc.lead);
     let mut hasher = sha2::Sha256::new();
     hasher.update(chunk_text.as_bytes());
-    let digest_hex = format!("{:x}", hasher.finalize());
+    let digest_hex = hex::encode(hasher.finalize());
     sqlx::query(
         "insert into knowledge.embedding_chunks (
              embedding_chunk_id, source_ref_id, output_id, tenant_ref,

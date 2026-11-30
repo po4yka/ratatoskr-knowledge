@@ -212,7 +212,7 @@ pub async fn read_note_blob(
         .await
         .map_err(|_| NoteBlobError::Unavailable)?;
     if u64::try_from(bytes.len()).ok() != Some(blob.length_bytes)
-        || format!("{:x}", Sha256::digest(&bytes)) != hex
+        || hex::encode(Sha256::digest(&bytes)) != hex
     {
         return Err(NoteBlobError::Unavailable);
     }

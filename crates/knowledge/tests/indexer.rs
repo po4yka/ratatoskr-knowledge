@@ -28,7 +28,7 @@ fn digest_of(text: &str) -> String {
     use sha2::Digest as _;
     let mut hasher = sha2::Sha256::new();
     hasher.update(text.as_bytes());
-    format!("{:x}", hasher.finalize())
+    hex::encode(hasher.finalize())
 }
 
 fn fixture_vector(directions: &[(usize, f32)]) -> pgvector::Vector {

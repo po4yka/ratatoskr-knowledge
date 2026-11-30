@@ -99,7 +99,7 @@ fn article_response() -> ProviderResponse {
     }
 }
 
-async fn count(database: &TestDatabase, sql: &str) -> Result<i64, sqlx::Error> {
+async fn count(database: &TestDatabase, sql: impl sqlx::SqlSafeStr) -> Result<i64, sqlx::Error> {
     sqlx::query_scalar(sql)
         .fetch_one(database.database.pool())
         .await
@@ -259,7 +259,8 @@ async fn equal_digest_and_equal_document_id_make_one_row_run_and_search_document
         assert_eq!(
             count(
                 &database,
-                &format!("select count(*) from knowledge.{table}")
+                // The table name comes from the fixed array above.
+                sqlx::AssertSqlSafe(format!("select count(*) from knowledge.{table}"))
             )
             .await?,
             1,
@@ -292,7 +293,8 @@ async fn equal_digest_under_another_document_id_reuses_the_first_row()
         assert_eq!(
             count(
                 &database,
-                &format!("select count(*) from knowledge.{table}")
+                // The table name comes from the fixed array above.
+                sqlx::AssertSqlSafe(format!("select count(*) from knowledge.{table}"))
             )
             .await?,
             1,

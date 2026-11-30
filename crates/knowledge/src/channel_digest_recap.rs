@@ -137,7 +137,7 @@ impl DigestSourceClient {
             let path = format!("{}/", base_url.path());
             base_url.set_path(&path);
         }
-        let client = reqwest::Client::builder()
+        let client = crate::http_client::client_builder()
             .connect_timeout(settings.connect_timeout)
             .redirect(reqwest::redirect::Policy::none())
             .build()

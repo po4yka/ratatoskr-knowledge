@@ -131,7 +131,7 @@ impl Setup {
 
     /// Writes `bytes` into the notes blob root as `ratatoskr-notes` does and returns the revision.
     pub(crate) fn store_note(&self, bytes: &[u8]) -> Result<String, std::io::Error> {
-        let revision = format!("{:x}", Sha256::digest(bytes));
+        let revision = hex::encode(Sha256::digest(bytes));
         let (prefix, rest) = revision.split_at(2);
         let directory = self.notes_root.path().join("sha256").join(prefix);
         std::fs::create_dir_all(&directory)?;
@@ -186,7 +186,7 @@ impl Setup {
         self.durable(name).await
     }
 
-    pub(crate) async fn count(&self, sql: &str) -> Result<i64, sqlx::Error> {
+    pub(crate) async fn count(&self, sql: &'static str) -> Result<i64, sqlx::Error> {
         sqlx::query_scalar(sql)
             .fetch_one(self.database.database.pool())
             .await

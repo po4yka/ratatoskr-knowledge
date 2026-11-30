@@ -195,7 +195,10 @@ async fn fail_first_writes(
              for each row when ({when_state}) execute function knowledge.test_fail_first({failures})"
         ),
     ] {
-        sqlx::query(&statement).execute(pool).await?;
+        // Each statement is fixed text plus arguments that the calling test passes as literals.
+        sqlx::query(sqlx::AssertSqlSafe(statement))
+            .execute(pool)
+            .await?;
     }
     Ok(())
 }

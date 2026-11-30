@@ -24,7 +24,7 @@ static RECAP_TELEMETRY: Mutex<Vec<u8>> = Mutex::new(Vec::new());
 static RECAP_TELEMETRY_INIT: Once = Once::new();
 
 fn sha256_hex(bytes: &[u8]) -> String {
-    format!("{:x}", Sha256::digest(bytes))
+    hex::encode(Sha256::digest(bytes))
 }
 
 #[test]

@@ -193,7 +193,7 @@ pub fn prepare_channel_recap_context(
         channel_count,
         used_characters,
         estimated_tokens,
-        context_digest_hex: format!("{:x}", Sha256::digest(digest_bytes)),
+        context_digest_hex: hex::encode(Sha256::digest(digest_bytes)),
     })
 }
 

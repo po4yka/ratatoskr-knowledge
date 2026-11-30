@@ -25,7 +25,7 @@ pub(crate) struct InboxStateCounts {
 
 async fn delete_one(
     transaction: &mut sqlx::Transaction<'_, sqlx::Postgres>,
-    sql: &str,
+    sql: impl sqlx::SqlSafeStr,
     first: &str,
 ) -> Result<u64, DeletionError> {
     sqlx::query(sql)
@@ -38,7 +38,7 @@ async fn delete_one(
 
 async fn delete_two(
     transaction: &mut sqlx::Transaction<'_, sqlx::Postgres>,
-    sql: &str,
+    sql: impl sqlx::SqlSafeStr,
     first: &str,
     second: &str,
 ) -> Result<u64, DeletionError> {
@@ -53,12 +53,15 @@ async fn delete_two(
 
 async fn delete_tenant_rows(
     transaction: &mut sqlx::Transaction<'_, sqlx::Postgres>,
-    table: &str,
+    table: &'static str,
     tenant_ref: &str,
 ) -> Result<u64, DeletionError> {
     delete_one(
         transaction,
-        &format!("delete from knowledge.{table} where tenant_ref = $1"),
+        // Static text plus a fixed table name or constant; no runtime input.
+        sqlx::AssertSqlSafe(format!(
+            "delete from knowledge.{table} where tenant_ref = $1"
+        )),
         tenant_ref,
     )
     .await
@@ -135,11 +138,12 @@ async fn delete_source_state(
     .await?;
     let source_analysis_inbox = delete_two(
         transaction,
-        &format!(
+        // Static text plus a fixed table name or constant; no runtime input.
+        sqlx::AssertSqlSafe(format!(
             "delete from knowledge.source_analysis_inbox
              where tenant_ref = $1 and source_id = $2
                and subject <> '{TOMBSTONE_SUBJECT}'"
-        ),
+        )),
         tenant_ref,
         source_document_id,
     )
@@ -177,7 +181,8 @@ async fn delete_archive_state(
 ) -> Result<InboxStateCounts, DeletionError> {
     let source_analysis_heads = delete_two(
         transaction,
-        &format!(
+        // Static text plus a fixed table name or constant; no runtime input.
+        sqlx::AssertSqlSafe(format!(
             "delete from knowledge.source_analysis_heads heads
              where heads.tenant_ref = $1 and exists (
                  select 1 from knowledge.source_analysis_inbox inbox
@@ -185,18 +190,19 @@ async fn delete_archive_state(
                    and inbox.archive_id = $2
                    and inbox.subject <> '{TOMBSTONE_SUBJECT}'
              )"
-        ),
+        )),
         tenant_ref,
         ai_archive_id,
     )
     .await?;
     let source_analysis_inbox = delete_two(
         transaction,
-        &format!(
+        // Static text plus a fixed table name or constant; no runtime input.
+        sqlx::AssertSqlSafe(format!(
             "delete from knowledge.source_analysis_inbox
              where tenant_ref = $1 and archive_id = $2
                and subject <> '{TOMBSTONE_SUBJECT}'"
-        ),
+        )),
         tenant_ref,
         ai_archive_id,
     )
@@ -246,7 +252,8 @@ pub(crate) async fn inbox_state_survivors(
             source_document_id,
             ..
         } => {
-            sqlx::query_scalar(&format!(
+            // Static text plus the `TOMBSTONE_SUBJECT` constant; no runtime input.
+            sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
                 "select
                    (select count(*) from knowledge.source_analysis_heads
                     where tenant_ref = $1 and source_id = $2)
@@ -257,7 +264,7 @@ pub(crate) async fn inbox_state_survivors(
                     where tenant_ref = $1 and object_id = $2)
                  + (select count(*) from knowledge.repository_analysis_requests
                     where tenant_ref = $1 and repository_id::text = $2)"
-            ))
+            )))
             .bind(tenant_ref)
             .bind(source_document_id)
             .fetch_one(pool)
@@ -267,14 +274,15 @@ pub(crate) async fn inbox_state_survivors(
             tenant_ref,
             ai_archive_id,
         } => {
-            sqlx::query_scalar(&format!(
+            // Static text plus the `TOMBSTONE_SUBJECT` constant; no runtime input.
+            sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
                 "select
                    (select count(*) from knowledge.source_analysis_inbox
                     where tenant_ref = $1 and archive_id = $2
                       and subject <> '{TOMBSTONE_SUBJECT}')
                  + (select count(*) from knowledge.ai_archive_object_inbox
                     where tenant_ref = $1 and archive_id = $2)"
-            ))
+            )))
             .bind(tenant_ref)
             .bind(ai_archive_id)
             .fetch_one(pool)

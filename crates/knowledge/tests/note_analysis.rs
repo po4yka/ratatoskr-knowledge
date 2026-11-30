@@ -26,7 +26,7 @@ const EXCERPT: &str = "The garden plan starts in spring.";
 fn reference(bytes: &[u8]) -> Result<BlobRef, serde_json::Error> {
     serde_json::from_value(serde_json::json!({
         "owner_service": "ratatoskr-notes",
-        "digest": { "algorithm": "sha256", "hex": format!("{:x}", Sha256::digest(bytes)) },
+        "digest": { "algorithm": "sha256", "hex": hex::encode(Sha256::digest(bytes)) },
         "media_type": "text/markdown",
         "length_bytes": bytes.len(),
     }))

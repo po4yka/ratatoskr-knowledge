@@ -39,22 +39,26 @@ const COMPLETED_SUBJECT: &str = "evt.knowledge.analysis.completed.v1";
 const FAILED_SUBJECT: &str = "evt.knowledge.repository_analysis.failed.v1";
 
 /// Refuses every insert into `knowledge.<table>` until [`allow_writes`].
-async fn refuse_writes(harness: &Harness, table: &str) -> Result<(), sqlx::Error> {
-    sqlx::raw_sql(&format!(
+async fn refuse_writes(harness: &Harness, table: &'static str) -> Result<(), sqlx::Error> {
+    // The table name is a `&'static str` chosen by the test.
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
         "create function knowledge.refuse_{table}() returns trigger language plpgsql as $$
          begin raise exception '{table} is refused for this test'; end $$;
          create trigger refuse_{table} before insert on knowledge.{table}
              for each row execute function knowledge.refuse_{table}();"
-    ))
+    )))
     .execute(harness.database.database.pool())
     .await?;
     Ok(())
 }
 
-async fn allow_writes(harness: &Harness, table: &str) -> Result<(), sqlx::Error> {
-    sqlx::raw_sql(&format!("drop trigger refuse_{table} on knowledge.{table}"))
-        .execute(harness.database.database.pool())
-        .await?;
+async fn allow_writes(harness: &Harness, table: &'static str) -> Result<(), sqlx::Error> {
+    // The table name is a `&'static str` chosen by the test.
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        "drop trigger refuse_{table} on knowledge.{table}"
+    )))
+    .execute(harness.database.database.pool())
+    .await?;
     Ok(())
 }
 

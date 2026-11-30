@@ -7,6 +7,7 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+hex.workspace = true
 jsonschema.workspace = true
 pgvector.workspace = true
 ratatoskr-document-contracts.workspace = true
@@ -18,6 +19,7 @@ ratatoskr-ai-archive-contracts.workspace = true
 ratatoskr-channel-digest-contracts.workspace = true
 ratatoskr-event-envelope.workspace = true
 reqwest.workspace = true
+rustls.workspace = true
 schemars.workspace = true
 serde.workspace = true
 serde_json.workspace = true

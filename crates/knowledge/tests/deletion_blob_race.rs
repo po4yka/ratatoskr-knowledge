@@ -74,7 +74,7 @@ impl Race {
         let request =
             build_channel_recap_provider_request(&context, ChannelRecapOutputLanguage::En, 2_048)?;
         let bytes = provider_response(&model_output(&context, &[]), "race")?.bytes;
-        let digest = format!("{:x}", Sha256::digest(&bytes));
+        let digest = hex::encode(Sha256::digest(&bytes));
 
         let root = TemporaryBlobRoot::create().await?;
         let blobs = BlobStore::new(root.path(), 65_536);
@@ -120,12 +120,13 @@ impl Race {
 
     /// Parks every delete from the erasure queue behind [`GATE_KEY`], and holds that key.
     async fn close_gate(&self) -> Result<Transaction<'static, Postgres>, sqlx::Error> {
-        sqlx::raw_sql(&format!(
+        // Fixed text plus the test's `GATE_KEY` constant.
+        sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
             "create function knowledge.park_queue_delete() returns trigger language plpgsql as
              $$ begin perform pg_advisory_xact_lock({GATE_KEY}); return old; end $$;
              create trigger park_queue_delete before delete on knowledge.blob_erasure_queue
              for each row execute function knowledge.park_queue_delete();"
-        ))
+        )))
         .execute(self.pool.pool())
         .await?;
         let mut gate = self.pool.pool().begin().await?;

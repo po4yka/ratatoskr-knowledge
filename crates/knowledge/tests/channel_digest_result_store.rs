@@ -27,7 +27,7 @@ async fn completed_recap_result_reads_are_scoped_and_integrity_checked()
     .await?;
     let analysis_id = uuid::Uuid::parse_str("018f0000-0000-7000-8000-000000000209")?;
     let recap = recap_json();
-    let digest = format!("{:x}", Sha256::digest(serde_json::to_vec(&recap)?));
+    let digest = hex::encode(Sha256::digest(serde_json::to_vec(&recap)?));
     let coverage = recap.get("coverage").ok_or("recap coverage is missing")?;
     sqlx::query(
         "insert into knowledge.channel_recap_results
@@ -81,7 +81,7 @@ async fn completed_recap_result_reads_are_scoped_and_integrity_checked()
 
     let mut malformed = recap;
     malformed["headline"] = serde_json::json!("");
-    let malformed_digest = format!("{:x}", Sha256::digest(serde_json::to_vec(&malformed)?));
+    let malformed_digest = hex::encode(Sha256::digest(serde_json::to_vec(&malformed)?));
     sqlx::query(
         "update knowledge.channel_recap_results
          set result = $2, result_digest_hex = $3 where result_id = $1",

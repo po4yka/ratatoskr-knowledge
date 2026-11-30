@@ -285,7 +285,8 @@ async fn count_by_source_ids(
     ids: &[Uuid],
 ) -> Result<i64, Box<dyn std::error::Error>> {
     let sql = format!("select count(*) from knowledge.{table} where source_ref_id = any($1)");
-    let (count,): (i64,) = sqlx::query_as(&sql)
+    // The SQL text is fixed text plus a table name or value that the test chose; no runtime input.
+    let (count,): (i64,) = sqlx::query_as(sqlx::AssertSqlSafe(sql.as_str()))
         .bind(ids.to_vec())
         .fetch_one(database.database.pool())
         .await?;
@@ -298,7 +299,8 @@ async fn count_by_run_ids(
     ids: &[Uuid],
 ) -> Result<i64, Box<dyn std::error::Error>> {
     let sql = format!("select count(*) from knowledge.{table} where run_id = any($1)");
-    let (count,): (i64,) = sqlx::query_as(&sql)
+    // The SQL text is fixed text plus a table name or value that the test chose; no runtime input.
+    let (count,): (i64,) = sqlx::query_as(sqlx::AssertSqlSafe(sql.as_str()))
         .bind(ids.to_vec())
         .fetch_one(database.database.pool())
         .await?;
@@ -309,7 +311,7 @@ fn digest_hex_of(value: &str) -> String {
     use sha2::Digest as _;
     let mut hasher = sha2::Sha256::new();
     hasher.update(value.as_bytes());
-    format!("{:x}", hasher.finalize())
+    hex::encode(hasher.finalize())
 }
 
 fn content_digest(hex: &str) -> Result<ContentDigest, ratatoskr_identifiers::IdentifierError> {

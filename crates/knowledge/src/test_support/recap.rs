@@ -32,7 +32,7 @@ pub fn fixture_source(index: usize, channel: usize, content: &str) -> serde_json
         "content": content,
         "content_digest": {
             "algorithm": "sha256",
-            "hex": format!("{:x}", sha2::Sha256::digest(content.as_bytes())),
+            "hex": hex::encode(sha2::Sha256::digest(content.as_bytes())),
         },
         "public_link": format!("https://t.me/fixture_{channel:02}/{}", 1_000 + index),
         "revision": 1
@@ -88,7 +88,7 @@ pub fn fixture_request_for(
         "manifest_ref": format!("channel-digest-manifest:{}", variant_id(204, variant)),
         "manifest_digest": {
             "algorithm": "sha256",
-            "hex": format!("{:x}", sha2::Sha256::digest(bytes)),
+            "hex": hex::encode(sha2::Sha256::digest(bytes)),
         },
         "analysis_family": "channel_digest_recap",
         "analysis_contract": "channel_digest_recap.v1"

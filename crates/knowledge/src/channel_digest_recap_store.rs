@@ -187,7 +187,7 @@ impl<'a> ChannelRecapRunStore<'a> {
         };
         let canonical =
             serde_json::to_vec(&value).map_err(|_| ChannelRecapResultReadError::Integrity)?;
-        let observed_digest_hex = format!("{:x}", Sha256::digest(canonical));
+        let observed_digest_hex = hex::encode(Sha256::digest(canonical));
         if observed_digest_hex != result_digest_hex {
             return Err(ChannelRecapResultReadError::Integrity);
         }

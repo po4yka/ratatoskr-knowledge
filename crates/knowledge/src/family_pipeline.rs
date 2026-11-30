@@ -445,10 +445,11 @@ impl<'a, P: LlmProvider> FamilyPipeline<'a, P> {
         // A rename keeps the revision, so the run and its projection exist already: the title
         // follows the latest change.
         for table in ["search_documents", "search_projection_inputs"] {
-            sqlx::query(&format!(
+            // The table name comes from the fixed array above.
+            sqlx::query(sqlx::AssertSqlSafe(format!(
                 "update knowledge.{table} set title = $2
                  where source_ref_id = $1 and title <> $2"
-            ))
+            )))
             .bind(source)
             .bind(&title)
             .execute(self.database.pool())
@@ -737,7 +738,7 @@ fn repository_digest(
         request.source_revision.clone(),
         request.repository_attributes.clone(),
     ))?;
-    let hex = format!("{:x}", Sha256::digest(bytes));
+    let hex = hex::encode(Sha256::digest(bytes));
     Ok(ContentDigest {
         algorithm: DigestAlgorithm::Sha256,
         hex: DigestHex::parse(&hex).map_err(|_| FamilyPipelineError::Source)?,
@@ -750,7 +751,7 @@ fn verify_readme(reference: &BlobRef, bytes: &[u8]) -> Result<(), RepositoryRead
         || reference.length_bytes
             != u64::try_from(bytes.len()).map_err(|_| RepositoryReadmeError::Integrity)?
         || !matches!(reference.digest.algorithm, DigestAlgorithm::Sha256)
-        || format!("{:x}", Sha256::digest(bytes)) != reference.digest.hex.as_str()
+        || hex::encode(Sha256::digest(bytes)) != reference.digest.hex.as_str()
     {
         return Err(RepositoryReadmeError::Integrity);
     }

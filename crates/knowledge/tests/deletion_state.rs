@@ -232,10 +232,15 @@ const STATE_TABLES: [&str; 7] = [
     "event_outbox",
 ];
 
-async fn rows(database: &TestDatabase, table: &str, tenant: &str) -> Result<i64, sqlx::Error> {
-    sqlx::query_scalar(&format!(
+async fn rows(
+    database: &TestDatabase,
+    table: &'static str,
+    tenant: &str,
+) -> Result<i64, sqlx::Error> {
+    // The table name is a `&'static str` from the fixed list above.
+    sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
         "select count(*) from knowledge.{table} where tenant_ref = $1"
-    ))
+    )))
     .bind(tenant)
     .fetch_one(database.database.pool())
     .await

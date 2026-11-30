@@ -10,13 +10,14 @@ license = "BSD-3-Clause"
 repository = "https://github.com/po4yka/ratatoskr-knowledge"
 
 [workspace.dependencies]
-async-nats = { version = "0.50.0", default-features = false, features = ["ring", "jetstream", "nkeys"] }
+async-nats = { version = "0.53.0", default-features = false, features = ["ring", "jetstream", "nkeys"] }
 axum = { version = "0.8.9", default-features = false, features = ["http1", "query", "tokio"] }
 futures-util = "0.3.34"
+hex = "0.4.3"
 http-body-util = "0.1.5"
-jsonschema = { version = "0.50.0", default-features = false }
+jsonschema = { version = "0.63.2", default-features = false }
 nkeys = "0.4.5"
-pgvector = { version = "0.4.1", features = ["sqlx"] }
+pgvector = { version = "0.4.2", features = ["sqlx"] }
 ratatoskr-channel-digest-contracts = { git = "https://github.com/po4yka/ratatoskr-contracts.git", rev = "1756034314a15d3a83d5c7d15b172da502990e98" }
 ratatoskr-document-contracts = { git = "https://github.com/po4yka/ratatoskr-contracts.git", rev = "1756034314a15d3a83d5c7d15b172da502990e98" }
 ratatoskr-identifiers = { git = "https://github.com/po4yka/ratatoskr-contracts.git", rev = "1756034314a15d3a83d5c7d15b172da502990e98" }
@@ -26,18 +27,19 @@ ratatoskr-notes-contracts = { git = "https://github.com/po4yka/ratatoskr-contrac
 ratatoskr-social-contracts = { git = "https://github.com/po4yka/ratatoskr-contracts.git", rev = "1756034314a15d3a83d5c7d15b172da502990e98" }
 ratatoskr-ai-archive-contracts = { git = "https://github.com/po4yka/ratatoskr-contracts.git", rev = "1756034314a15d3a83d5c7d15b172da502990e98" }
 ratatoskr-event-envelope = { git = "https://github.com/po4yka/ratatoskr-contracts.git", rev = "1756034314a15d3a83d5c7d15b172da502990e98" }
-reqwest = { version = "0.12.28", default-features = false, features = ["rustls-tls"] }
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider"] }
+rustls = { version = "0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
 schemars = "1.2.2"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.151"
-sha2 = "0.10.9"
-sqlx = { version = "0.8.6", default-features = false, features = ["runtime-tokio", "tls-rustls-ring", "postgres", "uuid"] }
-thiserror = "2.0.20"
-tokio = { version = "1.53.1", features = ["fs", "io-util", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+sha2 = "0.11.2"
+sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "tls-rustls-ring", "postgres", "uuid", "json"] }
+thiserror = "2.0.21"
+tokio = { version = "1.54.1", features = ["fs", "io-util", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
 tower = { version = "0.5.3", features = ["util"] }
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", default-features = false, features = ["fmt", "json", "registry"] }
-uuid = { version = "1.24.1", features = ["v7"] }
+uuid = { version = "1.29.3", features = ["v7"] }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

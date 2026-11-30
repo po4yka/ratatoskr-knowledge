@@ -221,7 +221,7 @@ pub(crate) fn repository_request(
 
 /// The lowercase SHA-256 of `bytes`.
 pub(crate) fn readme_hex(bytes: &[u8]) -> String {
-    format!("{:x}", sha2::Sha256::digest(bytes))
+    hex::encode(sha2::Sha256::digest(bytes))
 }
 
 fn repeated_digest(digit: char) -> Result<ContentDigest, Box<dyn std::error::Error>> {

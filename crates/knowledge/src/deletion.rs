@@ -541,19 +541,21 @@ async fn delete_output_children(
     transaction: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     scope: &DeletionScope,
     output_ids: &[Uuid],
-    table: &str,
+    table: &'static str,
 ) -> Result<u64, DeletionError> {
     let result = match scope {
         DeletionScope::Tenant { tenant_ref } => {
             let sql = format!("delete from knowledge.{table} where tenant_ref = $1");
-            sqlx::query(&sql)
+            // The table name is a `&'static str` literal chosen by the caller.
+            sqlx::query(sqlx::AssertSqlSafe(sql))
                 .bind(tenant_ref)
                 .execute(&mut **transaction)
                 .await
         }
         DeletionScope::Source { .. } | DeletionScope::Archive { .. } => {
             let sql = format!("delete from knowledge.{table} where output_id = any($1)");
-            sqlx::query(&sql)
+            // The table name is a `&'static str` literal chosen by the caller.
+            sqlx::query(sqlx::AssertSqlSafe(sql))
                 .bind(output_ids)
                 .execute(&mut **transaction)
                 .await
@@ -596,13 +598,14 @@ async fn delete_collection_items(
 async fn delete_tenant_only(
     transaction: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     scope: &DeletionScope,
-    table: &str,
+    table: &'static str,
 ) -> Result<u64, DeletionError> {
     let DeletionScope::Tenant { tenant_ref } = scope else {
         return Ok(0);
     };
     let sql = format!("delete from knowledge.{table} where tenant_ref = $1");
-    sqlx::query(&sql)
+    // The table name is a `&'static str` literal chosen by the caller.
+    sqlx::query(sqlx::AssertSqlSafe(sql))
         .bind(tenant_ref)
         .execute(&mut **transaction)
         .await
@@ -615,7 +618,7 @@ async fn delete_by_scope(
     transaction: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     scope: &DeletionScope,
     source_ref_ids: &[Uuid],
-    table: &str,
+    table: &'static str,
 ) -> Result<u64, DeletionError> {
     // A tenant scope removes by direct tenant attribution; a source scope
     // must not touch sibling documents of the same tenant, so it removes
@@ -623,14 +626,16 @@ async fn delete_by_scope(
     let result = match scope {
         DeletionScope::Tenant { tenant_ref } => {
             let sql = format!("delete from knowledge.{table} where tenant_ref = $1");
-            sqlx::query(&sql)
+            // The table name is a `&'static str` literal chosen by the caller.
+            sqlx::query(sqlx::AssertSqlSafe(sql))
                 .bind(tenant_ref)
                 .execute(&mut **transaction)
                 .await
         }
         DeletionScope::Source { .. } | DeletionScope::Archive { .. } => {
             let sql = format!("delete from knowledge.{table} where source_ref_id = any($1)");
-            sqlx::query(&sql)
+            // The table name is a `&'static str` literal chosen by the caller.
+            sqlx::query(sqlx::AssertSqlSafe(sql))
                 .bind(source_ref_ids)
                 .execute(&mut **transaction)
                 .await

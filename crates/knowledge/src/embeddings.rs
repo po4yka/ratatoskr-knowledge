@@ -334,7 +334,7 @@ impl OpenAiCompatibleEmbeddings {
             return Err(EmbeddingsWireError::BaseUrlInvalid);
         }
         let endpoint = format!("{}/embeddings", settings.base_url.trim_end_matches('/'));
-        let client = reqwest::Client::builder()
+        let client = crate::http_client::client_builder()
             .connect_timeout(settings.connect_timeout)
             .redirect(reqwest::redirect::Policy::none())
             .build()

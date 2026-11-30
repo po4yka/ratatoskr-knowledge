@@ -597,9 +597,12 @@ async fn a_snapshot_above_blob_bytes_is_rejected_with_a_class_and_no_partial_row
     assert!(failure.is_permanent());
     assert_eq!(provider.call_count()?, 0);
     for table in ["source_refs", "analysis_runs", "search_documents"] {
-        let rows: i64 = sqlx::query_scalar(&format!("select count(*) from knowledge.{table}"))
-            .fetch_one(database.database.pool())
-            .await?;
+        // The table name comes from the fixed array above.
+        let rows: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+            "select count(*) from knowledge.{table}"
+        )))
+        .fetch_one(database.database.pool())
+        .await?;
         assert_eq!(rows, 0, "{table} must hold no partial row");
     }
     database.cleanup().await?;
@@ -725,7 +728,7 @@ async fn search_document_count(database: &TestDatabase) -> Result<i64, sqlx::Err
 fn repository_request(
     readme: &[u8],
 ) -> Result<RepositoryAnalysisRequested, Box<dyn std::error::Error>> {
-    let hex = format!("{:x}", Sha256::digest(readme));
+    let hex = hex::encode(Sha256::digest(readme));
     Ok(RepositoryAnalysisRequested {
         owner: TenantRef::of_user(UserId::new_v7()),
         repository_id: RepositoryId::parse("018f0000-0000-7000-8000-000000000701")?,

@@ -71,7 +71,7 @@ impl GithubReadmeClient {
             let path = format!("{}/", base_url.path());
             base_url.set_path(&path);
         }
-        let client = reqwest::Client::builder()
+        let client = crate::http_client::client_builder()
             .connect_timeout(settings.connect_timeout)
             .redirect(reqwest::redirect::Policy::none())
             .build()
@@ -122,7 +122,7 @@ impl GithubReadmeClient {
             bytes.extend_from_slice(&chunk);
         }
         if bytes.len() != expected_length
-            || format!("{:x}", Sha256::digest(&bytes)) != reference.digest.hex.as_str()
+            || hex::encode(Sha256::digest(&bytes)) != reference.digest.hex.as_str()
         {
             return Err(RepositoryReadmeError::Integrity);
         }

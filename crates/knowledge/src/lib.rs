@@ -37,6 +37,7 @@ mod event_outbox;
 mod family_analysis;
 mod family_pipeline;
 mod github_readme;
+mod http_client;
 mod indexer;
 mod note_analysis;
 mod notes_inbox;

@@ -386,7 +386,8 @@ async fn seed_projection_and_vectors(
     .await?;
 
     for provider in ["scripted_fake", "legacy_embedder"] {
-        sqlx::query(&format!(
+        // The provider name comes from the fixed array above.
+        sqlx::query(sqlx::AssertSqlSafe(format!(
             "insert into knowledge.embedding_chunks (
                  embedding_chunk_id, source_ref_id, output_id, tenant_ref,
                  owner_context, document_id, ordinal, chunk_text,
@@ -400,7 +401,7 @@ async fn seed_projection_and_vectors(
                         where tenant_ref = $1 and source_document_id = $2),
                        0, 'Boot chunk.', $4, 'article-chunks.v1', '{provider}',
                        'model_v1', 1536, 'none.v1', $5::vector)"
-        ))
+        )))
         .bind(&seeded.tenant_ref)
         .bind(&seeded.source_document_id)
         .bind(output_id)

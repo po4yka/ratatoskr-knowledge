@@ -336,8 +336,9 @@ impl TestDatabase {
             .connect(&admin_url)
             .await
             .map_err(PersistenceError::Connect)?;
+        // The name is `knowledge_test_` plus a generated UUID; no runtime input.
         admin
-            .execute(format!(r#"create database "{name}""#).as_str())
+            .execute(sqlx::AssertSqlSafe(format!(r#"create database "{name}""#)))
             .await
             .map_err(PersistenceError::Query)?;
         admin.close().await;
@@ -368,8 +369,12 @@ impl TestDatabase {
             .connect(&admin_url())
             .await
             .map_err(PersistenceError::Connect)?;
+        // The name is the generated test database name from `create`.
         admin
-            .execute(format!(r#"drop database if exists "{}" with (force)"#, self.name).as_str())
+            .execute(sqlx::AssertSqlSafe(format!(
+                r#"drop database if exists "{}" with (force)"#,
+                self.name
+            )))
             .await
             .map_err(PersistenceError::Query)?;
         admin.close().await;

@@ -124,7 +124,7 @@ async fn source_client_requests_the_contract_path_and_headers()
 }
 
 fn sha256_hex(bytes: &[u8]) -> String {
-    format!("{:x}", Sha256::digest(bytes))
+    hex::encode(Sha256::digest(bytes))
 }
 
 fn manifest_json() -> serde_json::Value {

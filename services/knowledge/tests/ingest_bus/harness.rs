@@ -182,7 +182,7 @@ impl Harness {
         Ok(())
     }
 
-    pub(crate) async fn count(&self, sql: &str) -> Result<i64, sqlx::Error> {
+    pub(crate) async fn count(&self, sql: &'static str) -> Result<i64, sqlx::Error> {
         sqlx::query_scalar(sql)
             .fetch_one(self.database.database.pool())
             .await
@@ -194,12 +194,16 @@ impl Harness {
     }
 
     /// The number of rows across `tables`, each a `knowledge` table name.
-    pub(crate) async fn rows_in(&self, tables: &[&str]) -> Result<i64, sqlx::Error> {
+    pub(crate) async fn rows_in(&self, tables: &[&'static str]) -> Result<i64, sqlx::Error> {
         let mut total = 0;
         for table in tables {
-            total += self
-                .count(&format!("select count(*) from knowledge.{table}"))
-                .await?;
+            // The table name is a `&'static str` chosen by the test.
+            let rows: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+                "select count(*) from knowledge.{table}"
+            )))
+            .fetch_one(self.database.database.pool())
+            .await?;
+            total += rows;
         }
         Ok(total)
     }

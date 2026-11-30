@@ -295,7 +295,9 @@ async fn serve(
                     &message,
                     Duration::from_secs(recap.ack_wait_seconds),
                     async {
-                        let disposition = process_message(
+                        // Boxed: the recap pipeline future is large, and every loop around it
+                        // would otherwise carry its size on the stack.
+                        let disposition = Box::pin(process_message(
                             worker.database,
                             worker.blobs,
                             source,
@@ -305,7 +307,7 @@ async fn serve(
                             config.limits.provider_max_output_tokens,
                             &recap.bus_subject,
                             message.payload.as_ref(),
-                        ).await;
+                        )).await;
                         publish_outbox(worker.database, context).await?;
                         Ok::<_, ChannelRecapWorkerError>(disposition)
                     },
