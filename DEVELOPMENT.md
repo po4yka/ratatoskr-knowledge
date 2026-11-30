@@ -156,7 +156,7 @@ fixture on the documented local port before the full gate:
 
 ```bash
 docker run -d --name ratatoskr-knowledge-nats -p 127.0.0.1:14223:4222 \
-  nats@sha256:d4ac35882ac65aff236cd65b9d3fa4d24332c681e1a85f94eedccd3cdd65b1da -js
+  nats@sha256:558394a23dd3c36f2d3a64b51865fd09908010e80a542cea5e75c2af543ed62a -js
 export KNOWLEDGE_TEST_NATS_URL=nats://127.0.0.1:14223
 ```
 

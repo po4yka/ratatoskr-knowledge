@@ -24,7 +24,7 @@ jobs:
       KNOWLEDGE_TEST_NATS_URL: nats://127.0.0.1:4222
     services:
       postgres:
-        image: pgvector/pgvector:pg17@sha256:cf134a767f474095eeba57e0117be8e568e011a63f33fbf252f14c9b760f8e6f
+        image: pgvector/pgvector:pg17@sha256:b513c48566e4777cd3370451400000c78eda6a08131d68f4c31d4a76f27bd8fd
         env:
           POSTGRES_USER: knowledge
           POSTGRES_PASSWORD: knowledge
@@ -45,7 +45,7 @@ jobs:
       - name: Start the disposable JetStream fixture
         run: >-
           docker run --detach --name knowledge-nats --publish 127.0.0.1:4222:4222
-          nats@sha256:d4ac35882ac65aff236cd65b9d3fa4d24332c681e1a85f94eedccd3cdd65b1da -js
+          nats@sha256:558394a23dd3c36f2d3a64b51865fd09908010e80a542cea5e75c2af543ed62a -js
       - name: Take the nats-server binary from the pinned broker image for the authorized-broker tests
         # The alpine image keeps the executable in /usr/local/bin (only the scratch variant puts it
         # at the filesystem root), so ask the running container where it is instead of hard-coding
@@ -138,7 +138,7 @@ jobs:
           docker run -d --name smoke-db --network host \
             -e POSTGRES_USER=knowledge -e POSTGRES_PASSWORD=knowledge -e POSTGRES_DB=knowledge \
             -e POSTGRES_INITDB_ARGS="--locale-provider=icu --icu-locale=und-x-icu --encoding=UTF8" \
-            pgvector/pgvector:pg17@sha256:cf134a767f474095eeba57e0117be8e568e011a63f33fbf252f14c9b760f8e6f
+            pgvector/pgvector:pg17@sha256:b513c48566e4777cd3370451400000c78eda6a08131d68f4c31d4a76f27bd8fd
           for _ in $(seq 1 60); do
             if docker exec smoke-db pg_isready -h 127.0.0.1 -U knowledge -d knowledge >/dev/null 2>&1; then
               break
