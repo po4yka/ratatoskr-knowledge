@@ -29,6 +29,8 @@ The channel-digests API being down does not make `/ready` fail: it flips the gau
 
 Start order on a fresh broker: reload NATS with the new ACL, start Edge (it provisions the durables), then Knowledge.
 
+The outbound HTTPS clients (OpenRouter, embeddings) trust the host certificate store, not roots inside the binary. The host must have the `ca-certificates` package, so that `/etc/ssl/certs` holds the CA bundle. When the store holds no certificate, the HTTP clients cannot be built and the service does not start. The unit's `ProtectSystem=strict` leaves `/etc` readable.
+
 ## Release artifact
 
 The unit starts `/usr/local/bin/ratatoskr-knowledge-service`, so each commit on `main` publishes that binary for linux/arm64. The `Dockerfile` builds it on Debian 12 (glibc 2.36) in the stage `builder`, and the stage `export` holds only the binary. The CI job `artifact` builds the image natively on an arm64 runner, checks that `export` holds exactly `ratatoskr-knowledge-service` for aarch64, and starts the runtime image once against a pgvector database: `check-config`, `/ready`, the schema, SIGTERM and exit 0. The job `release-artifact` then calls `po4yka/ratatoskr-workspace/.github/workflows/reusable-release-artifact.yml`, pinned to a full commit SHA, which publishes `ghcr.io/po4yka/ratatoskr-knowledge:sha-<commit>` with `SHA256SUMS`, an SPDX SBOM and a build-provenance attestation.

@@ -38,8 +38,11 @@ fn applied() -> Result<DeletionAcknowledgement, Box<dyn std::error::Error>> {
     ))
 }
 
-async fn age_publication(database: &TestDatabase, interval: &str) -> Result<(), sqlx::Error> {
-    // The SQL text is fixed text plus a table name or value that the test chose; no runtime input.
+async fn age_publication(
+    database: &TestDatabase,
+    interval: &'static str,
+) -> Result<(), sqlx::Error> {
+    // The interval is a `&'static str` literal chosen by the test.
     sqlx::query(sqlx::AssertSqlSafe(format!(
         "update knowledge.event_outbox set published_at = now() - interval '{interval}'"
     )))

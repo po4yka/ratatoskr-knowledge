@@ -175,8 +175,8 @@ async fn a_readme_that_fails_its_digest_fails_permanently_on_the_first_delivery(
 /// sequence counts every attempt, including the failed ones, because a sequence is not rolled back.
 async fn fail_first_writes(
     harness: &Harness,
-    event: &str,
-    when_state: &str,
+    event: &'static str,
+    when_state: &'static str,
     failures: i64,
 ) -> Result<(), sqlx::Error> {
     let pool = harness.database.database.pool();
@@ -195,7 +195,7 @@ async fn fail_first_writes(
              for each row when ({when_state}) execute function knowledge.test_fail_first({failures})"
         ),
     ] {
-        // Each statement is fixed text plus arguments that the calling test passes as literals.
+        // Each statement is fixed text plus `&'static str` arguments and an integer from the test.
         sqlx::query(sqlx::AssertSqlSafe(statement))
             .execute(pool)
             .await?;
