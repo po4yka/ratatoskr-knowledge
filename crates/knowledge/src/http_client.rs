@@ -16,3 +16,51 @@ pub(crate) fn client_builder() -> reqwest::ClientBuilder {
     let _already_installed = rustls::crypto::ring::default_provider().install_default();
     reqwest::Client::builder()
 }
+
+#[cfg(test)]
+mod tests {
+    use std::process::Command;
+
+    /// Set only in the child process that [`clients_build_when_the_host_certificate_store_is_empty`]
+    /// starts.
+    const CHILD_MARKER: &str = "RATATOSKR_KNOWLEDGE_TEST_EMPTY_HOST_STORE";
+
+    /// Builds a client. It does work only in the child process, whose host certificate store is
+    /// empty; in an ordinary test run it returns at once.
+    #[test]
+    fn child_builds_a_client() {
+        if std::env::var_os(CHILD_MARKER).is_none() {
+            return;
+        }
+        let built = super::client_builder().build();
+        assert!(built.is_ok(), "the client was not built: {built:?}");
+    }
+
+    #[test]
+    fn clients_build_when_the_host_certificate_store_is_empty() {
+        let empty = std::env::temp_dir().join(format!(
+            "ratatoskr-knowledge-empty-host-store-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&empty).unwrap();
+        let output = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "http_client::tests::child_builds_a_client"])
+            .args(["--nocapture", "--test-threads", "1"])
+            .env(CHILD_MARKER, "1")
+            .env("SSL_CERT_FILE", &empty)
+            .env("SSL_CERT_DIR", &empty)
+            .output()
+            .unwrap();
+        std::fs::remove_dir(&empty).unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stdout.contains("running 1 test"),
+            "the child did not run its test: {stdout}{stderr}"
+        );
+        assert!(
+            output.status.success(),
+            "the client was not built with an empty host certificate store: {stdout}{stderr}"
+        );
+    }
+}
