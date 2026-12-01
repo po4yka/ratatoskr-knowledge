@@ -40,6 +40,7 @@ tower = { version = "0.5.3", features = ["util"] }
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", default-features = false, features = ["fmt", "json", "registry"] }
 uuid = { version = "1.29.3", features = ["v7"] }
+webpki-roots = "1.0.12"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

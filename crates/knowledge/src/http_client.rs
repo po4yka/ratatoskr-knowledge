@@ -1,20 +1,44 @@
 //! The one place that starts an outbound HTTP client builder.
 
-/// Returns a `reqwest` client builder whose TLS uses the `ring` crypto provider.
+use std::sync::Arc;
+
+/// Returns a `reqwest` client builder whose TLS trusts only the roots compiled into the binary.
 ///
-/// `reqwest` is built with `rustls-no-provider`, so a rustls crypto provider must be installed in
-/// the process before a client is built; without one, `build` panics. The workspace uses `ring`
-/// for every TLS stack (sqlx, async-nats), so this installs `ring` as the process default. An
-/// `Err` from `install_default` means that a provider is installed already, which is the state
-/// this function needs.
+/// `reqwest` is built with `rustls-no-provider`. A client that `reqwest` configures itself in that
+/// mode checks certificates against the host store (`rustls-platform-verifier`), and `build`
+/// fails when that store holds no certificate. This builder gets a complete rustls configuration
+/// instead: the `ring` provider, which every TLS stack of the workspace uses (sqlx, async-nats),
+/// and the Mozilla trust anchors from `webpki-roots`. Building a client reads no host file, and
+/// no process-wide crypto provider is installed.
 ///
-/// Server certificates are checked against the host trust store (`rustls-platform-verifier`), not
-/// against roots compiled into the binary. On Linux the store is `/etc/ssl/certs` from the
-/// `ca-certificates` package; when it holds no certificate, `build` fails, so a service whose
-/// configuration enables an HTTP client does not start.
+/// TLS options set on the returned builder (`min_tls_version`, extra roots, `danger_*`) have no
+/// effect: `reqwest` applies them only to a configuration that it builds itself.
 pub(crate) fn client_builder() -> reqwest::ClientBuilder {
-    let _already_installed = rustls::crypto::ring::default_provider().install_default();
-    reqwest::Client::builder()
+    let builder = reqwest::Client::builder();
+    // `reqwest` has no public constructor for its error type. A TLS configuration that cannot be
+    // built becomes an unrecognized preconfigured backend, so `build` fails and each caller maps
+    // the failure to its own error.
+    match tls_config() {
+        Ok(tls) => builder.tls_backend_preconfigured(tls),
+        Err(_) => builder.tls_backend_preconfigured(()),
+    }
+}
+
+/// The rustls configuration of every outbound client: the `ring` provider and the `webpki-roots`
+/// trust anchors. `reqwest` sets the ALPN offer only on a configuration that it builds itself, and
+/// the workspace enables HTTP/1 only, so this configuration offers only `http/1.1`.
+fn tls_config() -> Result<rustls::ClientConfig, rustls::Error> {
+    let roots = rustls::RootCertStore {
+        roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
+    };
+    let mut config = rustls::ClientConfig::builder_with_provider(Arc::new(
+        rustls::crypto::ring::default_provider(),
+    ))
+    .with_safe_default_protocol_versions()?
+    .with_root_certificates(roots)
+    .with_no_client_auth();
+    config.alpn_protocols = vec![b"http/1.1".to_vec()];
+    Ok(config)
 }
 
 #[cfg(test)]
@@ -34,6 +58,23 @@ mod tests {
         }
         let built = super::client_builder().build();
         assert!(built.is_ok(), "the client was not built: {built:?}");
+    }
+
+    #[test]
+    fn the_tls_configuration_offers_http1_through_the_ring_provider() {
+        let config = super::tls_config().unwrap();
+        assert_eq!(config.alpn_protocols, vec![b"http/1.1".to_vec()]);
+        let suites = |provider: &rustls::crypto::CryptoProvider| {
+            provider
+                .cipher_suites
+                .iter()
+                .map(rustls::SupportedCipherSuite::suite)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            suites(config.crypto_provider()),
+            suites(&rustls::crypto::ring::default_provider())
+        );
     }
 
     #[test]
