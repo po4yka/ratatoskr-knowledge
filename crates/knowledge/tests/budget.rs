@@ -54,6 +54,10 @@ async fn projected_daily_overrun_blocks_before_transport() -> Result<(), Box<dyn
 #[tokio::test]
 async fn monthly_ceiling_counts_earlier_days() -> Result<(), Box<dyn std::error::Error>> {
     let database = ratatoskr_knowledge::test_support::TestDatabase::create().await?;
+    // The ledger windows start at the database `now()`, which a test cannot pin. On the first
+    // day of a month the previous day lies in the previous month, so the row inserted below must
+    // not count; on every other day it is an earlier day of the same month and must count.
+    let earlier_day_in_month = earlier_day_is_in_this_month(&database).await?;
     sqlx::query(
         "insert into knowledge.provider_usage (
             usage_id, provider, model, input_tokens, output_tokens,
@@ -77,17 +81,33 @@ async fn monthly_ceiling_counts_earlier_days() -> Result<(), Box<dyn std::error:
     };
     let provider = controlled_provider(&database, &transport, limits, zero_prices())?;
 
-    let failure = provider
-        .generate_json(sample_request())
-        .await
-        .err()
-        .ok_or("expected monthly exhaustion")?;
+    let outcome = provider.generate_json(sample_request()).await;
 
-    assert_eq!(failure.error, ProviderError::BudgetExhausted);
-    assert_eq!(transport.request_count()?, 0);
+    if earlier_day_in_month {
+        let failure = outcome.err().ok_or("expected monthly exhaustion")?;
+        assert_eq!(failure.error, ProviderError::BudgetExhausted);
+        assert_eq!(transport.request_count()?, 0);
+    } else {
+        assert!(
+            outcome.is_ok(),
+            "usage from the previous month counted toward the monthly ceiling"
+        );
+        assert_eq!(transport.request_count()?, 1);
+    }
 
     database.cleanup().await?;
     Ok(())
+}
+
+/// Returns whether `now() - interval '1 day'`, the time of the earlier-day usage rows, is inside
+/// the monthly window `date_trunc('month', now())` of the ledger. It is false only on the first
+/// day of a month (UTC, the session time zone that sqlx sets).
+async fn earlier_day_is_in_this_month(
+    database: &ratatoskr_knowledge::test_support::TestDatabase,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar("select now() - interval '1 day' >= date_trunc('month', now())")
+        .fetch_one(database.database.pool())
+        .await
 }
 
 #[tokio::test]

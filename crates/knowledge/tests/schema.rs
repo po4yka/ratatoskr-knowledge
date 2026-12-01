@@ -149,6 +149,12 @@ async fn schema_creates_deletion_audit_table() -> Result<(), Box<dyn std::error:
 #[tokio::test]
 async fn provider_usage_records_window_totals() -> Result<(), Box<dyn std::error::Error>> {
     let database = TestDatabase::create().await?;
+    // The windows start at the database `now()`, which a test cannot pin. The row of the previous
+    // day is in the monthly window on every day except the first day of a month.
+    let earlier_day_in_month: bool =
+        sqlx::query_scalar("select now() - interval '1 day' >= date_trunc('month', now())")
+            .fetch_one(database.database.pool())
+            .await?;
     sqlx::query(
         "insert into knowledge.provider_usage (
             usage_id, provider, model, input_tokens, output_tokens,
@@ -179,7 +185,11 @@ async fn provider_usage_records_window_totals() -> Result<(), Box<dyn std::error
         .window_totals("openrouter", ratatoskr_knowledge::BudgetWindow::Monthly)
         .await?;
     assert_eq!((day_tokens, day_cost), (40, 5));
-    assert_eq!((month_tokens, month_cost), (180, 14));
+    if earlier_day_in_month {
+        assert_eq!((month_tokens, month_cost), (180, 14));
+    } else {
+        assert_eq!((month_tokens, month_cost), (40, 5));
+    }
     let other = ledger
         .window_totals("other-provider", ratatoskr_knowledge::BudgetWindow::Monthly)
         .await?;
