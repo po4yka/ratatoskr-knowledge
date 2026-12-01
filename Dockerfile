@@ -60,7 +60,8 @@ COPY --from=builder /out/ /
 # ---------------------------------------------------------------------------------------------
 FROM debian:12-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e AS runtime
 
-# The trust store that the provider HTTPS calls verify against.
+# The host CA bundle, for a `tls://` NATS endpoint. The outbound HTTP clients do not use it: they
+# trust the roots compiled into the binary (`webpki-roots`).
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates \
  && rm -rf /var/lib/apt/lists/* \

@@ -29,7 +29,7 @@ The channel-digests API being down does not make `/ready` fail: it flips the gau
 
 Start order on a fresh broker: reload NATS with the new ACL, start Edge (it provisions the durables), then Knowledge.
 
-The outbound HTTPS clients (OpenRouter, embeddings) trust the host certificate store, not roots inside the binary. The host must have the `ca-certificates` package, so that `/etc/ssl/certs` holds the CA bundle. When the store holds no certificate, the HTTP clients cannot be built and the service does not start. The unit's `ProtectSystem=strict` leaves `/etc` readable.
+The outbound HTTP clients (OpenRouter, embeddings, GitHub README, channel digests) verify an HTTPS server against the Mozilla roots compiled into the binary (`webpki-roots`), not against the host certificate store. Building these clients reads no host certificate file. A `tls://` NATS endpoint is different: the bus client reads the host store, so the host needs the `ca-certificates` package for it.
 
 ## Release artifact
 
