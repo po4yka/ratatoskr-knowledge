@@ -15,30 +15,31 @@ axum = { version = "0.8.9", default-features = false, features = ["http1", "quer
 futures-util = "0.3.34"
 hex = "0.4.3"
 http-body-util = "0.1.5"
-jsonschema = { version = "0.63.2", default-features = false }
-nkeys = "0.4.5"
+jsonschema = { version = "0.66.1", default-features = false }
+nkeys = "0.6.0"
 pgvector = { version = "0.4.2", features = ["sqlx"] }
-ratatoskr-channel-digest-contracts = { git = "https://github.com/po4yka/ratatoskr-contracts.git", rev = "6d0c927a2c21e54f93b2d293c809460d7119320f" }
-ratatoskr-document-contracts = { git = "https://github.com/po4yka/ratatoskr-contracts.git", rev = "6d0c927a2c21e54f93b2d293c809460d7119320f" }
-ratatoskr-identifiers = { git = "https://github.com/po4yka/ratatoskr-contracts.git", rev = "6d0c927a2c21e54f93b2d293c809460d7119320f" }
-ratatoskr-operation-contracts = { git = "https://github.com/po4yka/ratatoskr-contracts.git", rev = "6d0c927a2c21e54f93b2d293c809460d7119320f" }
-ratatoskr-github-contracts = { git = "https://github.com/po4yka/ratatoskr-contracts.git", rev = "6d0c927a2c21e54f93b2d293c809460d7119320f" }
-ratatoskr-notes-contracts = { git = "https://github.com/po4yka/ratatoskr-contracts.git", rev = "6d0c927a2c21e54f93b2d293c809460d7119320f" }
-ratatoskr-social-contracts = { git = "https://github.com/po4yka/ratatoskr-contracts.git", rev = "6d0c927a2c21e54f93b2d293c809460d7119320f" }
-ratatoskr-ai-archive-contracts = { git = "https://github.com/po4yka/ratatoskr-contracts.git", rev = "6d0c927a2c21e54f93b2d293c809460d7119320f" }
-ratatoskr-event-envelope = { git = "https://github.com/po4yka/ratatoskr-contracts.git", rev = "6d0c927a2c21e54f93b2d293c809460d7119320f" }
+ratatoskr-channel-digest-contracts = { git = "https://github.com/po4yka/ratatoskr-contracts.git", rev = "a742aed1a60762d87cd07be516c56dd34564e0d2" }
+ratatoskr-document-contracts = { git = "https://github.com/po4yka/ratatoskr-contracts.git", rev = "a742aed1a60762d87cd07be516c56dd34564e0d2" }
+ratatoskr-identifiers = { git = "https://github.com/po4yka/ratatoskr-contracts.git", rev = "a742aed1a60762d87cd07be516c56dd34564e0d2" }
+ratatoskr-operation-contracts = { git = "https://github.com/po4yka/ratatoskr-contracts.git", rev = "a742aed1a60762d87cd07be516c56dd34564e0d2" }
+ratatoskr-github-contracts = { git = "https://github.com/po4yka/ratatoskr-contracts.git", rev = "a742aed1a60762d87cd07be516c56dd34564e0d2" }
+ratatoskr-notes-contracts = { git = "https://github.com/po4yka/ratatoskr-contracts.git", rev = "a742aed1a60762d87cd07be516c56dd34564e0d2" }
+ratatoskr-social-contracts = { git = "https://github.com/po4yka/ratatoskr-contracts.git", rev = "a742aed1a60762d87cd07be516c56dd34564e0d2" }
+ratatoskr-ai-archive-contracts = { git = "https://github.com/po4yka/ratatoskr-contracts.git", rev = "a742aed1a60762d87cd07be516c56dd34564e0d2" }
+ratatoskr-event-envelope = { git = "https://github.com/po4yka/ratatoskr-contracts.git", rev = "a742aed1a60762d87cd07be516c56dd34564e0d2" }
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider"] }
-rustls = { version = "0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
-schemars = "1.2.2"
-serde = { version = "1.0.229", features = ["derive"] }
+# Held at 0.23.47: 0.23.48 deprecates rustls::crypto::ring::default_provider with no ring replacement (post-quantum needs aws-lc-rs), and clippy -D warnings rejects the call in http_client.rs.
+rustls = { version = "=0.23.47", default-features = false, features = ["ring", "std", "tls12"] }
+schemars = "1.2.3"
+serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 sha2 = "0.11.3"
 sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "tls-rustls-ring", "postgres", "uuid", "json"] }
 thiserror = "2.0.21"
-tokio = { version = "1.54.1", features = ["fs", "io-util", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+tokio = { version = "1.54.2", features = ["fs", "io-util", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
 tower = { version = "0.5.3", features = ["util"] }
-tracing = "0.1.44"
-tracing-subscriber = { version = "0.3.23", default-features = false, features = ["fmt", "json", "registry"] }
+tracing = "0.1.45"
+tracing-subscriber = { version = "0.3.24", default-features = false, features = ["fmt", "json", "registry"] }
 uuid = { version = "1.29.3", features = ["v7"] }
 webpki-roots = "1.0.12"
 
