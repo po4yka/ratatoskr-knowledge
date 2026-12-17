@@ -7,7 +7,7 @@ use std::sync::Arc;
 /// `reqwest` is built with `rustls-no-provider`. A client that `reqwest` configures itself in that
 /// mode checks certificates against the host store (`rustls-platform-verifier`), and `build`
 /// fails when that store holds no certificate. This builder gets a complete rustls configuration
-/// instead: the `ring` provider, which every TLS stack of the workspace uses (sqlx, async-nats),
+/// instead: the `aws-lc-rs` provider, which every TLS stack of the workspace uses (sqlx, async-nats),
 /// and the Mozilla trust anchors from `webpki-roots`. Building a client reads no host file, and
 /// no process-wide crypto provider is installed.
 ///
@@ -24,7 +24,7 @@ pub(crate) fn client_builder() -> reqwest::ClientBuilder {
     }
 }
 
-/// The rustls configuration of every outbound client: the `ring` provider and the `webpki-roots`
+/// The rustls configuration of every outbound client: the `aws-lc-rs` provider and the `webpki-roots`
 /// trust anchors. `reqwest` sets the ALPN offer only on a configuration that it builds itself, and
 /// the workspace enables HTTP/1 only, so this configuration offers only `http/1.1`.
 fn tls_config() -> Result<rustls::ClientConfig, rustls::Error> {
@@ -32,7 +32,7 @@ fn tls_config() -> Result<rustls::ClientConfig, rustls::Error> {
         roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
     };
     let mut config = rustls::ClientConfig::builder_with_provider(Arc::new(
-        rustls::crypto::ring::default_provider(),
+        rustls::crypto::aws_lc_rs::default_provider(),
     ))
     .with_safe_default_protocol_versions()?
     .with_root_certificates(roots)
@@ -61,7 +61,7 @@ mod tests {
     }
 
     #[test]
-    fn the_tls_configuration_offers_http1_through_the_ring_provider() {
+    fn the_tls_configuration_offers_http1_through_the_aws_lc_rs_provider() {
         let config = super::tls_config().unwrap();
         assert_eq!(config.alpn_protocols, vec![b"http/1.1".to_vec()]);
         let suites = |provider: &rustls::crypto::CryptoProvider| {
@@ -73,7 +73,7 @@ mod tests {
         };
         assert_eq!(
             suites(config.crypto_provider()),
-            suites(&rustls::crypto::ring::default_provider())
+            suites(&rustls::crypto::aws_lc_rs::default_provider())
         );
     }
 
