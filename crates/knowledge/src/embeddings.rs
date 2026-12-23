@@ -651,8 +651,7 @@ fn jittered_backoff(policy: &RetryPolicy, try_index: u32) -> Duration {
         .min(policy.max_delay_ms.max(policy.base_delay_ms));
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map(|elapsed| u64::from(elapsed.subsec_nanos()))
-        .unwrap_or_default();
+        .map_or_default(|elapsed| u64::from(elapsed.subsec_nanos()));
     let random = std::collections::hash_map::RandomState::new();
     let mut hasher = std::hash::BuildHasher::build_hasher(&random);
     std::hash::Hasher::write_u32(&mut hasher, try_index);

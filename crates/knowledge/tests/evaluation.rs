@@ -146,7 +146,10 @@ fn checks_fail_fabricated_out_of_bounds_and_overabundant_responses()
         "key_points": [{"text": "Evaluations are deterministic.", "source_block_indexes": [0]}]
     });
     let conforming_score = score_case(&case, &conforming);
-    assert!(!conforming_score.checks.is_empty());
+    assert_ne!(
+        conforming_score.checks,
+        [] as [ratatoskr_knowledge::CheckOutcome; 0]
+    );
     assert!(conforming_score.checks.iter().all(|check| check.passed));
     Ok(())
 }

@@ -84,7 +84,10 @@ async fn an_applied_tombstone_is_acknowledged_once_after_its_blobs_are_erased() 
     })
     .await?;
     archive_is_quiet(&harness).await?;
-    assert!(!blob_files(harness.blob_root()).is_empty());
+    assert_ne!(
+        blob_files(harness.blob_root()),
+        [] as [std::path::PathBuf; 0]
+    );
 
     publish_tombstone(&harness, EVENT_B, OWNER).await?;
     eventually("one acknowledgement is published", || async {
@@ -152,7 +155,7 @@ async fn nothing_is_acknowledged_while_the_blob_erasure_is_failing() -> TestResu
             Ok(archive_deliveries(&harness).await? >= 4)
         })
         .await?;
-        assert!(acknowledgements(&harness).await?.is_empty());
+        assert_eq!(acknowledgements(&harness).await?.len(), 0);
         assert_eq!(ack_rows(&harness).await?, 0);
         Ok::<(), Box<dyn std::error::Error>>(())
     }
@@ -260,7 +263,7 @@ async fn a_redelivered_tombstone_produces_a_lost_acknowledgement_again() -> Test
         .await?
         .delete_message(first_sequence)
         .await?;
-    assert!(acknowledgements(&harness).await?.is_empty());
+    assert_eq!(acknowledgements(&harness).await?.len(), 0);
     nothing_more_for(Duration::from_secs(2)).await;
     publish_tombstone(&harness, EVENT_B, OWNER).await?;
 
@@ -454,7 +457,7 @@ async fn an_unattributable_deletion_fact_is_terminated_without_an_acknowledgemen
     nothing_more_for(Duration::from_secs(2)).await;
     harness.settled(IngestFamily::AiArchive, 3).await?;
     harness.settled(IngestFamily::Social, 2).await?;
-    assert!(acknowledgements(&harness).await?.is_empty());
+    assert_eq!(acknowledgements(&harness).await?.len(), 0);
     assert_eq!(ack_rows(&harness).await?, 0);
     worker.stop().await?;
     harness.database.cleanup().await?;

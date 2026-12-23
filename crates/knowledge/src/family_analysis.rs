@@ -213,8 +213,7 @@ pub(crate) fn archive_search_text(conversation: &AiConversation) -> (String, Str
         .collect();
     let lead = texts
         .first()
-        .map(|text| text.chars().take(ARCHIVE_LEAD_CHARACTERS).collect())
-        .unwrap_or_default();
+        .map_or_default(|text| text.chars().take(ARCHIVE_LEAD_CHARACTERS).collect());
     (lead, texts.join("\n"))
 }
 

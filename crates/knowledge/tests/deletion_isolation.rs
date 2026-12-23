@@ -174,8 +174,8 @@ async fn delete_tenant_of_an_unrelated_tenant_keeps_recap_and_snapshot_blobs()
         blobs.read(&recap_raw).await?,
         b"tenant b recap raw response"
     );
-    assert!(receipt.recovered_digests_removed.is_empty());
-    assert!(receipt.blob_digests_removed.is_empty());
+    assert_eq!(receipt.recovered_digests_removed, [] as [String; 0]);
+    assert_eq!(receipt.blob_digests_removed, [] as [String; 0]);
     assert_eq!(receipt.counts, DeletionCounts::default());
     database.cleanup().await?;
     Ok(())
@@ -198,9 +198,9 @@ async fn blob_stored_but_not_yet_registered_survives_any_deletion()
     .await?;
 
     assert!(exists(root.path(), in_flight.digest.hex.as_str()).await);
-    assert!(receipt.recovered_digests_removed.is_empty());
+    assert_eq!(receipt.recovered_digests_removed, [] as [String; 0]);
     let drained = collect_pending_blobs(&database.database, &blobs).await?;
-    assert!(drained.is_empty());
+    assert_eq!(drained, [] as [String; 0]);
     assert!(exists(root.path(), in_flight.digest.hex.as_str()).await);
     database.cleanup().await?;
     Ok(())
@@ -363,7 +363,7 @@ async fn delete_source_collects_the_knowledge_owned_snapshot_blob()
         external.external_source_blob_digests,
         vec![github.digest.hex.to_string()]
     );
-    assert!(external.blob_digests_removed.is_empty());
+    assert_eq!(external.blob_digests_removed, [] as [String; 0]);
     database.cleanup().await?;
     Ok(())
 }

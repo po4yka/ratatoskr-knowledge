@@ -149,7 +149,7 @@ async fn assert_converged(harness: &Harness, lane: Lane) -> TestResult {
                 .to_string(),
             OWNER
         );
-        assert!(harness.facts_on(FAILED_SUBJECT).await?.is_empty());
+        assert_eq!(harness.facts_on(FAILED_SUBJECT).await?.len(), 0);
         assert_eq!(
             harness
                 .count(

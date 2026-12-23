@@ -602,8 +602,7 @@ fn scripted_provider(context: &PreparedChannelRecapContext) -> ScriptedProvider 
     let citation = context
         .sources
         .first()
-        .map(|source| source.revision_ref.clone())
-        .unwrap_or_default();
+        .map_or_default(|source| source.revision_ref.clone());
     // What a model returns: the text and warnings only. Language, digest and coverage are
     // composed by the pipeline from the run.
     let result = serde_json::json!({

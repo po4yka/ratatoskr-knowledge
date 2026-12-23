@@ -57,7 +57,7 @@ async fn waits_out<P: LlmProvider + 'static>(
     )
     .await?;
     quiet(&harness, IngestFamily::Repository).await?;
-    assert!(harness.facts_on(FAILED_SUBJECT).await?.is_empty());
+    assert_eq!(harness.facts_on(FAILED_SUBJECT).await?.len(), 0);
     assert_eq!(harness.facts_on(COMPLETED_SUBJECT).await?.len(), 1);
     assert_eq!(request_state(&harness).await?, "completed");
     assert_eq!(harness.search_documents().await?, 1);
@@ -196,7 +196,7 @@ async fn a_readme_source_that_recovers_within_the_budget_completes() -> TestResu
     harness.settled(IngestFamily::Repository, 5).await?;
     assert_eq!(stub.hits(&readme_path()), 5, "one README read per delivery");
     assert_eq!(request_state(&harness).await?, "completed");
-    assert!(harness.facts_on(FAILED_SUBJECT).await?.is_empty());
+    assert_eq!(harness.facts_on(FAILED_SUBJECT).await?.len(), 0);
     worker.stop().await?;
     harness.database.cleanup().await?;
     Ok(())
@@ -229,7 +229,7 @@ async fn a_transient_provider_failure_still_settles_one_failed_fact_at_the_fifth
     tokio::time::sleep(Duration::from_secs(1)).await;
     harness.settled(IngestFamily::Repository, 5).await?;
     assert_eq!(harness.facts_on(FAILED_SUBJECT).await?.len(), 1);
-    assert!(harness.facts_on(COMPLETED_SUBJECT).await?.is_empty());
+    assert_eq!(harness.facts_on(COMPLETED_SUBJECT).await?.len(), 0);
     assert_eq!(request_state(&harness).await?, "failed");
     worker.stop().await?;
     harness.database.cleanup().await?;

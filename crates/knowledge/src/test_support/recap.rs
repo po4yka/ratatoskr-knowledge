@@ -270,8 +270,7 @@ pub fn model_output(context: &PreparedChannelRecapContext, warnings: &[&str]) ->
     let citation = context
         .sources
         .first()
-        .map(|source| source.revision_ref.clone())
-        .unwrap_or_default();
+        .map_or_default(|source| source.revision_ref.clone());
     serde_json::json!({
         "headline": "Grounded fixture recap",
         "overview": "The supplied fixture discusses one bounded event.",

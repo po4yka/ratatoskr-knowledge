@@ -560,8 +560,7 @@ fn valid_recap(context: &PreparedChannelRecapContext) -> serde_json::Value {
     let citation = context
         .sources
         .first()
-        .map(|source| source.revision_ref.clone())
-        .unwrap_or_default();
+        .map_or_default(|source| source.revision_ref.clone());
     serde_json::json!({
         "contract_version": "channel_digest_recap.v1",
         "prompt_version": "channel_digest_recap_prompt.v1",

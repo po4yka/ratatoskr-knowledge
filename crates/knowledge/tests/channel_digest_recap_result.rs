@@ -66,7 +66,10 @@ async fn model_output_without_digest_language_or_coverage_composes_and_validates
     assert_eq!(recap.coverage.included_count, 1);
     assert_eq!(recap.coverage.omitted_count, 0);
     assert_eq!(recap.coverage.channel_count, 1);
-    assert!(recap.warnings.is_empty());
+    assert_eq!(
+        recap.warnings,
+        [] as [ratatoskr_knowledge::ChannelRecapWarning; 0]
+    );
     let stored: serde_json::Value = sqlx::query_scalar(
         "select result from knowledge.channel_recap_results where recap_run_id = $1",
     )

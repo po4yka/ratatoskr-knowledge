@@ -45,7 +45,7 @@ jobs:
       - name: Start the disposable JetStream fixture
         run: >-
           docker run --detach --name knowledge-nats --publish 127.0.0.1:4222:4222
-          nats@sha256:558394a23dd3c36f2d3a64b51865fd09908010e80a542cea5e75c2af543ed62a -js
+          nats@sha256:fa092d225d8f01cf6a2e8dd0cb51f2dc9457a4cabc47996c18eb1c0bd79aa523 -js
       - name: Take the nats-server binary from the pinned broker image for the authorized-broker tests
         # The alpine image keeps the executable in /usr/local/bin (only the scratch variant puts it
         # at the filesystem root), so ask the running container where it is instead of hard-coding
@@ -83,7 +83,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+      - uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
         with:
           tool: cargo-deny
       - run: cargo deny --locked check

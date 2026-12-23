@@ -18,7 +18,7 @@
 # builder
 # ---------------------------------------------------------------------------------------------
 # The same toolchain as `rust-toolchain.toml`, so cargo does not download a second one.
-FROM rust:1.97.0-slim-bookworm@sha256:6d220bf85c74e842a79da63997af8d2e74455c0b8847d8bb3a5888572334991d AS builder
+FROM rust:1.100.1-slim-bookworm@sha256:47145dcd375f5f2a29b245a79009b5a341c6001cf42e9bff5f5e5ab9f4abf16a AS builder
 
 # `git` because the contracts crates are git dependencies pinned to a SHA; a C compiler is already in
 # the image for `ring`.
@@ -58,7 +58,7 @@ COPY --from=builder /out/ /
 # ---------------------------------------------------------------------------------------------
 # runtime
 # ---------------------------------------------------------------------------------------------
-FROM debian:12-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e AS runtime
+FROM debian:12-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c AS runtime
 
 # The host CA bundle, for a `tls://` NATS endpoint. The outbound HTTP clients do not use it: they
 # trust the roots compiled into the binary (`webpki-roots`).

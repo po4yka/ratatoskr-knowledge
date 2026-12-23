@@ -90,7 +90,7 @@ async fn readme_request_settles_and_publishes_one_completed_fact() -> TestResult
     assert_eq!(payload.owner.to_string(), OWNER);
     assert_eq!(request_state(&harness).await?, "completed");
     assert_eq!(harness.search_documents().await?, 1);
-    assert!(harness.facts_on(FAILED_SUBJECT).await?.is_empty());
+    assert_eq!(harness.facts_on(FAILED_SUBJECT).await?.len(), 0);
     assert_eq!(stub.hits(&readme_path()), 1);
     let first = stub
         .requests()
@@ -127,7 +127,7 @@ async fn unavailable_readme_is_naked_until_the_fifth_delivery_then_fails_retryab
     harness.settled(IngestFamily::Repository, 5).await?;
     assert_eq!(stub.hits(&readme_path()), 5, "one README read per delivery");
     assert_eq!(request_state(&harness).await?, "failed");
-    assert!(harness.facts_on(COMPLETED_SUBJECT).await?.is_empty());
+    assert_eq!(harness.facts_on(COMPLETED_SUBJECT).await?.len(), 0);
     assert_eq!(harness.search_documents().await?, 0);
     tokio::time::sleep(Duration::from_secs(3)).await;
     harness.settled(IngestFamily::Repository, 5).await?;
@@ -299,7 +299,7 @@ async fn an_intake_that_never_succeeded_still_ends_in_one_retryable_failed_fact(
     assert!(payload.retryable);
     harness.settled(IngestFamily::Repository, 5).await?;
     assert_eq!(request_state(&harness).await?, "failed");
-    assert!(harness.facts_on(COMPLETED_SUBJECT).await?.is_empty());
+    assert_eq!(harness.facts_on(COMPLETED_SUBJECT).await?.len(), 0);
     worker.stop().await?;
     harness.database.cleanup().await?;
     Ok(())

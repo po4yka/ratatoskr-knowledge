@@ -752,7 +752,7 @@ async fn deleting_a_tenant_leaves_the_survivor_and_ledger_intact()
     let receipt_again =
         ratatoskr_knowledge::delete_tenant(&database.database, &blobs, &deleted.tenant_ref).await?;
     assert_eq!(receipt_again.counts, DeletionCounts::default());
-    assert!(receipt_again.blob_digests_removed.is_empty());
+    assert_eq!(receipt_again.blob_digests_removed, [] as [String; 0]);
     assert_audit_rows(&database, &deleted.tenant_ref).await?;
 
     database.cleanup().await?;

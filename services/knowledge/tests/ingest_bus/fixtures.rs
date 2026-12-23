@@ -313,8 +313,7 @@ impl HttpStub {
     pub(crate) fn requests(&self) -> Vec<StubRequest> {
         self.requests
             .lock()
-            .map(|requests| requests.clone())
-            .unwrap_or_default()
+            .map_or_default(|requests| requests.clone())
     }
 
     /// How many requests asked for `path`.

@@ -420,7 +420,7 @@ async fn accepted_run_projects_exactly_one_search_document_row_with_derived_fiel
     assert_eq!(projected_document, document.document_id.0);
     assert_eq!(projected_title, "Pipeline");
     assert_eq!(projected_lead, "Evidence.");
-    assert!(projected_body.is_empty());
+    assert_eq!(projected_body, "");
 
     database.cleanup().await?;
     Ok(())
@@ -463,7 +463,7 @@ async fn persisted_search_projection_input_restores_the_projection()
     .await?;
     assert_eq!(title, "Pipeline");
     assert_eq!(lead, "Evidence.");
-    assert!(body.is_empty());
+    assert_eq!(body, "");
 
     sqlx::query("delete from knowledge.search_documents where source_ref_id = $1")
         .bind(source_ref_id)

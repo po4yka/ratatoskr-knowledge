@@ -307,8 +307,7 @@ fn fixture_result(
     let citation = context
         .sources
         .first()
-        .map(|source| source.revision_ref.as_str())
-        .unwrap_or_default();
+        .map_or_default(|source| source.revision_ref.as_str());
     serde_json::json!({
         "headline": "Synthetic grounded recap",
         "overview": "The committed evidence contains a bounded synthetic update.",

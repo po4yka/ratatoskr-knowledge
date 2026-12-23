@@ -10,7 +10,7 @@ explicit reindex jobs, and the optional recap and ingest JetStream workers are i
 
 ## Toolchain and gate
 
-`rust-toolchain.toml` pins Rust 1.97.0. Every command uses the committed lock file.
+`rust-toolchain.toml` pins Rust 1.100.1. Every command uses the committed lock file.
 
 ### Rust - the CI gate
 
@@ -131,9 +131,13 @@ kind of database and point the test URL at it:
 ```bash
 docker run -d --name ratatoskr-knowledge-pgvector \
   -e POSTGRES_USER=knowledge -e POSTGRES_PASSWORD=knowledge -e POSTGRES_DB=knowledge \
-  -p 127.0.0.1:15434:5432 pgvector/pgvector:pg17
+  -p 127.0.0.1:15434:5432 \
+  pgvector/pgvector:pg17@sha256:b513c48566e4777cd3370451400000c78eda6a08131d68f4c31d4a76f27bd8fd
 export KNOWLEDGE_TEST_DATABASE_URL=postgres://knowledge:knowledge@127.0.0.1:15434/knowledge
 ```
+
+The digest is the one in `ci.yml` and holds pgvector 0.8.7. The bare `pg17` tag now carries pgvector
+1.0.0, a major that waits for the deployment host.
 
 Always set the URL. Without it the tests use a built-in default that points at the Extractor's test
 database on port 5434.
@@ -149,7 +153,7 @@ fixture on the documented local port before the full gate:
 
 ```bash
 docker run -d --name ratatoskr-knowledge-nats -p 127.0.0.1:14223:4222 \
-  nats@sha256:558394a23dd3c36f2d3a64b51865fd09908010e80a542cea5e75c2af543ed62a -js
+  nats@sha256:fa092d225d8f01cf6a2e8dd0cb51f2dc9457a4cabc47996c18eb1c0bd79aa523 -js
 export KNOWLEDGE_TEST_NATS_URL=nats://127.0.0.1:14223
 ```
 
