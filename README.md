@@ -1,17 +1,18 @@
 # Ratatoskr Knowledge
 
-`ratatoskr-knowledge` is the interpretation bounded context for Ratatoskr. The current first slice
-accepts canonical Document IR, prepares a bounded article prompt, validates a small structured
-analysis, and persists the evidence and result.
+`ratatoskr-knowledge` is the interpretation bounded context for Ratatoskr. It accepts source material
+that other services captured, prepares a bounded prompt, validates a small structured analysis,
+persists the evidence and result, and makes the result searchable.
 
-> **Status:** the first article-analysis slice is implemented, first against a scripted provider and
-> now with a real `OpenRouter` adapter behind timeout, size-cap, rate, retry, cancellation, and
+> **Status:** article, repository, social, AI-archive, note and channel-recap analyses are
+> implemented, against a scripted provider and a real `OpenRouter` adapter behind timeout, size-cap, rate, retry, cancellation, and
 > budget controls, alongside a tenant-scoped full-text projection and operator-plane retrieval.
 > Versioned pgvector embeddings and hybrid ranking are implemented behind an optional embeddings
 > credential; lexical search remains the offline default. The optional channel-recap role consumes
 > one exact pre-provisioned JetStream durable and publishes terminal recap facts, and the optional
-> ingest role consumes four more (documents, social sources, AI archives, repository requests) and
-> publishes the completion facts of what it analysed; there is no public analysis endpoint.
+> ingest role consumes six more (documents, social sources, AI archives, repository requests, note
+> files, and note vaults). It publishes completion facts for social, AI-archive, and repository
+> analyses, and one acknowledgement per deletion fact. There is no public analysis endpoint.
 
 > [!IMPORTANT]
 > Ratatoskr is in development. The API, database, and contracts keep their first version. The
@@ -22,7 +23,7 @@ analysis, and persists the evidence and result.
 - two Rust packages: `crates/knowledge` and `services/knowledge`;
 - exact shared Document IR and identifier contract pins;
 - immutable source revisions and idempotent analysis-run identities;
-- monotonic run states and at most two recorded provider attempts;
+- monotonic run states, at most two provider calls per delivery, and at most ten spent calls per run;
 - `ArticleAnalysis` with a summary and source-block-backed key points;
 - deterministic complete-block context selection and a versioned prompt;
 - a hand-written scripted provider that makes no external request;
@@ -104,6 +105,8 @@ source_analysis_inbox
 source_analysis_heads
 ai_archive_object_inbox
 ai_archive_tombstones
+notes_files
+notes_disconnections
 search_projection_inputs
 search_documents
 embedding_chunks
@@ -462,7 +465,7 @@ the internal, contract-bound repository-analysis request on the ingest worker's
 `ratatoskr_knowledge_repository_requests` durable, analyses the repository README it fetches from
 GitHub's loopback byte endpoint, and publishes the completion or failure fact through the
 transactional outbox; the worker is dormant unless `RATATOSKR__INGEST__ENABLED=true`. Real `OpenRouter`
-inference is implemented through the library adapter and the manual smoke example; legacy import
+inference runs through the library adapter that the recap and ingest workers use; legacy import
 remains a separate planned change.
 
 ## Workspace integration
@@ -473,9 +476,8 @@ parts of this repository that other services depend on: `deploy/nats/identity.co
 KNOWLEDGE stanza of Platform's ACL, the seven durables this service verifies against the table Edge
 provisions, and the ports in `deploy/systemd/knowledge.conf.example` against the deployment target.
 The workspace's Telegram library profile starts Knowledge for search and read-state; it needs Docker
-and has not been run for this snapshot. The only cross-service run of Knowledge so far is the native
-smoke of the channel-digest recap path (Platform Edge, the bus, channel-digests, Knowledge with the
-scripted provider, back to the Edge operation), which passed with Knowledge's bus credential
-removed, so the deployed ACL was not in force for it; ingestion from the extractor, social
-captures, tombstone delivery and the repository analysis loop have no cross-service run. This
-repository remains independently buildable and testable.
+and has not been run for this snapshot. The native cross-service smoke of changeset XR-021 passed for
+ingestion from the extractor and the AI archives, the channel-digest recap, social captures, privacy
+deletion with tombstone delivery, and the repository analysis loop, with a loopback fake in place of
+the model provider. The changeset record in `ratatoskr-workspace` names the commits it ran against.
+This repository remains independently buildable and testable.

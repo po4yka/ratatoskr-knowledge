@@ -13,9 +13,11 @@ only `knowledge.*` objects:
   includes the archive id;
 - `analysis_runs` stores the complete source, contract, prompt, context-builder, and model-policy
   identity plus its monotonic state;
-- `analysis_attempts` stores at most two ordered calls with a closed reason and outcome vocabulary,
-  safe request metadata, token counts, validation code, adapter identity, concrete model, measured
-  latency, HTTP status, closed failure class, and a Knowledge-owned raw-response `BlobRef`;
+- `analysis_attempts` stores the ordered calls of a run, at most two per delivery and ten spent per run
+  (a call that failed transiently or that an operator must fix is not spent), with a closed reason and
+  outcome vocabulary, safe request metadata, token counts, validation code, adapter identity, concrete
+  model, measured latency, HTTP status, closed failure class, and a Knowledge-owned raw-response
+  `BlobRef`;
 - `analysis_outputs` stores the accepted typed JSON and its raw-response reference;
 - `provider_usage` records one row per real provider response with provider, model, input and output
   tokens, estimated cost in micro-US dollars, and recording time, indexed for UTC day and month
@@ -37,8 +39,11 @@ only `knowledge.*` objects:
   delivery from resurrecting a deleted source;
 - `repository_analysis_requests` keeps one pending request per idempotency digest together with the
   inbound event it came from, so its terminal fact carries the right correlation and causation;
+- `notes_files` orders the changes of one note file by connection sequence, and `notes_disconnections`
+  records a removed vault connection, so a late change never recreates a removed note;
 - `event_outbox` holds the completion facts (`knowledge.analysis.completed.v1`,
-  `knowledge.ai_archive_analysis.completed.v1` and the two repository facts) committed with the
+  `knowledge.ai_archive_analysis.completed.v1` and the two repository facts) and the deletion
+  acknowledgements, committed with the
   state change that produced them, unique by a natural dedupe key, until JetStream acknowledges
   publication;
 - `blob_erasure_queue` holds the Knowledge-owned digests of deleted rows until no row references
@@ -46,8 +51,7 @@ only `knowledge.*` objects:
 
 ## Constraints
 
-The complete analysis identity is unique. Attempt ordinals are unique per run and limited to one or
-two. A partial unique index permits one accepted output per run. Expected-state updates prevent a
+The complete analysis identity is unique. Attempt ordinals are unique per run and start at one. A partial unique index permits one accepted output per run. Expected-state updates prevent a
 replay from moving a terminal run backwards.
 
 The accepted output insert and transition to `persisted` use one transaction. A replay changes a

@@ -7,6 +7,7 @@
 - `DATA_MODEL.md` — `knowledge` schema and versioned derived records.
 - `THREAT_MODEL.md` — prompt injection, leakage, poisoning, and provider risks.
 - `TESTING.md` — deterministic tests and evaluation gates.
+- `ENGINEERING_RULES.md` — detailed rules per subsystem that `AGENTS.md` points to.
 - `IMPLEMENTATION_PLAN.md` — ordered vertical slices.
 - `adr/README.md` — decision process.
 

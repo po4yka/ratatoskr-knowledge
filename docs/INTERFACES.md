@@ -54,8 +54,8 @@ read-through boundary for the channel-digest service, not a public analysis API.
 - `RepositoryAnalysisConsumer` durably records
   `knowledge.repository_analysis.requested.v1` deliveries, preserves one pending request per
   immutable idempotency digest, and constructs a matching terminal completion or failure fact once.
-  It never calls a model: the future worker composes provider execution through the existing shared
-  rate and budget controls.
+  It never calls a model: the ingest worker composes provider execution through the shared rate and
+  budget controls.
 - `ArticlePipeline` records attempts with adapter identity, model, latency, HTTP status, and failure
   class; stores raw bytes before parsing; validates the result; and persists one accepted output.
   `FamilyPipeline` (social, archive and repository analyses) shares its attempt loop. Both resume a

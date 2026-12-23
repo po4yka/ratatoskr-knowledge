@@ -6,9 +6,9 @@ references:
 context: |
   `ratatoskr-knowledge` — The interpretation and retrieval bounded context. It turns captured, provenance-preserving source material into versioned structured analyses, searchable projections, embeddings, entities, topics and cross-source relationships.
 
-  Stack: Rust/Tokio, SQLx/PostgreSQL, PostgreSQL FTS and pgvector, JSON Schema validation, versioned prompt resources, provider adapters, BlobStore, tracing/OpenTelemetry, deterministic fixtures, evaluation tooling.
+  Stack: Rust/Tokio, SQLx/PostgreSQL, PostgreSQL FTS and pgvector, JSON Schema validation, versioned prompt resources, provider adapters, BlobStore, tracing, deterministic fixtures, evaluation tooling.
 
-  The first article-analysis slice is implemented: the Rust service foundation, immutable source and run state, versioned prompt and article contract, scripted provider pipeline, and one bounded OpenRouter adapter. Search, embeddings, event consumers, additional analysis families, and evaluation datasets remain planned.
+  Article, repository, social, AI-archive, note and channel-recap analyses are implemented on immutable source and run state, with a scripted provider, one bounded OpenRouter adapter, full-text and pgvector hybrid search, optional recap and ingest workers, deletion and reindex jobs, and offline evaluation of the article and recap families. Analysis of AI-archive artifacts and project knowledge files, and legacy import, remain planned.
 
   The gate command list is the fenced block in DEVELOPMENT.md. That list and .github/workflows/ci.yml are one list, and a step in ci.yml fails when they differ, so change both or neither.
 

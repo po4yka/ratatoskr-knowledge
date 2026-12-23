@@ -24,4 +24,4 @@ Scraping, provider-account synchronization, ownership of raw provider archives, 
 
 Implemented first slice: extracted Document IR -> deterministic context -> scripted or `OpenRouter`
 structured summary -> validation -> persisted analysis. FTS, vector indexing, and authorized search
-remain later plan items.
+followed and are implemented.

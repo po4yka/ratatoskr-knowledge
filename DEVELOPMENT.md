@@ -1,16 +1,16 @@
 # Developing Ratatoskr Knowledge
 
 > Status: Active
-> Last reviewed: 2026-08-21
+> Last reviewed: 2026-12-23
 
-The first article-analysis slice uses a scripted provider for offline gates, an `OpenRouter` adapter
-for real inference behind timeout, size-cap, rate, retry, cancellation, and budget controls, and a
-disposable `PostgreSQL` 17 database. PostgreSQL full-text search, pgvector embeddings with hybrid
-ranking, and explicit reindex jobs are implemented; external message handling is not.
+The service uses a scripted provider for offline gates and an `OpenRouter` adapter for real inference
+behind timeout, size-cap, rate, retry, cancellation, and budget controls. Tests use disposable
+PostgreSQL 17 databases. PostgreSQL full-text search, pgvector embeddings with hybrid ranking,
+explicit reindex jobs, and the optional recap and ingest JetStream workers are implemented.
 
 ## Toolchain and gate
 
-`rust-toolchain.toml` pins Rust 1.97. Every command uses the committed lock file.
+`rust-toolchain.toml` pins Rust 1.97.0. Every command uses the committed lock file.
 
 ### Rust - the CI gate
 
@@ -144,6 +144,9 @@ docker run -d --name ratatoskr-knowledge-pgvector \
   -p 127.0.0.1:15434:5432 pgvector/pgvector:pg17
 export KNOWLEDGE_TEST_DATABASE_URL=postgres://knowledge:knowledge@127.0.0.1:15434/knowledge
 ```
+
+Always set the URL. Without it the tests use a built-in default that points at the Extractor's test
+database on port 5434.
 
 A stock `postgres:17` image fails schema application with "extension vector is not available"; that
 error means the image, not the code. A deployed host differs in one way: the service role is not a

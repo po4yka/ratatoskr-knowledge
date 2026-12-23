@@ -1,8 +1,11 @@
 # Ratatoskr Knowledge Architecture
 
-> Status: target architecture. The first article-analysis slice and one bounded `OpenRouter`
-> adapter are implemented; later analysis families, indexing, retrieval, and additional provider
-> adapters remain targets.
+> Status: target architecture. The article, repository, social, AI-archive, note and channel-recap
+> analyses, one bounded `OpenRouter` adapter, full-text and pgvector retrieval, the evaluation
+> harness, deletion and reindex jobs, and the recap and ingest workers are implemented. Entities and
+> relations, privacy classes, local models, artifact and project-file analysis, and legacy import
+> remain targets. Where a name here differs from the tree, the tree is right: see `README.md` for the
+> packages and `schema.sql` for the tables.
 
 ## 1. Purpose
 
@@ -53,6 +56,8 @@ Source services remain authoritative for source records. Knowledge stores analys
 
 ## 3. Repository structure
 
+This was the planned layout. The tree has two packages: `crates/knowledge` and `services/knowledge`.
+
 ```text
 ratatoskr-knowledge/
 ├── crates/
@@ -84,7 +89,7 @@ Prompt content and evaluation fixtures are versioned source artifacts, not inlin
 
 ## 4. Bounded context and data ownership
 
-Knowledge owns:
+The target set of tables is below. [`DATA_MODEL.md`](DATA_MODEL.md) describes the current ones.
 
 ```text
 knowledge.analysis_requests
@@ -507,6 +512,8 @@ Entity merges are reversible and preserve aliases and source mentions. An LLM su
 
 ### 16.1. Commands consumed
 
+These are targets. The live inputs are in section 16.2.
+
 ```text
 knowledge.analysis.requested.v1
 knowledge.reindex.requested.v1
@@ -517,9 +524,9 @@ knowledge.repository_analysis.requested.v1
 
 ### 16.2. Source events consumed
 
-Live: consumed by the ingest worker through four Edge-provisioned durables on `ratatoskr_events`
-(`ratatoskr_knowledge_documents`, `_social_sources`, `_ai_archive`, `_repository_requests`), and by
-the channel-recap worker through `ratatoskr_knowledge_channel_recap` on `ratatoskr_commands`.
+Live: consumed by the ingest worker through six Edge-provisioned durables on `ratatoskr_events`
+(`ratatoskr_knowledge_documents`, `_social_sources`, `_ai_archive`, `_repository_requests`,
+`_notes_files`, `_notes_vaults`), and by the channel-recap worker through `ratatoskr_knowledge_channel_recap` on `ratatoskr_commands`.
 
 ```text
 cmd.knowledge.channel_digest_recap.requested.v1
@@ -536,6 +543,8 @@ evt.ai_archive.artifact.added.v1
 evt.ai_archive.artifact.updated.v1
 evt.ai_archive.subject.tombstoned.v1
 evt.knowledge.repository_analysis.requested.v1
+evt.notes.file.changed.v1
+evt.notes.vault.disconnected.v1
 ```
 
 Not consumed, and not planned under these names: `github.repository.observed.v1`,
@@ -556,6 +565,7 @@ evt.knowledge.repository_analysis.completed.v1
 evt.knowledge.repository_analysis.failed.v1
 evt.knowledge.channel_digest_recap.completed.v1
 evt.knowledge.channel_digest_recap.failed.v1
+evt.knowledge.deletion.acknowledged.v1
 ```
 
 `knowledge.analysis.failed.v1`, `knowledge.search_document.indexed.v1` and

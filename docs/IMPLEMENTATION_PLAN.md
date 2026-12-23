@@ -10,12 +10,11 @@
   protected raw output, atomic persistence, and replay.
 - [x] 5. Add one real provider adapter behind privacy, timeout, rate, cancellation, and budget
   controls.
-- [ ] 6. Implement PostgreSQL FTS and authorization-aware search documents.
+- [x] 6. Implement PostgreSQL FTS and authorization-aware search documents.
 - [x] 7. Add pgvector embeddings, chunk and model versioning, and hybrid ranking.
 - [x] 8. Add an evaluation harness, privacy deletion, and explicit reindex jobs.
-- [ ] 9. Add repository, social, and AI archive analysis families through separate changesets.
+- [x] 9. Add repository, social, and AI archive analysis families through separate changesets.
 - [ ] 10. Define legacy import only if real legacy data exists and has measured value.
 
-Items 1 through 5 are the implemented first article-analysis slice: the scripted provider proved the
-pipeline and the `OpenRouter` adapter now carries real inference behind the same seam. Later items
-are not part of the current runtime.
+Items 1 through 9 are implemented. Note analysis and the channel recap were added later through their
+own changesets. AI-archive artifacts and project knowledge files are recorded but not analysed.
