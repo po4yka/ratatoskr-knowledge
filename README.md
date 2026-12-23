@@ -393,7 +393,7 @@ identifier is reported as the same scoped absence as a missing one.
 `limit`, and `offset`. It returns the accepted `analysis_id`, effective `read_state`, and
 `has_more`; a missing state row is unread. Tenant and state filtering happen before ranking and
 pagination. This is a loopback adapter for Platform, not a public client API. Its fleet-visible
-contract is `library-search-read-state` in the `ratatoskr-workspace` OpenSpec store.
+contract is `docs/specs/library-search-read-state.md` of `ratatoskr-workspace`.
 `GET /v1/capabilities` is the bounded loopback document Platform samples; it names both
 `library.search` and `library.read_state`, and a partial document is not sufficient for either
 public capability.

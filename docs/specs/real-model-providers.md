@@ -1,0 +1,82 @@
+# Real model provider
+
+How Knowledge calls its one real inference provider, OpenRouter, how it bounds time and spend, and what never
+leaves the process. [Provider pipeline](fake-provider-pipeline.md) describes what happens with the answer.
+
+## Wire format
+
+- There is exactly one real adapter. It speaks the OpenRouter chat completions protocol behind the
+  provider-neutral boundary.
+- The fixed policy is the system message. The task, the output schema and the untrusted source content are in the
+  user message. The body carries the model id, a JSON-only response format and the output token bound, and never a
+  credential.
+- A success gives the content bytes, which are still untrusted, the input and output tokens and the provider
+  request identity.
+- Contract tests check the mapping with recorded fixtures and make no live request.
+
+| Answer | Class | Kind |
+|---|---|---|
+| Rate limit | `rate_limited` | transient |
+| Server fault | `server_error` | transient |
+| Network fault | `network` | transient |
+| Deadline, 408 | `timeout` | transient |
+| 401, 403 | `auth_error` | waits for the operator |
+| 402 | `payment_required` | waits for the operator |
+| 404 | `model_unavailable` | waits for the operator |
+| Other client error | `request_invalid` | permanent |
+| Body above the cap | `size_limit` | permanent |
+
+Each classified answer keeps its HTTP status.
+
+## Transport limits
+
+- Each call has a deadline (default 30000 ms). A stalled server gives a transient `timeout`.
+- The response is read in parts and cut off at the cap (default 1048576 bytes). The process never holds more of the
+  body than that.
+- The adapter repeats a rate limit, a server fault or a network fault, with at most 3 tries and a jittered backoff.
+  A timeout, an operator refusal and a permanent failure are not repeated inside the call.
+- One limiter spaces the starts of all inference requests of the process (default 60 per minute). A second request
+  starts no earlier than one interval after the first.
+
+## Spend
+
+- Each real provider response adds one row to the usage ledger: provider, model, input tokens, output tokens,
+  estimated cost in micro-US dollars and time.
+- Before a call the ledger projects the request from the context size, the output token bound and the configured
+  prices. The call is refused, and no request starts, when the projection passes any of the four ceilings.
+
+| Ceiling (UTC) | Default |
+|---|---|
+| Daily tokens | 2000000 |
+| Monthly tokens | 20000000 |
+| Daily cost | 5000000 micro-US dollars |
+| Monthly cost | 50000000 micro-US dollars |
+
+- All analysis families share this ledger. The cost ceilings use the configured prices, so a call can be refused
+  while tokens are left.
+
+## Retry, repair and cancellation
+
+- One delivery makes at most two recorded attempts, and each attempt makes at most the tries of the adapter. When
+  every try gives a server fault, the delivery ends after exactly two attempts with no output.
+- An invalid first response and a repair that recovers from a transport fault complete the run with two attempts and
+  one result.
+- A run that is cancelled during a call stays at `model_requested` with the open attempt recorded and no output. A
+  later delivery completes it once and gives at most one accepted result.
+
+## Attempt records and logs
+
+- An attempt stores the provider, the model, the latency and, when there is one, the HTTP status and one failure class
+  from the closed list.
+- Logs carry only these facts. They never carry a credential, a prompt, source content or a response body.
+- The credential is redacted in diagnostics, is never written to the database, and goes only into the
+  authorization header.
+
+## Configuration
+
+- All settings come from strict `RATATOSKR__` environment keys: credential, base URL, model, prices, output token
+  bound, request spacing and the four ceilings. Each has a finite default except the credential.
+- An unknown key, a value that is not Unicode or an invalid value stops the startup. The message names the key and the
+  rule and never the value.
+- A credential needs a model id. Without a credential the process and the default tests stay offline.
+- A plain-text base URL is accepted only for a loopback host.

@@ -8,6 +8,7 @@
 - `THREAT_MODEL.md` — prompt injection, leakage, poisoning, and provider risks.
 - `TESTING.md` — deterministic tests and evaluation gates.
 - `ENGINEERING_RULES.md` — detailed rules per subsystem that `AGENTS.md` points to.
+- `specs/` — the behaviour that holds today, one short file per topic.
 - `IMPLEMENTATION_PLAN.md` — ordered vertical slices.
 - `adr/README.md` — decision process.
 

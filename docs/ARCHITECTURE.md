@@ -766,7 +766,7 @@ before disabling or reverting the producer route.
 The recap worker may use the existing controlled `OpenRouter` composition, while scripted mode is
 the credential-free composed-test path. The loopback `/internal/search` and user-content adapters expose tenant-scoped
 query and read-state behavior to Platform; they are not public routes. Their cross-repository
-contract is `library-search-read-state` in the workspace OpenSpec store. Additional analysis
+contract is `docs/specs/library-search-read-state.md` of `ratatoskr-workspace`. Additional analysis
 transport adapters remain future deployment changes.
 Split processes only after a measured scaling or security need exists.
 

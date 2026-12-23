@@ -1,0 +1,34 @@
+# Social analysis
+
+How Knowledge analyses one normalized post of X, Threads or Instagram, and what counts as evidence for it.
+[Knowledge ingest](knowledge-ingest.md) describes the delivery of the events.
+
+## Admission
+
+- A published captured or updated fact is validated and bound to the immutable content digest of its
+  snapshot. The snapshot keeps its platform and capture provenance.
+- One family, version and source input has at most one analysis identity. A newer snapshot creates one new
+  identity. A redelivery creates no second run and no second spend.
+
+## Grounding
+
+- The family has its own versioned prompt, context builder and schema. The provider sees the platform, the
+  source identity and the text of the post.
+- `summary` has 1–2000 characters, `topics` at most 12 items, `evidence_excerpt` 1–500 characters, and
+  `confidence` is `grounded` or `limited`. An unknown field is refused.
+- `evidence_excerpt` must be an exact part of the post text. Linked material is external context, never
+  evidence for the post.
+- A response that quotes text outside the post is rejected, and no search entry is created.
+- An accepted analysis and its search entry keep the source identity and the content digest, and only the
+  owning tenant sees them.
+
+## Completion
+
+`knowledge.analysis.completed.v1` is published once for each accepted analysis of a snapshot. It names the owner,
+the source and the content digest, and carries no text.
+
+## Spend
+
+A social call is checked against the shared [budget ledger](real-model-providers.md) before it is made. When
+earlier work of any family used the daily budget, the provider is not called and the event waits for a later
+delivery.

@@ -1,0 +1,135 @@
+# Knowledge ingest
+
+How Knowledge consumes the events of the other services, runs one analysis for each source revision, and
+publishes its own facts. The operator sees the counters and the log; the producers see the acknowledgements.
+
+## Consumers
+
+The stream is `ratatoskr_events`. Edge creates the durables; Knowledge verifies them and never creates one.
+
+| Durable | Subject | Producer |
+|---|---|---|
+| `ratatoskr_knowledge_documents` | `evt.content.document.extracted.v1` | `ratatoskr-extractor` |
+| `ratatoskr_knowledge_social_sources` | `evt.social.source.>` | `ratatoskr-x`, `ratatoskr-instagram`, `ratatoskr-threads` |
+| `ratatoskr_knowledge_ai_archive` | `evt.ai_archive.>` | `ratatoskr-chatgpt`, `ratatoskr-claude` |
+| `ratatoskr_knowledge_repository_requests` | `evt.knowledge.repository_analysis.requested.v1` | `ratatoskr-github` |
+| `ratatoskr_knowledge_notes_files` | `evt.notes.file.changed.v1` | `ratatoskr-notes` |
+| `ratatoskr_knowledge_notes_vaults` | `evt.notes.vault.>` | `ratatoskr-notes` |
+
+- Every NATS connection uses the inbox prefix `_INBOX_knowledge`. The Knowledge stanza of the broker ACL
+  allows a subscription to that prefix and to nothing else, so a client on the default `_INBOX` gets no reply.
+
+Tests: `services/knowledge/tests/ingest_bus/authorized.rs`.
+
+## Documents
+
+- A `content.document.extracted.v1` event is accepted only from the extractor and only with a tenant. The
+  document blob of the extractor becomes the source reference, and the article analysis makes the document
+  searchable.
+- For the owner context `ratatoskr-extractor` a tenant has at most one `source_refs` row per content digest,
+  whatever `document_id` the event carries. The database enforces it.
+- A second event with the same tenant and digest is `AlreadyAnalysed`: it creates no source, run or search
+  entry. When it has another `document_id`, the search entry keeps the first one.
+- Two tenants with the same digest keep their own rows. A snapshot that Knowledge owns keeps its full
+  identity, so two archives can hold the same digest.
+
+## Order of revisions
+
+- For one social or archive source, a delivery becomes the head when its `observed_at` is later, or equal with
+  a greater event id. It is then `AcceptedCurrent` and is analysed. An equal digest is not analysed again.
+- A strictly older delivery, or an equal one with a smaller event id, is `AcceptedHistorical` and leaves the
+  head unchanged. A repeated event is a duplicate.
+- A source is searchable as its head only. The analysis of the head removes the search entries and projection
+  inputs of older revisions in the same transaction. A revision that is stored after the head moved does not
+  become searchable. The analyses of older revisions stay.
+- After a deletion, an archive can announce a conversation again without the deleted part and with its
+  original `imported_at`. The conversation is then searchable and the deleted part is not.
+
+## Removals
+
+- `social.source.removed.v1` deletes the heads, inbox rows, search entries and analyses of the source, and
+  leaves a tombstone. An older capture that arrives later is recorded as tombstoned and not analysed. A later
+  capture is accepted.
+- `ai_archive.subject.tombstoned.v1` deletes as [AI archive analysis](ai-archive-analysis.md) describes.
+- A failure during a removal that can recover is redelivered without a limit. A repeat of an applied tombstone
+  first finishes the pending blob erasure and is then acknowledged.
+
+## Deletion acknowledgement
+
+- Knowledge publishes one `knowledge.deletion.acknowledged.v1` for each deletion fact that it applied or refused.
+  It names the family (`ai_archive` or `social`), the owner, the subject, the outcome and the acknowledged
+  event id, and it carries no content.
+- The outcome is `applied` only after the rows are deleted and the blobs are erased. While the erasure fails,
+  the delivery is redelivered and nothing is acknowledged.
+- A subject that Knowledge never held is `applied`, and its tombstone is recorded.
+- A subject that belongs only to another tenant is `refused` with `foreign_subject`. The delivery ends at once and
+  the rows of the other tenant stay.
+- A repeat produces a second acknowledgement only when the first was published more than one minute before.
+- A message that is undecodable, from a wrong producer or without a tenant is never acknowledged this way.
+
+Tests: `services/knowledge/tests/ingest_bus/deletion_ack.rs`, `services/knowledge/tests/ingest_bus/tombstone.rs`.
+
+## Failures
+
+- A delivery that can never succeed is terminated at its first delivery, without state and with a closed class
+  in the log. Examples are `undecodable`, `producer`, `unsupported`, `foreign_subject`, and `unanalysable` for a
+  response that stayed invalid, a permanent provider failure or a source that the schema cannot hold.
+- A failure that a later delivery can fix is negatively acknowledged with a delay of
+  `min(2 s * 2^(delivered - 1), 60 s)`: 2, 4, 8, 16, 32 and then 60 seconds. It is never terminated, whatever
+  the number of deliveries.
+- The repository family differs for a plain transient fault, for example an unavailable README. Its fifth
+  delivery publishes one retryable `knowledge.repository_analysis.failed.v1` without content and acknowledges
+  the request.
+- A provider refusal that an operator can fix, and a used spend budget, are waited out in every family. The
+  repository family publishes no failure for them after any number of deliveries.
+
+| Provider status | Class | Kind |
+|---|---|---|
+| 401, 403 | `auth_error` | `OperatorAction` |
+| 402 | `payment_required` | `OperatorAction` |
+| 404 | `model_unavailable` | `OperatorAction` |
+| 400, 422, other client errors | `request_invalid` | permanent |
+
+Tests: `services/knowledge/tests/ingest_bus/redelivery.rs`, `services/knowledge/tests/ingest_bus/repository_wait.rs`.
+
+## Resuming a run
+
+- A run of every family on this page starts from the state in the database, under a per-run lock. A redelivery after a
+  transient failure or a stopped worker finishes the same run, with one accepted output and one search entry.
+- A call that was in flight when a worker stopped is recorded as interrupted, and the run continues.
+- A stored response is validated again without a provider call, also when the run is still at `model_requested`.
+  The provider is called only to repair a stored response that is invalid.
+- A run ends after 10 spent calls. A transient failure, an operator refusal and a budget refusal are recorded
+  and not spent, so an outage of any length never uses up a run. A failed run with 10 spent calls is not
+  reopened, also when its newest call failed transiently.
+
+Tests: `services/knowledge/tests/ingest_bus/resume.rs`, `crates/knowledge/tests/pipeline_resume.rs`.
+
+## Outgoing facts
+
+- Each completion or failure fact is written to the outbox in the transaction of the state change. A second
+  settle adds no row, because the row has a stable dedupe key.
+- The outbox id is the message id. A row is marked published only after the broker acknowledged it, so a stop
+  before that loses nothing.
+
+## Visibility
+
+- `knowledge_ingest_redeliveries_total` on the operator listener counts every retryable negative
+  acknowledgement. It has no label.
+- From the second delivery on, each one is logged with `family`, `class` and `delivered`, and never with content
+  or the tenant.
+- No table records an abandoned delivery.
+
+## Size limits
+
+- `RATATOSKR__LIMITS__BLOB_BYTES` alone bounds a stored blob. The default 16777216 holds the snapshot of the
+  largest conversation that a producer can send. A larger snapshot is rejected with a size class and leaves no
+  partial row.
+- `RATATOSKR__LIMITS__RAW_RESPONSE_BYTES` (default 1048576) bounds only one provider response. A larger one is cut
+  off before it is stored.
+- The configuration is refused when `blob_bytes` is below 8388608 or below `raw_response_bytes`. The message names
+  both limits.
+- A search entry holds at most 300000 bytes of title, lead and body together, cut at a character boundary. Its
+  `tsvector` then always stays below 1000000 bytes, near the PostgreSQL limit.
+
+Tests: `services/knowledge/tests/ingest_bus/large_conversation.rs`.

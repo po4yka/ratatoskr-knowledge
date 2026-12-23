@@ -1,0 +1,46 @@
+# Privacy deletion
+
+How Knowledge erases everything that it derived for a tenant, a source or an archive, and what stays.
+
+## Scopes
+
+| Scope | Selected by | Removes |
+|---|---|---|
+| Tenant | tenant | every row of the tenant |
+| Source | tenant, owner context, source document identifier | every revision of that source and its derived rows |
+| Archive | tenant, archive identifier | every source of that archive and its derived rows |
+
+- One transaction removes `source_refs`, `analysis_runs`, `analysis_attempts`, `analysis_outputs`,
+  `search_projection_inputs`, `search_documents`, `embedding_chunks` and `embedding_failures`.
+- It also removes the [user content](user-content.md) and the inbox state: inbox snapshots, heads, archive
+  object payloads, repository requests, tombstones, note guards and outbox rows. A source or archive scope
+  removes only the matching rows, and keeps sibling rows and the receipt that makes its own tombstone
+  idempotent.
+- Tags, collections and the [channel recap](channel-digest-recap-analysis.md) state go only with a tenant. The
+  rows of all six recap tables are counted together as `channel_recap_rows`.
+- Other tenants and sibling sources never change.
+
+## Audit and verification
+
+- Each deletion writes one `deletion_records` row in the same transaction, with the scope, the identifiers, the
+  count for each table, the number of removed blobs and the completion time. Another connection sees either all
+  rows and no audit, or no rows and the audit.
+- The job then checks that no row of the scope is left, the inbox and recap rows included. A surviving row
+  fails the deletion.
+- A deletion can run again. The receipt and the audit then show zero rows.
+
+## Blobs
+
+- The deletion queues only the Knowledge-owned digests of the rows that it deletes, in the same transaction. It
+  never lists the blob root.
+- After the commit a queued blob is removed only when no attempt, output, recap attempt or source still
+  references it. A blob that another tenant shares stays readable.
+- Blobs that another service owns are never removed. The receipt lists their digests.
+- A later deletion also collects what an interrupted one left in the queue, and reports it apart from its own
+  removals.
+- Registering a reference and erasing a blob take the same per-digest lock. A registrar that finds the blob
+  gone stores it again from the bytes it holds, so no committed row references a missing blob.
+
+## What stays
+
+`provider_usage` is never changed. It is the evidence for the spend limits and names no tenant and no source.

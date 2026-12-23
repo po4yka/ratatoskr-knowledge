@@ -1,0 +1,58 @@
+# Search documents
+
+The search entry of an accepted analysis, and how Edge and other internal callers search and browse the
+entries of one tenant.
+
+## Entries
+
+- An accepted analysis creates one search entry for its source revision, with the document identifier, the
+  title, the lead, the body and the newest accepted output. A run without an accepted output creates and
+  changes nothing.
+- A newer accepted output replaces the text and the output reference. An older output never replaces a newer
+  one.
+- A social, archive or note source is searchable as its current revision only
+  ([knowledge ingest](knowledge-ingest.md)). A document and a repository keep one entry for each revision.
+- The text of an entry is at most 300000 bytes. The title is kept first, then the lead, then the body.
+- The entry of an archived conversation has the conversation title as title, the plain text of its messages as
+  body, and the text of the first message cut at 280 characters as lead. It holds no identifier, role label or
+  prompt scaffold, so a search for `conversation_id`, `message_id`, `family` or `role` finds nothing.
+
+## Tenant scope
+
+Every result, title, snippet, rank and count comes only from entries of the requested tenant. No search path
+shows an entry of another tenant.
+
+## Queries
+
+- A query with text orders the matches by descending relevance. Ties go to the most recently updated entry,
+  then to the entry identity. A match in the title ranks above a match in the body only.
+- Each match has a rank above zero and a short snippet from the lead and body, with the matched words marked.
+- A missing, empty or blank query browses the entries, the most recently updated first. The results have no
+  snippet and no rank.
+
+## Read state
+
+- Each result names the newest accepted output as `analysis_id` and its effective `read_state`, `read` or
+  `unread`. An output without an `analysis_user_states` row is `unread`. A state on an older output does not
+  change the newer one.
+- An optional filter takes `read` or `unread`. It applies after the tenant scope and before ranking, order,
+  offset, limit and `has_more`. A filtered page is therefore full when enough entries match, and it keeps their
+  relative order.
+- The state rows of another tenant never change a result or a page boundary.
+
+## Endpoint
+
+- The API listener serves `GET /internal/search`. The operator listener does not.
+- The parameters are `tenant` (required), `q`, `read_state`, `limit` (1–100, default 25) and `offset` (0 or
+  more). An unknown parameter is refused.
+- The response is JSON with `results` and `has_more`. A result has `analysis_id`, `owner_context`,
+  `document_id`, `title`, `snippet`, `rank` and `read_state`.
+
+| Status | Error | Cause |
+|---|---|---|
+| 400 | `missing_tenant` | No tenant. |
+| 400 | `invalid_parameters` | A value is out of range or not in the closed set. It is never clamped. |
+| 500 | `search_unavailable` | The search store failed. |
+
+An invalid request fails with an explanation before any database work, and an error never tells anything about
+another tenant.
