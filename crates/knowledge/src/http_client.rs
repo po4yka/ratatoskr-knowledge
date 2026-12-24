@@ -2,6 +2,8 @@
 
 use std::sync::Arc;
 
+use crate::{ProviderError, ProviderFailure, ProviderFailureClass};
+
 /// Returns a `reqwest` client builder whose TLS trusts only the roots compiled into the binary.
 ///
 /// `reqwest` is built with `rustls-no-provider`. A client that `reqwest` configures itself in that
@@ -39,6 +41,62 @@ fn tls_config() -> Result<rustls::ClientConfig, rustls::Error> {
     .with_no_client_auth();
     config.alpn_protocols = vec![b"http/1.1".to_vec()];
     Ok(config)
+}
+
+/// Classifies a provider request that got no HTTP answer.
+///
+/// A connection that was never established is a network fault, also when it ran into the connect
+/// timeout: the provider got no request and bills nothing. After that a timeout stays a timeout.
+pub(crate) fn send_failure(error: &reqwest::Error) -> ProviderFailure {
+    if error.is_timeout() && !error.is_connect() {
+        return timeout_failure();
+    }
+    ProviderFailure {
+        error: ProviderError::Transient,
+        class: ProviderFailureClass::Network,
+        http_status: None,
+    }
+}
+
+/// Reads a provider answer in parts and never holds more of it than `byte_cap`.
+///
+/// A connection that breaks here keeps the status of the answer, because the provider has done the
+/// work: [`ProviderFailure::may_be_billed`] and the retry of the adapters depend on it.
+pub(crate) async fn read_capped(
+    mut response: reqwest::Response,
+    byte_cap: usize,
+) -> Result<Vec<u8>, ProviderFailure> {
+    let mut bytes = Vec::new();
+    loop {
+        let chunk = match response.chunk().await {
+            Ok(Some(chunk)) => chunk,
+            Ok(None) => return Ok(bytes),
+            Err(error) if error.is_timeout() => return Err(timeout_failure()),
+            Err(_) => {
+                return Err(ProviderFailure {
+                    error: ProviderError::Transient,
+                    class: ProviderFailureClass::Network,
+                    http_status: Some(response.status().as_u16()),
+                });
+            }
+        };
+        if bytes.len().saturating_add(chunk.len()) > byte_cap {
+            return Err(ProviderFailure {
+                error: ProviderError::Permanent,
+                class: ProviderFailureClass::SizeLimit,
+                http_status: None,
+            });
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+}
+
+const fn timeout_failure() -> ProviderFailure {
+    ProviderFailure {
+        error: ProviderError::Transient,
+        class: ProviderFailureClass::Timeout,
+        http_status: None,
+    }
 }
 
 #[cfg(test)]

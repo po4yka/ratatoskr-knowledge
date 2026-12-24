@@ -12,6 +12,8 @@ use ratatoskr_knowledge::{
     ScriptedEmbeddingProvider, ScriptedEmbeddingSuccess, SourceReference,
 };
 
+#[path = "indexer/fair_queue.rs"]
+mod fair_queue;
 #[path = "indexer/provider_change.rs"]
 mod provider_change;
 
@@ -294,7 +296,6 @@ async fn indexing_pass_transitions_persisted_runs_once() -> Result<(), Box<dyn s
 
     let outcome = indexer.process_pending().await?;
     assert_eq!(outcome.indexed, 2);
-    assert_eq!(outcome.skipped_without_projection, 1);
     assert_eq!(outcome.failed, 0);
 
     let states: Vec<(String,)> =
@@ -806,8 +807,10 @@ async fn indexing_failure_is_explicit_and_bounded() -> Result<(), Box<dyn std::e
 
     // The bound is reached: further passes make no provider calls.
     let outcome_bounded = failing.process_pending().await?;
-    assert_eq!(outcome_bounded.failed, 0);
-    assert_eq!(outcome_bounded.bound_skipped, 1);
+    assert_eq!(
+        outcome_bounded,
+        ratatoskr_knowledge::IndexingOutcome::default()
+    );
     let (attempts_total,): (Option<i64>,) =
         sqlx::query_as("select sum(attempt) from knowledge.embedding_failures")
             .fetch_one(database.database.pool())

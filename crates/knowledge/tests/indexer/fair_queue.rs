@@ -1,0 +1,112 @@
+//! A run that cannot be indexed never holds back the runs behind it.
+
+use ratatoskr_knowledge::test_support::TestDatabase;
+use ratatoskr_knowledge::{
+    ChunkPolicy, Indexer, IndexerLimits, ProviderError, ScriptedEmbeddingProvider,
+    ScriptedEmbeddingSuccess,
+};
+
+use super::{SeededSource, scripted_provider, seed_source};
+
+const HEALTHY: Result<ScriptedEmbeddingSuccess, ProviderError> =
+    Ok(ScriptedEmbeddingSuccess { input_tokens: 9 });
+
+/// An indexer that takes one source for each pass, so the first source in the queue is the only one.
+fn one_by_one(
+    database: &TestDatabase,
+    provider: ScriptedEmbeddingProvider,
+    max_failure_attempts: i32,
+) -> Result<Indexer<ScriptedEmbeddingProvider>, Box<dyn std::error::Error>> {
+    Ok(Indexer::new(
+        &database.database,
+        provider,
+        ChunkPolicy::new(1600, 200)?,
+        IndexerLimits {
+            batch_sources: 1,
+            max_input_characters: 120_000,
+            max_failure_attempts,
+        },
+    ))
+}
+
+async fn state(
+    database: &TestDatabase,
+    source: &SeededSource,
+) -> Result<String, Box<dyn std::error::Error>> {
+    Ok(
+        sqlx::query_scalar("select state from knowledge.analysis_runs where run_id = $1")
+            .bind(source.run_id)
+            .fetch_one(database.database.pool())
+            .await?,
+    )
+}
+
+#[tokio::test]
+async fn a_run_without_a_search_entry_does_not_hold_the_queue()
+-> Result<(), Box<dyn std::error::Error>> {
+    let database = TestDatabase::create().await?;
+    let without_entry = seed_source(&database, "persisted", false).await?;
+    let newer = seed_source(&database, "persisted", true).await?;
+
+    one_by_one(&database, scripted_provider(vec![HEALTHY]), 5)?
+        .process_pending()
+        .await?;
+
+    assert_eq!(state(&database, &newer).await?, "indexed");
+    assert_eq!(state(&database, &without_entry).await?, "persisted");
+    database.cleanup().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_failing_source_does_not_hold_the_queue() -> Result<(), Box<dyn std::error::Error>> {
+    for max_failure_attempts in [1, 5] {
+        let database = TestDatabase::create().await?;
+        let failing = seed_source(&database, "persisted", true).await?;
+        let newer = seed_source(&database, "persisted", true).await?;
+        let indexer = one_by_one(
+            &database,
+            scripted_provider(vec![Err(ProviderError::Permanent), HEALTHY]),
+            max_failure_attempts,
+        )?;
+
+        assert_eq!(indexer.process_pending().await?.failed, 1);
+        assert_eq!(indexer.process_pending().await?.indexed, 1);
+
+        assert_eq!(state(&database, &newer).await?, "indexed");
+        assert_eq!(state(&database, &failing).await?, "persisted");
+        database.cleanup().await?;
+    }
+    Ok(())
+}
+
+/// A spent budget would otherwise use up the attempts of every waiting source within seconds, and
+/// none of them would be tried again when the budget is back.
+#[tokio::test]
+async fn a_refusal_that_concerns_every_source_ends_the_pass_and_spends_no_attempt()
+-> Result<(), Box<dyn std::error::Error>> {
+    let database = TestDatabase::create().await?;
+    let source = seed_source(&database, "persisted", true).await?;
+    seed_source(&database, "persisted", true).await?;
+    let limits = IndexerLimits {
+        batch_sources: 8,
+        max_input_characters: 120_000,
+        max_failure_attempts: 1,
+    };
+    let refused = || Err(ProviderError::BudgetExhausted);
+    let indexer = Indexer::new(
+        &database.database,
+        scripted_provider(vec![refused(), HEALTHY, HEALTHY]),
+        ChunkPolicy::new(1600, 200)?,
+        limits,
+    );
+
+    let first = indexer.process_pending().await?;
+    assert_eq!((first.failed, first.indexed), (1, 0), "the pass ends");
+    let second = indexer.process_pending().await?;
+
+    assert_eq!((second.failed, second.indexed), (0, 2));
+    assert_eq!(state(&database, &source).await?, "indexed");
+    database.cleanup().await?;
+    Ok(())
+}

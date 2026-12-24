@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::embeddings::projected_input_tokens;
+use crate::http_client::{read_capped, send_failure};
 use crate::{
     EmbeddingIdentity, EmbeddingProvider, EmbeddingResponse, ProviderError, ProviderFailure,
     ProviderFailureClass, ProviderSecret, RetryPolicy, classify_error,
@@ -217,8 +218,7 @@ impl HttpEmbeddings {
             .await;
         let response = match response {
             Ok(response) => response,
-            Err(error) if error.is_timeout() => return Err(timeout_failure()),
-            Err(_) => return Err(network_failure()),
+            Err(error) => return Err(send_failure(&error)),
         };
         let status = response.status();
         if !status.is_success() {
@@ -360,13 +360,7 @@ impl EmbeddingProvider for HttpEmbeddings {
             match self.try_once(&body, &inputs).await {
                 Ok(response) => return Ok(response),
                 Err(failure) => {
-                    let retryable = matches!(
-                        failure.class,
-                        ProviderFailureClass::Network
-                            | ProviderFailureClass::RateLimited
-                            | ProviderFailureClass::ServerError
-                    );
-                    if !retryable || try_index + 1 >= self.retry.max_tries {
+                    if !failure.is_free_to_repeat() || try_index + 1 >= self.retry.max_tries {
                         return Err(failure);
                     }
                     let delay = jittered_backoff(&self.retry, try_index);
@@ -380,49 +374,10 @@ impl EmbeddingProvider for HttpEmbeddings {
     }
 }
 
-async fn read_capped(
-    mut response: reqwest::Response,
-    byte_cap: usize,
-) -> Result<Vec<u8>, ProviderFailure> {
-    let mut bytes = Vec::new();
-    loop {
-        let chunk = match response.chunk().await {
-            Ok(Some(chunk)) => chunk,
-            Ok(None) => return Ok(bytes),
-            Err(error) if error.is_timeout() => return Err(timeout_failure()),
-            Err(_) => return Err(network_failure()),
-        };
-        if bytes.len().saturating_add(chunk.len()) > byte_cap {
-            return Err(ProviderFailure {
-                error: ProviderError::Permanent,
-                class: ProviderFailureClass::SizeLimit,
-                http_status: None,
-            });
-        }
-        bytes.extend_from_slice(&chunk);
-    }
-}
-
 const fn invalid_request() -> ProviderFailure {
     ProviderFailure {
         error: ProviderError::Permanent,
         class: ProviderFailureClass::RequestInvalid,
-        http_status: None,
-    }
-}
-
-const fn timeout_failure() -> ProviderFailure {
-    ProviderFailure {
-        error: ProviderError::Transient,
-        class: ProviderFailureClass::Timeout,
-        http_status: None,
-    }
-}
-
-const fn network_failure() -> ProviderFailure {
-    ProviderFailure {
-        error: ProviderError::Transient,
-        class: ProviderFailureClass::Network,
         http_status: None,
     }
 }

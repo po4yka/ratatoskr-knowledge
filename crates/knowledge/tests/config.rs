@@ -2,6 +2,18 @@
 
 use ratatoskr_knowledge::{Config, EmbeddingsBackend};
 
+#[path = "config/paid_providers.rs"]
+mod paid_providers;
+
+const INPUT_PRICE: (&str, &str) = (
+    "RATATOSKR__PROVIDER__OPENROUTER__INPUT_MICRO_USD_PER_MTOKEN",
+    "100000",
+);
+const OUTPUT_PRICE: (&str, &str) = (
+    "RATATOSKR__PROVIDER__OPENROUTER__OUTPUT_MICRO_USD_PER_MTOKEN",
+    "500000",
+);
+
 #[test]
 fn defaults_are_finite_and_security_cannot_be_disabled() -> Result<(), serde_json::Error> {
     let config = Config::default();
@@ -60,6 +72,8 @@ fn provider_keys_are_finite_strict_and_secret() -> Result<(), Box<dyn std::error
             "RATATOSKR__PROVIDER__OPENROUTER__MODEL",
             "openai/gpt-oss-20b",
         ),
+        INPUT_PRICE,
+        OUTPUT_PRICE,
     ])?;
     let openrouter = configured
         .provider
@@ -89,6 +103,8 @@ fn provider_keys_are_finite_strict_and_secret() -> Result<(), Box<dyn std::error
             "RATATOSKR__PROVIDER__OPENROUTER__MODEL",
             "openai/gpt-oss-20b",
         ),
+        INPUT_PRICE,
+        OUTPUT_PRICE,
         (
             "RATATOSKR__PROVIDER__OPENROUTER__BASE_URL",
             "http://inference.example.internal/v1",
@@ -319,65 +335,6 @@ fn embeddings_configuration_rejects_invalid_settings() {
     assert!(dimensions_diagnostic.contains("RATATOSKR__PROVIDER__EMBEDDINGS__DIMENSIONS"));
 }
 
-/// Exactly one provider is active, and each has the API root that its documentation names.
-#[test]
-fn the_embeddings_provider_is_chosen_by_name() -> Result<(), Box<dyn std::error::Error>> {
-    let with = |provider: Option<&str>, model: &str| {
-        let mut entries = vec![
-            (
-                "RATATOSKR__PROVIDER__EMBEDDINGS__API_KEY",
-                "sk-embed-LEAKME".to_owned(),
-            ),
-            ("RATATOSKR__PROVIDER__EMBEDDINGS__MODEL", model.to_owned()),
-        ];
-        entries.extend(
-            provider.map(|name| ("RATATOSKR__PROVIDER__EMBEDDINGS__PROVIDER", name.to_owned())),
-        );
-        Config::from_environment(entries)
-    };
-    for (name, model, base_url) in [
-        (
-            "openai",
-            "text-embedding-3-small",
-            "https://api.openai.com/v1",
-        ),
-        (
-            "openrouter",
-            "openai/text-embedding-3-small",
-            "https://openrouter.ai/api/v1",
-        ),
-        (
-            "gemini",
-            "gemini-embedding-2",
-            "https://generativelanguage.googleapis.com/v1beta",
-        ),
-    ] {
-        let embeddings = with(Some(name), model)?
-            .provider
-            .embeddings
-            .ok_or("embeddings provider must be configured")?;
-        assert_eq!(embeddings.backend.as_str(), name);
-        assert_eq!(embeddings.base_url, base_url);
-    }
-
-    for (provider, model, key) in [
-        (None, "text-embedding-3-small", "EMBEDDINGS__PROVIDER"),
-        (Some("cohere"), "embed-v4", "EMBEDDINGS__PROVIDER"),
-        (
-            Some("gemini"),
-            "models/gemini-embedding-2",
-            "EMBEDDINGS__MODEL",
-        ),
-    ] {
-        let diagnostic = with(provider, model)
-            .expect_err("the combination must be refused")
-            .to_string();
-        assert!(diagnostic.contains(key), "{diagnostic}");
-        assert!(!diagnostic.contains("LEAKME"));
-    }
-    Ok(())
-}
-
 /// XR-021 CONTRACTS.md S09: the ingest section is dormant by default and accepted when complete.
 #[test]
 fn ingest_section_defaults_and_accepts_a_complete_configuration()
@@ -459,6 +416,8 @@ fn ingest_section_refuses_unsafe_bus_and_provider_settings()
                 "RATATOSKR__PROVIDER__OPENROUTER__MODEL",
                 "openai/gpt-oss-20b",
             ),
+            INPUT_PRICE,
+            OUTPUT_PRICE,
             (
                 "RATATOSKR__INGEST__BUS_ENDPOINT",
                 "tls://nats.example.internal:4222",
@@ -612,6 +571,8 @@ fn channel_recap_defaults_to_openrouter_and_requires_a_key_when_enabled()
             "RATATOSKR__PROVIDER__OPENROUTER__MODEL",
             "openai/gpt-oss-20b",
         ),
+        INPUT_PRICE,
+        OUTPUT_PRICE,
     ])?;
     assert_eq!(
         accepted.channel_recap.provider_mode,

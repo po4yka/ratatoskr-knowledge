@@ -3,7 +3,7 @@
 use serde::Serialize;
 
 use crate::config::{
-    ConfigError, EMBEDDING_STORAGE_DIMENSIONS, parse_nonnegative, parse_positive,
+    ConfigError, EMBEDDING_STORAGE_DIMENSIONS, parse_nonnegative, parse_positive, required_price,
     validate_base_url, validate_model_id,
 };
 use crate::{EmbeddingsBackend, ProviderSecret};
@@ -133,7 +133,10 @@ impl EmbeddingsProviderDraft {
             base_url,
             dimensions,
             prompt_version,
-            input_micro_usd_per_mtoken: self.input_price.unwrap_or_default(),
+            input_micro_usd_per_mtoken: required_price(
+                "RATATOSKR__PROVIDER__EMBEDDINGS__INPUT_MICRO_USD_PER_MTOKEN",
+                self.input_price,
+            )?,
         }))
     }
 }

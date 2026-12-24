@@ -191,8 +191,8 @@ const CHARACTERS_PER_TOKEN: usize = 4;
 ///
 /// Composition mirrors [`crate::ControlledProvider`]: admission is spaced by
 /// the limiter; spend is refused before the call using a conservative
-/// characters-per-token projection with zero output tokens; actual usage is
-/// recorded after each successful response keyed by the embeddings purpose and
+/// characters-per-token projection with zero output tokens, which is recorded
+/// before the request and corrected after it, keyed by the embeddings purpose and
 /// the inner identity's provider string. A failed usage record never discards a valid response;
 /// it is logged with bounded fields only.
 #[derive(Debug)]
@@ -258,27 +258,33 @@ impl<P: EmbeddingProvider> ControlledEmbeddings<P> {
     async fn request(&self, inputs: Vec<String>) -> Result<EmbeddingResponse, ProviderFailure> {
         self.limiter.admit().await;
         let identity = self.inner.identity();
-        let projection = projected_input_tokens(&inputs);
-        if let Err(error) = self
+        let projected = ProviderUsage {
+            input_tokens: projected_input_tokens(&inputs),
+            output_tokens: 0,
+        };
+        let admitted = self
             .ledger
-            .ensure_within_budget(
+            .admit(
                 &identity.provider,
-                projection,
-                0,
+                &identity.model,
+                projected,
                 &self.prices,
                 &self.limits,
             )
-            .await
-        {
-            tracing::info!(
-                operation = "embeddings_call",
-                provider = %identity.provider,
-                model = %identity.model,
-                outcome = "refused",
-                failure_class = ProviderFailureClass::BudgetExhausted.as_str()
-            );
-            return Err(budget_failure(&error));
-        }
+            .await;
+        let usage_id = match admitted {
+            Ok(usage_id) => usage_id,
+            Err(error) => {
+                tracing::info!(
+                    operation = "embeddings_call",
+                    provider = %identity.provider,
+                    model = %identity.model,
+                    outcome = "refused",
+                    failure_class = ProviderFailureClass::BudgetExhausted.as_str()
+                );
+                return Err(budget_failure(&error));
+            }
+        };
         let started = std::time::Instant::now();
         let outcome = self.inner.embed(inputs).await;
         let duration_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
@@ -302,22 +308,15 @@ impl<P: EmbeddingProvider> ControlledEmbeddings<P> {
                 duration_ms
             ),
         }
-        if let Ok(response) = &outcome
-            && let Some(cost) = self
-                .prices
-                .estimate_cost_micro_usd(response.input_tokens, 0)
-            && let Err(BudgetError::Query(_)) = self
-                .ledger
-                .record_usage(
-                    &identity.provider,
-                    &identity.model,
-                    ProviderUsage {
-                        input_tokens: response.input_tokens,
-                        output_tokens: 0,
-                    },
-                    cost,
-                )
-                .await
+        let used = outcome.as_ref().map(|response| ProviderUsage {
+            input_tokens: response.input_tokens,
+            output_tokens: 0,
+        });
+        if self
+            .ledger
+            .settle(usage_id, used, &self.prices)
+            .await
+            .is_err()
         {
             tracing::warn!(
                 operation = "embeddings_call",

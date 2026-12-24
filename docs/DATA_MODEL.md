@@ -19,7 +19,7 @@ only `knowledge.*` objects:
   model, measured latency, HTTP status, closed failure class, and a Knowledge-owned raw-response
   `BlobRef`;
 - `analysis_outputs` stores the accepted typed JSON and its raw-response reference;
-- `provider_usage` records one row per real provider response with purpose (inference or embeddings), provider, model, input and output
+- `provider_usage` records one row per provider call that can be billed, with purpose (inference or embeddings), provider, model, input and output
   tokens, estimated cost in micro-US dollars, and recording time, indexed for UTC day and month
   windows that back the pre-call spend ceilings.
 - `channel_recap_inbox` deduplicates transport and semantic owner/run/manifest requests;

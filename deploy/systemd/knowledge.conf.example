@@ -25,6 +25,11 @@ RATATOSKR__BLOBS__NOTES_ROOT=/mnt/nvme/ratatoskr/blobs/ratatoskr-notes
 # Inference. Both flows below use the openrouter provider, which needs this key and model.
 RATATOSKR__PROVIDER__OPENROUTER__API_KEY=CHANGE-ME
 RATATOSKR__PROVIDER__OPENROUTER__MODEL=openai/gpt-oss-20b
+# The prices of that model, in micro-US dollars for one million tokens: 100000 is 0.10 USD. The cost
+# ceilings use them, and the service does not start without them. The values below are examples, not
+# the published prices: replace both when you set or change the model. Use 0 only for a free model.
+RATATOSKR__PROVIDER__OPENROUTER__INPUT_MICRO_USD_PER_MTOKEN=100000
+RATATOSKR__PROVIDER__OPENROUTER__OUTPUT_MICRO_USD_PER_MTOKEN=500000
 
 # Embeddings are DORMANT without a key: search is then text only. One provider is active: openai,
 # openrouter or gemini. The model must support 1536 dimensions. After a change of the provider or the
@@ -32,6 +37,7 @@ RATATOSKR__PROVIDER__OPENROUTER__MODEL=openai/gpt-oss-20b
 #RATATOSKR__PROVIDER__EMBEDDINGS__PROVIDER=openrouter
 #RATATOSKR__PROVIDER__EMBEDDINGS__API_KEY=CHANGE-ME
 #RATATOSKR__PROVIDER__EMBEDDINGS__MODEL=openai/text-embedding-3-small
+#RATATOSKR__PROVIDER__EMBEDDINGS__INPUT_MICRO_USD_PER_MTOKEN=100000
 
 # Ingest is DORMANT unless this is true: with it unset, documents, social facts, AI-archive facts
 # and repository requests are never consumed and nothing is analysed. This example enables it.

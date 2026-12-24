@@ -3,7 +3,7 @@
 use sqlx::PgPool;
 use uuid::Uuid;
 
-use crate::ProviderUsage;
+use crate::{ProviderFailure, ProviderUsage};
 
 /// Daily and monthly spend ceilings enforced before each provider call.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -95,7 +95,79 @@ impl BudgetLedger {
         }
     }
 
-    /// Records one response's actual usage and estimated cost.
+    /// Admits one call and records its projection, before the request starts.
+    ///
+    /// The row is there while the call runs, so a call that is cancelled or whose process dies stays
+    /// counted, and a second call sees the first one. [`Self::settle`] corrects it.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BudgetError::Exhausted`] when the projection would overrun a ceiling, and
+    /// [`BudgetError`] for ledger failures. Nothing is recorded then.
+    pub async fn admit(
+        &self,
+        provider: &str,
+        model: &str,
+        projected: ProviderUsage,
+        prices: &TokenPrices,
+        limits: &BudgetLimits,
+    ) -> Result<Uuid, BudgetError> {
+        self.ensure_within_budget(
+            provider,
+            projected.input_tokens,
+            projected.output_tokens,
+            prices,
+            limits,
+        )
+        .await?;
+        let cost = prices
+            .estimate_cost_micro_usd(projected.input_tokens, projected.output_tokens)
+            .ok_or(BudgetError::Overflow)?;
+        self.record_usage(provider, model, projected, cost).await
+    }
+
+    /// Replaces the projection of an admitted call with its outcome.
+    ///
+    /// An answer gives the actual usage. A failure that the provider can bill keeps the projection.
+    /// A failure that it does not bill removes the row. When this fails the projection stays, which
+    /// can only make the ledger refuse too early.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BudgetError`] when persistence fails or values overflow.
+    pub async fn settle(
+        &self,
+        usage_id: Uuid,
+        outcome: Result<ProviderUsage, &ProviderFailure>,
+        prices: &TokenPrices,
+    ) -> Result<(), BudgetError> {
+        let query = match outcome {
+            Err(failure) if failure.may_be_billed() => return Ok(()),
+            Err(_) => sqlx::query("delete from knowledge.provider_usage where usage_id = $1")
+                .bind(usage_id),
+            Ok(usage) => {
+                let cost = prices
+                    .estimate_cost_micro_usd(usage.input_tokens, usage.output_tokens)
+                    .ok_or(BudgetError::Overflow)?;
+                sqlx::query(
+                    "update knowledge.provider_usage
+                     set input_tokens = $2, output_tokens = $3, estimated_cost_micro_usd = $4
+                     where usage_id = $1",
+                )
+                .bind(usage_id)
+                .bind(i64::try_from(usage.input_tokens).map_err(|_| BudgetError::Overflow)?)
+                .bind(i64::try_from(usage.output_tokens).map_err(|_| BudgetError::Overflow)?)
+                .bind(i64::try_from(cost).map_err(|_| BudgetError::Overflow)?)
+            }
+        };
+        query
+            .execute(&self.pool)
+            .await
+            .map_err(BudgetError::Query)?;
+        Ok(())
+    }
+
+    /// Records one call's usage and estimated cost and returns the identity of the row.
     ///
     /// # Errors
     ///
@@ -106,18 +178,19 @@ impl BudgetLedger {
         model: &str,
         usage: ProviderUsage,
         estimated_cost_micro_usd: u64,
-    ) -> Result<(), BudgetError> {
+    ) -> Result<Uuid, BudgetError> {
         let input_tokens = i64::try_from(usage.input_tokens).map_err(|_| BudgetError::Overflow)?;
         let output_tokens =
             i64::try_from(usage.output_tokens).map_err(|_| BudgetError::Overflow)?;
         let cost = i64::try_from(estimated_cost_micro_usd).map_err(|_| BudgetError::Overflow)?;
+        let usage_id = Uuid::now_v7();
         sqlx::query(
             "insert into knowledge.provider_usage (
                 usage_id, provider, model, input_tokens, output_tokens,
                 estimated_cost_micro_usd, purpose
              ) values ($1, $2, $3, $4, $5, $6, $7)",
         )
-        .bind(Uuid::now_v7())
+        .bind(usage_id)
         .bind(provider)
         .bind(model)
         .bind(input_tokens)
@@ -127,7 +200,7 @@ impl BudgetLedger {
         .execute(&self.pool)
         .await
         .map_err(BudgetError::Query)?;
-        Ok(())
+        Ok(usage_id)
     }
 
     /// Returns `(tokens, cost)` recorded for one provider inside the window.
