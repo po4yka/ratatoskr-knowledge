@@ -31,14 +31,14 @@ Edge calls these operations for the signed-in owner.
 |---|---|---|
 | `create_tag` | `name` | `{tag_id}` |
 | `rename_tag` | `tag_id`, `name` | |
-| `merge_tags` | `source_tag_id`, `target_tag_id` | |
+| `merge_tags` | `source_tag_id`, `destination_tag_id` | |
 | `delete_tag` | `tag_id` | |
 | `tag_analysis`, `untag_analysis` | `tag_id`, `output_id` | |
 | `create_collection` | `name` | `{collection_id}` |
 | `rename_collection` | `collection_id`, `name` | |
 | `delete_collection` | `collection_id` | |
-| `add_collection_item` | `collection_id`, `target`, `position` (optional) | |
-| `move_collection_item` | `collection_id`, `target`, `position` | |
+| `add_collection_item` | `collection_id`, `target`, `position` (optional) | `{item: {position, target}}` |
+| `move_collection_item` | `collection_id`, `target`, `destination` | |
 | `remove_collection_item` | `collection_id`, `target` | |
 
 `output_id` is the `analysis_id` of search. `target` is `{"Analysis": <analysis_id>}` or

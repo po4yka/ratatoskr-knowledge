@@ -321,13 +321,17 @@ async fn user_content_command(
     let Ok(Json(command)) = command else {
         return bad_request("invalid_json");
     };
-    let command = match command {
-        Command::Library(command) => {
-            return user_content_response(command.run(state.database.pool()).await);
-        }
-        Command::Content(command) => command,
-    };
-    let result = match command {
+    user_content_response(match command {
+        Command::Library(command) => command.run(state.database.pool()).await,
+        Command::Content(command) => run_content_command(&state, command).await,
+    })
+}
+
+async fn run_content_command(
+    state: &ApiState,
+    command: UserContentCommand,
+) -> Result<serde_json::Value, UserContentError> {
+    match command {
         UserContentCommand::CreateTag { tenant, name } => match tag_name(&name) {
             Ok(name) => create_tag(state.database.pool(), &tenant, name)
                 .await
@@ -419,8 +423,7 @@ async fn user_content_command(
         } => create_highlight(state.database.pool(), &tenant, &document, anchor)
             .await
             .map(|id| serde_json::json!({"highlight_id": id})),
-    };
-    user_content_response(result)
+    }
 }
 
 async fn read_state_response(
