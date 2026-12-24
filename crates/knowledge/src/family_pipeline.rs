@@ -19,6 +19,7 @@ use uuid::Uuid;
 
 use crate::analyzed_document::AnalyzedDocument;
 use crate::blob_registry::lock_and_verify;
+use crate::nul_text::without_nul;
 use crate::run_driver::{DriveFailure, Rejected, RunDriver};
 use crate::search::{
     SearchDocumentProjection, record_search_document, record_search_projection_input,
@@ -426,6 +427,11 @@ impl<'a, P: LlmProvider> FamilyPipeline<'a, P> {
         &self,
         note: &NoteRevision,
     ) -> Result<NoteAnalysis, FamilyPipelineError> {
+        let note = &NoteRevision {
+            path: without_nul(&note.path),
+            text: without_nul(&note.text),
+            ..note.clone()
+        };
         let source = self
             .external_source(
                 note.tenant,
@@ -500,7 +506,7 @@ impl<'a, P: LlmProvider> FamilyPipeline<'a, P> {
                 let text =
                     String::from_utf8(bytes).map_err(|_| RepositoryReadmeError::Integrity)?;
                 (
-                    Some(text),
+                    Some(without_nul(&text)),
                     self.external_source(
                         request.owner,
                         &request.repository_id.to_string(),

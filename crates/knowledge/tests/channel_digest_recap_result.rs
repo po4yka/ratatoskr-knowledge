@@ -213,3 +213,42 @@ async fn provider_request_carries_the_requested_language_and_a_model_output_sche
     database.cleanup().await?;
     Ok(())
 }
+
+/// `PostgreSQL` cannot store U+0000, so an answer that has it is repaired and never persisted.
+#[tokio::test]
+async fn an_answer_with_nul_is_repaired_before_it_is_stored()
+-> Result<(), Box<dyn std::error::Error>> {
+    let database = TestDatabase::create().await?;
+    let sources = vec![fixture_source(601, 1, "bounded composition fixture")];
+    let seeded = seed_recap_run(&database.database, sources, "ru").await?;
+    let context = prepare_channel_recap_context(&seeded.verified, policy(100_000))?;
+    let clean = model_output(&context, &[]);
+    let mut dirty = clean.clone();
+    dirty["headline"] = "Grounded\u{0}recap".into();
+    let provider = ScriptedProvider::new([
+        Ok(provider_response(&dirty, "scripted-nul")?),
+        Ok(provider_response(&clean, "scripted-repair")?),
+    ]);
+    let root = TemporaryBlobRoot::create().await?;
+    let blobs = BlobStore::new(root.path(), 65_536);
+
+    let recap = ChannelRecapPipeline::new(
+        &database.database,
+        &provider,
+        &blobs,
+        std::time::Duration::from_secs(1),
+    )
+    .execute(
+        seeded.run_id,
+        build_channel_recap_provider_request(&context, ChannelRecapOutputLanguage::Ru, 2_048)?,
+        &context,
+        &seeded.verified.digest_hex,
+        ChannelRecapOutputLanguage::Ru,
+    )
+    .await?;
+
+    assert_eq!(recap.headline, "Grounded fixture recap");
+    assert_eq!(provider.call_count()?, 2);
+    database.cleanup().await?;
+    Ok(())
+}

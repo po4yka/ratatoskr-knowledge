@@ -50,3 +50,5 @@ A run moves only through these states. `failed` is always an explicit state.
   duration and a safe outcome with its error class or validation code.
 - A repair after an invalid response leaves two ordered rows. Both keep their outcome and their raw
   response reference.
+- An answer with U+0000 in a string is invalid (`nul_character`) and gets its one repair, because PostgreSQL
+  cannot store that character. A channel recap records the same answer as `schema`.

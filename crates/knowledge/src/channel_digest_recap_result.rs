@@ -1,6 +1,7 @@
 //! Closed grounded structured result for channel-digest recap analysis.
 
 use crate::PreparedChannelRecapContext;
+use crate::nul_text::holds_nul;
 use ratatoskr_identifiers::{ContentDigest, DigestAlgorithm, DigestHex};
 
 /// Fixed stored recap result contract.
@@ -303,6 +304,9 @@ pub fn validate_channel_recap_model_output(
     manifest_digest_hex: &str,
     output_language: ChannelRecapOutputLanguage,
 ) -> Result<ChannelDigestRecap, ChannelRecapResultError> {
+    if holds_nul(value) {
+        return Err(ChannelRecapResultError::Structural);
+    }
     let schema = channel_recap_model_output_schema()?;
     let validator = jsonschema::options()
         .should_validate_formats(true)

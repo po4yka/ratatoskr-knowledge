@@ -60,6 +60,12 @@ UTC), `result` and `citations`. It is at most 262144 bytes.
   after the end gives no blocks.
 - A block with more than 32768 bytes of text becomes several entries with the same `block_id`. `continues` is true when
   the next entry holds more text of the same block. The texts of the entries together are the exact text.
+- Only a block with one `text` field can be split. A block of another shape, such as a list or a table, is one entry.
+  If such an entry alone is larger than a page, the document cannot be read and the answer is 502
+  `analysis_integrity`. Headings and paragraphs, the only kinds of the Document IR today, always split.
+- U+0000 in an article, a note or a README is a space in the document. PostgreSQL cannot store that character. The
+  replacement happens before the context is built, so the model, the citations and search have the same text. The
+  content digest stays the digest that the source owner published.
 - The title is the title at the time of the analysis. The title in search can be newer, for example after a note was
   renamed.
 - The document goes with its output in a [deletion](privacy-deletion.md).
