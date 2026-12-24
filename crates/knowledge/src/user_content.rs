@@ -6,9 +6,9 @@ mod library;
 pub(crate) use follow::follow_source;
 
 pub use library::{
-    AnalysisTag, CollectionEntry, CollectionSummary, TagSummary, UserContentList, UserContentPage,
-    delete_collection, delete_tag, list_collection_items, list_collections, list_tags,
-    remove_collection_item, rename_collection, rename_tag, untag_analysis,
+    AnalysisTag, CollectionEntry, CollectionPage, CollectionSummary, TagSummary, UserContentList,
+    UserContentPage, delete_collection, delete_tag, list_collection_items, list_collections,
+    list_tags, remove_collection_item, rename_collection, rename_tag, untag_analysis,
 };
 
 use ratatoskr_document_contracts::{Document, DocumentBlock};

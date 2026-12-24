@@ -63,15 +63,18 @@ Test: `crates/knowledge/tests/library_follows_source.rs`.
 `{"Source": <source revision>}`.
 
 The lists take `tenant` (required), `limit` (1 to 100, default 25) and `offset` (0 or more), and answer
-`{items, has_more}`. An unknown parameter is refused.
+`{items, has_more}`. The items of one collection come with its `name` and `item_count` too, the same as in the list of
+collections. An unknown parameter is refused.
 
 | `GET /internal/user-content/…` | An item | Order |
 |---|---|---|
 | `tags` | `tag_id`, `name`, `item_count` | by lowercase name |
-| `collections` | `collection_id`, `name`, `item_count`, `updated_at` (RFC 3339 in UTC) | the last changed first |
+| `collections` | `collection_id`, `name`, `item_count`, `updated_at` (a time as below) | the last changed first |
 | `collection`, also with `collection_id` | `position`, `target`, `analysis_id`, `document_id`, `title`, `read_state` | by position |
 
 - `item_count` of a tag is the number of analyses that a [search with the tag](search-documents.md) can return.
+- A time is an instant in UTC in the form of the contracts, without a zero at the end of the fraction, such as
+  `2026-12-24T10:00:00.12Z`.
 - `title` can be null. `analysis_id` and `read_state` are null for an item that names a source revision.
 
 | Status | `error` | When |

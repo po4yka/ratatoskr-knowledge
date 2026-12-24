@@ -17,6 +17,7 @@ hex = "0.4.3"
 http-body-util = "0.1.5"
 jsonschema = { version = "0.67.0", default-features = false }
 nkeys = "0.6.0"
+jiff = "1.1.1"
 pgvector = { version = "0.4.2", features = ["sqlx"] }
 ratatoskr-channel-digest-contracts = { git = "https://github.com/po4yka/ratatoskr-contracts.git", rev = "3f09d3dba65ec74a8ed434bce2c76ffdbeb46c34" }
 ratatoskr-document-contracts = { git = "https://github.com/po4yka/ratatoskr-contracts.git", rev = "3f09d3dba65ec74a8ed434bce2c76ffdbeb46c34" }

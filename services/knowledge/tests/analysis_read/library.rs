@@ -4,6 +4,7 @@ use super::{Fixture, OWNER, STRANGER, TestResult, accept_article, api_router, pa
 use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
 use http_body_util::BodyExt as _;
+use ratatoskr_identifiers::WireTimestamp;
 use ratatoskr_knowledge_service::Metrics;
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -151,7 +152,9 @@ async fn a_collection_is_listed_renamed_and_removed() -> TestResult {
                 "title": "Quokka notes",
                 "read_state": "unread"
             }],
-            "has_more": false
+            "has_more": false,
+            "name": "Island",
+            "item_count": 1
         })
     );
 
@@ -160,7 +163,11 @@ async fn a_collection_is_listed_renamed_and_removed() -> TestResult {
     let (status, _) = command(&fixture, "remove_collection_item", foreign).await?;
     assert_eq!(status, StatusCode::NOT_FOUND);
     done(&fixture, "remove_collection_item", item).await?;
-    assert_eq!(read(&fixture, &items).await?["items"], json!([]));
+    let empty = read(&fixture, &items).await?;
+    assert_eq!(
+        (&empty["items"], &empty["item_count"]),
+        (&json!([]), &json!(0))
+    );
     done(
         &fixture,
         "delete_collection",
@@ -169,6 +176,40 @@ async fn a_collection_is_listed_renamed_and_removed() -> TestResult {
     .await?;
     assert_eq!(fixture.get(&items).await?.0, StatusCode::NOT_FOUND);
     fixture.analysis(id).await?;
+    fixture.database.cleanup().await?;
+    Ok(())
+}
+
+/// The canonical wire form has no zero at the end of the fraction, and its readers refuse another.
+#[tokio::test]
+async fn a_stored_time_is_answered_in_its_one_wire_form() -> TestResult {
+    let fixture = Fixture::create().await?;
+    let blocks = vec![paragraph("Quokkas."), paragraph("March.")];
+    let id = accept_article(&fixture, blocks, 4_000).await?;
+    done(&fixture, "create_collection", json!({"name": "Trip"})).await?;
+    let lists = format!("/internal/user-content/collections?tenant={OWNER}");
+    for at in [
+        "2026-12-24T10:00:00.123456Z",
+        "2026-12-24T10:00:00.12345Z",
+        "2026-12-24T10:00:00.1Z",
+        "2026-12-24T10:00:00Z",
+    ] {
+        for statement in [
+            "update knowledge.analysis_outputs set created_at = $1::timestamptz",
+            "update knowledge.collections set updated_at = $1::timestamptz",
+        ] {
+            sqlx::query(statement)
+                .bind(at)
+                .execute(fixture.database.database.pool())
+                .await?;
+        }
+        let analysis = fixture.analysis(id).await?;
+        let listed = read(&fixture, &lists).await?;
+        for answered in [&analysis["analyzed_at"], &listed["items"][0]["updated_at"]] {
+            let time: WireTimestamp = serde_json::from_value(answered.clone())?;
+            assert_eq!(time.to_wire(), at);
+        }
+    }
     fixture.database.cleanup().await?;
     Ok(())
 }

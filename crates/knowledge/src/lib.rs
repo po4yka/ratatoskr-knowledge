@@ -63,6 +63,7 @@ mod run_lock;
 mod runs;
 pub mod search;
 mod source_inbox;
+mod stored_time;
 mod telemetry;
 mod user_content;
 
@@ -214,7 +215,7 @@ pub use source_inbox::{
 };
 pub use telemetry::{TelemetryError, ValidationClass, init_telemetry, record_validation_failure};
 pub use user_content::{
-    AnalysisState, AnalysisTag, CollectionEntry, CollectionItem, CollectionSummary,
+    AnalysisState, AnalysisTag, CollectionEntry, CollectionItem, CollectionPage, CollectionSummary,
     CollectionTarget, FeedbackCategory, HighlightAnchor, HighlightStyle, ReadState, TagName,
     TagSummary, UserContentError, UserContentList, UserContentPage, add_collection_item,
     create_collection, create_highlight, create_tag, delete_collection, delete_tag,
