@@ -113,8 +113,8 @@ pub(crate) async fn attach_accepted_output(
     .await?;
     sqlx::query(
         "insert into knowledge.analysis_outputs (
-             output_id, run_id, result, raw_response, accepted
-         ) values ($1, $2, '{}'::jsonb, '{}'::jsonb, true)",
+             output_id, run_id, result, raw_response, document, accepted
+         ) values ($1, $2, '{}'::jsonb, '{}'::jsonb, '{}'::jsonb, true)",
     )
     .bind(output_id)
     .bind(run_id)

@@ -100,8 +100,8 @@ async fn seed_responses(
     .await?;
     for (position, output) in outputs.iter().enumerate() {
         sqlx::query(
-            "insert into knowledge.analysis_outputs (output_id, run_id, result, raw_response, accepted)
-             values ($1, $2, '{}', $3, $4)",
+            "insert into knowledge.analysis_outputs (output_id, run_id, result, raw_response, document, accepted)
+             values ($1, $2, '{}', $3, '{}', $4)",
         )
         .bind(Uuid::now_v7())
         .bind(run_id)

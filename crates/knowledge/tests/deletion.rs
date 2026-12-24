@@ -160,8 +160,8 @@ async fn seed_accepted_output(
     let output_reference = blobs.store_raw(output_bytes.as_bytes()).await?;
     let output_id = Uuid::now_v7();
     sqlx::query(
-        "insert into knowledge.analysis_outputs (output_id, run_id, result, raw_response)
-         values ($1, $2, '{}', $3)",
+        "insert into knowledge.analysis_outputs (output_id, run_id, result, raw_response, document)
+         values ($1, $2, '{}', $3, '{}')",
     )
     .bind(output_id)
     .bind(run_id)
@@ -442,8 +442,8 @@ async fn seed_extra_output(
 ) -> Result<(), Box<dyn std::error::Error>> {
     sqlx::query(
         "insert into knowledge.analysis_outputs (
-             output_id, run_id, result, raw_response, accepted
-         ) values ($1, $2, '{}', $3, false)",
+             output_id, run_id, result, raw_response, document, accepted
+         ) values ($1, $2, '{}', $3, '{}', false)",
     )
     .bind(Uuid::now_v7())
     .bind(run_id)
