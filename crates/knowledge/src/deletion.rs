@@ -186,7 +186,25 @@ pub async fn execute_deletion(
     transaction: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     scope: &DeletionScope,
 ) -> Result<DeletionCounts, DeletionError> {
-    run_child_first_deletion(transaction, scope)
+    execute_deletion_except(transaction, scope, &Spared::default()).await
+}
+
+/// What a deletion of one source leaves, because it came after the removal that is applied.
+#[derive(Debug, Default)]
+pub(crate) struct Spared {
+    /// The deliveries that stay.
+    pub(crate) event_ids: Vec<Uuid>,
+    /// The digests of the revisions that those deliveries brought.
+    pub(crate) digests: Vec<String>,
+}
+
+/// [`execute_deletion`] that leaves `spared`. Only a source scope can spare something.
+pub(crate) async fn execute_deletion_except(
+    transaction: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    scope: &DeletionScope,
+    spared: &Spared,
+) -> Result<DeletionCounts, DeletionError> {
+    run_child_first_deletion(transaction, scope, spared)
         .await
         .map(|committed| committed.counts)
 }
@@ -253,7 +271,7 @@ async fn delete_scope(
         .begin()
         .await
         .map_err(DeletionError::Query)?;
-    let committed = run_child_first_deletion(&mut transaction, &scope).await?;
+    let committed = run_child_first_deletion(&mut transaction, &scope, &Spared::default()).await?;
     transaction.commit().await.map_err(DeletionError::Query)?;
 
     let mut blob_digests_removed = Vec::new();
@@ -313,6 +331,7 @@ struct CommittedDeletion {
 async fn scope_source_ids<'e, E>(
     executor: E,
     scope: &DeletionScope,
+    spared_digests: &[String],
 ) -> Result<Vec<Uuid>, DeletionError>
 where
     E: sqlx::Executor<'e, Database = sqlx::Postgres>,
@@ -329,11 +348,13 @@ where
             source_document_id,
         } => sqlx::query_as(
             "select source_ref_id from knowledge.source_refs
-             where tenant_ref = $1 and owner_context = $2 and source_document_id = $3",
+             where tenant_ref = $1 and owner_context = $2 and source_document_id = $3
+               and content_digest_hex <> all($4)",
         )
         .bind(tenant_ref)
         .bind(owner_context)
         .bind(source_document_id)
+        .bind(spared_digests)
         .fetch_all(executor),
         DeletionScope::Archive {
             tenant_ref,
@@ -357,13 +378,14 @@ where
 async fn run_child_first_deletion(
     transaction: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     scope: &DeletionScope,
+    spared: &Spared,
 ) -> Result<CommittedDeletion, DeletionError> {
     let deletion_id = Uuid::now_v7();
-    let source_ref_ids = scope_source_ids(&mut **transaction, scope).await?;
+    let source_ref_ids = scope_source_ids(&mut **transaction, scope, &spared.digests).await?;
     // The digests are read from the rows about to be deleted, so they are queued first.
     let queued = queue_scope_blobs(&mut *transaction, &source_ref_ids, deletion_id).await?;
     let user_content = delete_user_content(&mut *transaction, scope, &source_ref_ids).await?;
-    let inbox_state = delete_inbox_state(&mut *transaction, scope).await?;
+    let inbox_state = delete_inbox_state(&mut *transaction, scope, &spared.event_ids).await?;
     let channel_recap_rows = delete_recap_state(&mut *transaction, scope, deletion_id).await?;
 
     // Child-first order respects the NO ACTION foreign keys:
@@ -667,7 +689,7 @@ pub async fn verify_scope_empty(
     scope: &DeletionScope,
 ) -> Result<(), DeletionError> {
     let pool = database.pool();
-    let survivors = scope_source_ids(pool, scope).await?;
+    let survivors = scope_source_ids(pool, scope, &[]).await?;
     if !survivors.is_empty()
         || inbox_state_survivors(pool, scope).await? > 0
         || recap_state_survivors(pool, scope).await? > 0

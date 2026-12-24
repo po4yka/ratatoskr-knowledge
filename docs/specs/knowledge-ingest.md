@@ -105,11 +105,23 @@ Tests: `services/knowledge/tests/ingest_bus/capture_operation.rs`,
 ## Removals
 
 - `social.source.removed.v1` deletes the heads, inbox rows, search entries and analyses of the source, and
-  leaves a tombstone. An older capture that arrives later is recorded as tombstoned and not analysed. A later
-  capture is accepted.
+  leaves a tombstone. It covers the captures that the producer recorded up to `removed_at`.
+- A producer repeats a removal until Knowledge acknowledges it, so an old one can arrive after a newer capture. The
+  newer capture then stays with its revision, its analysis and its waiting delivery, and the rest of the source is
+  deleted. The removal is acknowledged as applied. A newer capture with the same digest shares the revision of the
+  older one, so that analysis stays too, with its tags and its place in collections.
+- When the removal takes the head, the newest capture that stays becomes the head. It is analysed with the next
+  delivery of that post.
+- A capture that is covered and arrives after the removal is recorded as tombstoned and not analysed. A newer one is
+  accepted and analysed like a new post.
+- The instant of a capture is the one in its event id, a UUIDv7 that the producer mints when it records the fact.
+  `captured_at` does not decide, because for a capture from a browser it is the clock of the browser. It serves only
+  for an event id without a time. Both are compared to the millisecond, and an equal instant is covered.
 - `ai_archive.subject.tombstoned.v1` deletes as [AI archive analysis](ai-archive-analysis.md) describes.
 - A failure during a removal that can recover is redelivered without a limit. A repeat of an applied tombstone
   first finishes the pending blob erasure and is then acknowledged.
+
+Tests: `crates/knowledge/tests/social_removal.rs`, `services/knowledge/tests/ingest_bus/deletion_ack.rs`.
 
 ## How long a delivery is kept
 

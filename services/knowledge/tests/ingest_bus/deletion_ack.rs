@@ -490,3 +490,39 @@ async fn a_tombstone_for_a_subject_never_held_is_applied() -> TestResult {
     harness.database.cleanup().await?;
     Ok(())
 }
+
+/// The first copy of a removal was lost, and the user captured the post again before the producer
+/// repeated it. The new capture stays, and the acknowledgement stops the repeats.
+#[tokio::test]
+async fn a_late_removal_is_acknowledged_and_keeps_the_newer_capture() -> TestResult {
+    let _serial = BROKER.lock().await;
+    let harness = Harness::start().await?;
+    let worker = harness.spawn(routed(&[("social_prompt_v1", SOCIAL_ANALYSIS)]));
+    // The producer minted this id at 2026-08-19T10:00:00Z.
+    let captured = "01a01976-a100-7000-8000-000000000a01";
+    let payload = social_payload("2026-08-17T10:00:00Z")?;
+    let bytes = envelope(captured, CAPTURED, "ratatoskr-x", Some(OWNER), &payload);
+    harness
+        .publish("evt.social.source.captured.v1", captured, bytes)
+        .await?;
+    eventually("the post is searchable", || async {
+        Ok(harness.search_documents().await? == 1)
+    })
+    .await?;
+
+    let payload = removal_payload("2026-08-18T10:00:00Z");
+    let bytes = envelope(EVENT_B, REMOVED, "ratatoskr-x", Some(OWNER), &payload);
+    harness.publish(SOCIAL_SUBJECT, EVENT_B, bytes).await?;
+    eventually("the removal is acknowledged", || async {
+        Ok(acknowledgements(&harness).await?.len() == 1)
+    })
+    .await?;
+    let all = acknowledgements(&harness).await?;
+    assert_eq!(all[0].1.acknowledged_event_id.0.to_string(), EVENT_B);
+    assert_eq!(all[0].1.outcome, DeletionAckOutcome::Applied);
+    assert_eq!(harness.search_documents().await?, 1);
+    assert_eq!(harness.rows_in(&["source_analysis_heads"]).await?, 1);
+    worker.stop().await?;
+    harness.database.cleanup().await?;
+    Ok(())
+}

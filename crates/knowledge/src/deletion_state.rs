@@ -5,6 +5,8 @@
 //! source or archive scope removes the deliveries and requests keyed by the scope and keeps what
 //! guards against resurrection: the tombstones and the tombstone deliveries' own dedup receipts.
 
+use uuid::Uuid;
+
 use crate::{DeletionError, DeletionScope};
 
 const TOMBSTONE_SUBJECT: &str = "ai_archive.subject.tombstoned.v1";
@@ -54,6 +56,24 @@ async fn delete_two(
         .map(|result| result.rows_affected())
 }
 
+/// Deletes rows of one source, except the deliveries `spared`.
+async fn delete_unspared(
+    transaction: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    sql: impl sqlx::SqlSafeStr,
+    tenant_ref: &str,
+    source_id: &str,
+    spared: &[Uuid],
+) -> Result<u64, DeletionError> {
+    sqlx::query(sql)
+        .bind(tenant_ref)
+        .bind(source_id)
+        .bind(spared)
+        .execute(&mut **transaction)
+        .await
+        .map_err(DeletionError::Query)
+        .map(|result| result.rows_affected())
+}
+
 async fn delete_tenant_rows(
     transaction: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     table: &'static str,
@@ -70,12 +90,14 @@ async fn delete_tenant_rows(
     .await
 }
 
-/// Deletes the scope's inbox-side state inside the deletion's transaction.
+/// Deletes the scope's inbox-side state inside the deletion's transaction. A source scope leaves
+/// the deliveries `spared`.
 ///
 /// Heads go before the inbox rows they reference.
 pub(crate) async fn delete_inbox_state(
     transaction: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     scope: &DeletionScope,
+    spared: &[Uuid],
 ) -> Result<InboxStateCounts, DeletionError> {
     match scope {
         DeletionScope::Tenant { tenant_ref } => delete_tenant_state(transaction, tenant_ref).await,
@@ -83,7 +105,7 @@ pub(crate) async fn delete_inbox_state(
             tenant_ref,
             source_document_id,
             ..
-        } => delete_source_state(transaction, tenant_ref, source_document_id).await,
+        } => delete_source_state(transaction, tenant_ref, source_document_id, spared).await,
         DeletionScope::Archive {
             tenant_ref,
             ai_archive_id,
@@ -143,25 +165,28 @@ async fn delete_source_state(
     transaction: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     tenant_ref: &str,
     source_document_id: &str,
+    spared: &[Uuid],
 ) -> Result<InboxStateCounts, DeletionError> {
-    let source_analysis_heads = delete_two(
+    let source_analysis_heads = delete_unspared(
         transaction,
         "delete from knowledge.source_analysis_heads
-         where tenant_ref = $1 and source_id = $2",
+         where tenant_ref = $1 and source_id = $2 and inbox_event_id <> all($3)",
         tenant_ref,
         source_document_id,
+        spared,
     )
     .await?;
-    let source_analysis_inbox = delete_two(
+    let source_analysis_inbox = delete_unspared(
         transaction,
         // Static text plus a fixed table name or constant; no runtime input.
         sqlx::AssertSqlSafe(format!(
             "delete from knowledge.source_analysis_inbox
              where tenant_ref = $1 and source_id = $2
-               and subject <> '{TOMBSTONE_SUBJECT}'"
+               and subject <> '{TOMBSTONE_SUBJECT}' and event_id <> all($3)"
         )),
         tenant_ref,
         source_document_id,
+        spared,
     )
     .await?;
     let ai_archive_object_inbox = delete_two(
@@ -180,8 +205,15 @@ async fn delete_source_state(
         source_document_id,
     )
     .await?;
-    let deferred_deliveries =
-        delete_deferred_source(transaction, tenant_ref, source_document_id).await?;
+    let deferred_deliveries = delete_unspared(
+        transaction,
+        "delete from knowledge.deferred_deliveries
+         where tenant_ref = $1 and source_id = $2 and event_id <> all($3)",
+        tenant_ref,
+        source_document_id,
+        spared,
+    )
+    .await?;
     Ok(InboxStateCounts {
         source_analysis_inbox,
         source_analysis_heads,
