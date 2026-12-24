@@ -314,20 +314,14 @@ const NOTES_CONNECTION: &str = "018f0000-0000-7000-8000-00000000c001";
 const NOTES_EVENT_FILE: &str = "018f0000-0000-7000-8000-000000000b15";
 const NOTES_EVENT_VAULT: &str = "018f0000-0000-7000-8000-000000000b16";
 
-/// One valid message for each of the eight durables: the recap command, a cancel and the six ingest
-/// families.
-async fn publish_one_valid_message_per_durable(
-    fabric: &Authorized,
-    recap_command: Vec<u8>,
-) -> TestResult {
-    fabric.publish(RECAP_SUBJECT, recap_command).await?;
-    // The operation belongs to another service, so the cancel is recorded and not answered.
-    fabric
-        .publish(
-            CANCEL_SUBJECT,
-            cancel_command("018f0000-0000-7000-8000-00000000ca09", OWNER)?,
-        )
-        .await?;
+/// A cancel of an operation of another service, which is recorded and not answered.
+async fn publish_foreign_cancel(fabric: &Authorized) -> TestResult {
+    let command = cancel_command("018f0000-0000-7000-8000-00000000ca09", OWNER)?;
+    fabric.publish(CANCEL_SUBJECT, command).await
+}
+
+/// The extracted document with the operation of its capture.
+fn captured_document() -> Result<serde_json::Value, Box<dyn std::error::Error>> {
     let mut document = extracted_document()?;
     if let Some(object) = document.as_object_mut() {
         object.insert(
@@ -335,6 +329,18 @@ async fn publish_one_valid_message_per_durable(
             serde_json::json!(CAPTURE_OPERATION),
         );
     }
+    Ok(document)
+}
+
+/// One valid message for each of the eight durables: the recap command, a cancel and the six ingest
+/// families.
+async fn publish_one_valid_message_per_durable(
+    fabric: &Authorized,
+    recap_command: Vec<u8>,
+) -> TestResult {
+    fabric.publish(RECAP_SUBJECT, recap_command).await?;
+    publish_foreign_cancel(fabric).await?;
+    let document = captured_document()?;
     fabric
         .publish(
             "evt.content.document.extracted.v1",
