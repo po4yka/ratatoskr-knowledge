@@ -1,5 +1,6 @@
 //! Tenant-scoped reads of one accepted analysis and of the exact document it was made from.
 
+use ratatoskr_identifiers::WireTimestamp;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -8,6 +9,7 @@ use uuid::Uuid;
 
 use crate::analyzed_document::{AnalyzedBlock, AnalyzedDocument};
 use crate::family_analysis::validate_schema;
+use crate::stored_time::wire_time;
 use crate::{
     AnalysisTag, ArchiveAnalysis, ArchiveProjectAnalysis, ArticleAnalysis, Database, NoteAnalysis,
     ReadState, RepositoryAnalysis, SocialAnalysis, archive_analysis_schema,
@@ -64,7 +66,7 @@ pub struct AnalysisView {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub source_url: Option<String>,
     /// When the analysis was accepted, in UTC.
-    pub analyzed_at: String,
+    pub analyzed_at: WireTimestamp,
     /// The validated result of the family.
     pub result: Value,
     /// Every citation of the result, in result order.
@@ -128,8 +130,7 @@ pub async fn read_analysis(
     let row = sqlx::query(
         "select r.contract_version, r.prompt_version, r.context_builder_version,
                 a.provider, a.model, s.owner_context, s.source_document_id,
-                to_char(o.created_at at time zone 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"')
-                    as analyzed_at,
+                (extract(epoch from o.created_at) * 1000000)::bigint as analyzed_at,
                 o.result, o.document,
                 coalesce(u.read_state = 'read', false) as is_read,
                 coalesce(u.favorite, false) as favorite,
@@ -175,6 +176,10 @@ pub async fn read_analysis(
     };
     let favorite = flag("favorite")?;
     let tags = serde_json::from_value(json("tags")?).map_err(|_| AnalysisReadError::Integrity)?;
+    let analyzed_at = row
+        .try_get("analyzed_at")
+        .map_err(AnalysisReadError::Persistence)?;
+    let analyzed_at = wire_time(analyzed_at).ok_or(AnalysisReadError::Integrity)?;
     let contract_version = text("contract_version")?;
     let result = json("result")?;
     let document = decode_document(json("document")?)?;
@@ -191,7 +196,7 @@ pub async fn read_analysis(
         document_id: text("source_document_id")?,
         title: document.title,
         source_url: document.source_url,
-        analyzed_at: text("analyzed_at")?,
+        analyzed_at,
         result,
         citations,
         tags,

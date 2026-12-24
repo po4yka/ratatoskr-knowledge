@@ -9,6 +9,7 @@ repository.workspace = true
 [dependencies]
 hex.workspace = true
 jsonschema.workspace = true
+jiff.workspace = true
 pgvector.workspace = true
 ratatoskr-document-contracts.workspace = true
 ratatoskr-identifiers.workspace = true

@@ -26,9 +26,9 @@ How a caller reads one accepted analysis, and the exact document that this analy
 ## Analysis
 
 The body has `analysis_id`, `family`, `contract_version`, `prompt_version`, `context_builder_version`, `provider` and
-`model` of the accepted answer, `owner_context`, `document_id`, `title` (string or null), `analyzed_at` (RFC 3339 in
-UTC), `result`, `citations`, `tags`, `read_state` and `favorite`, and `source_url` when there is one. It is at most
-262144 bytes.
+`model` of the accepted answer, `owner_context`, `document_id`, `title` (string or null), `analyzed_at` (an instant in
+UTC in the form of the contracts, without a zero at the end of the fraction), `result`, `citations`, `tags`,
+`read_state` and `favorite`, and `source_url` when there is one. It is at most 262144 bytes.
 
 - `tags`, `read_state` and `favorite` are the [user content](user-content.md) of the tenant on this analysis. `tags` is
   a list of `{tag_id, name}` by name, at most 100. Without a state row, `read_state` is `unread` and `favorite` is false.

@@ -1,5 +1,6 @@
 //! Tags and collections as lists: read in pages, renamed and removed.
 
+use ratatoskr_identifiers::WireTimestamp;
 use sqlx::PgPool;
 use uuid::Uuid;
 
@@ -7,6 +8,7 @@ use super::{
     CollectionTarget, ReadState, TagName, UserContentError, close_gaps, conflict_or_database,
     lock_collection, named, parse_read_state, touch,
 };
+use crate::stored_time::wire_time;
 
 /// The bounds of one page of a list.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -75,8 +77,21 @@ pub struct CollectionSummary {
     pub name: String,
     /// The number of its items.
     pub item_count: i64,
-    /// The last change of the name or of the items, RFC 3339 in UTC.
-    pub updated_at: String,
+    /// The last change of the name or of the items.
+    pub updated_at: WireTimestamp,
+}
+
+/// One page of the items of a collection.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct CollectionPage {
+    /// The name of the collection as the user wrote it.
+    pub name: String,
+    /// The number of all its items, as the list of collections shows it.
+    pub item_count: i64,
+    /// The items of the page.
+    pub items: Vec<CollectionEntry>,
+    /// Whether another item follows this page.
+    pub has_more: bool,
 }
 
 /// One item of a collection with what a list shows of it.
@@ -200,12 +215,11 @@ pub async fn list_collections(
     tenant: &str,
     page: UserContentPage,
 ) -> Result<UserContentList<CollectionSummary>, UserContentError> {
-    let rows: Vec<(Uuid, String, i64, String)> = sqlx::query_as(
+    let rows: Vec<(Uuid, String, i64, i64)> = sqlx::query_as(
         "select c.collection_id, c.name,
                 (select count(*) from knowledge.collection_items i
                  where i.collection_id = c.collection_id) as item_count,
-                to_char(c.updated_at at time zone 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"')
-                    as updated_at
+                (extract(epoch from c.updated_at) * 1000000)::bigint as updated_at
          from knowledge.collections c where c.tenant_ref = $1
          order by c.updated_at desc, c.collection_id desc limit $2 offset $3",
     )
@@ -215,16 +229,18 @@ pub async fn list_collections(
     .fetch_all(pool)
     .await
     .map_err(UserContentError::Database)?;
-    let collections =
-        rows.into_iter().map(
-            |(collection_id, name, item_count, updated_at)| CollectionSummary {
+    let collections = rows
+        .into_iter()
+        .map(|(collection_id, name, item_count, updated_at)| {
+            Ok(CollectionSummary {
                 collection_id,
                 name,
                 item_count,
-                updated_at,
-            },
-        );
-    Ok(page.list(collections.collect()))
+                updated_at: wire_time(updated_at).ok_or(UserContentError::DatabaseValue)?,
+            })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(page.list(collections))
 }
 
 /// Renames a collection.
@@ -323,19 +339,18 @@ pub async fn list_collection_items(
     tenant: &str,
     collection: Uuid,
     page: UserContentPage,
-) -> Result<UserContentList<CollectionEntry>, UserContentError> {
-    let exists: bool = sqlx::query_scalar(
-        "select exists (select 1 from knowledge.collections
-         where collection_id = $1 and tenant_ref = $2)",
+) -> Result<CollectionPage, UserContentError> {
+    let collection_row: Option<(String, i64)> = sqlx::query_as(
+        "select c.name, (select count(*) from knowledge.collection_items i
+                         where i.collection_id = c.collection_id)
+         from knowledge.collections c where c.collection_id = $1 and c.tenant_ref = $2",
     )
     .bind(collection)
     .bind(tenant)
-    .fetch_one(pool)
+    .fetch_optional(pool)
     .await
     .map_err(UserContentError::Database)?;
-    if !exists {
-        return Err(UserContentError::NotFound);
-    }
+    let (name, item_count) = collection_row.ok_or(UserContentError::NotFound)?;
     // A deleted analysis leaves a gap until the next change, so the position is counted.
     let rows: Vec<EntryRow> = sqlx::query_as(
         "select row_number() over (order by i.position) - 1, i.output_id, i.source_ref_id,
@@ -364,7 +379,13 @@ pub async fn list_collection_items(
     .await
     .map_err(UserContentError::Database)?;
     let entries = rows.into_iter().map(entry).collect::<Result<Vec<_>, _>>()?;
-    Ok(page.list(entries))
+    let list = page.list(entries);
+    Ok(CollectionPage {
+        name,
+        item_count,
+        items: list.items,
+        has_more: list.has_more,
+    })
 }
 
 fn entry(
