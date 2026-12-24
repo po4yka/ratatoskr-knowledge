@@ -26,6 +26,8 @@ canonical Document IR.
 - The first heading, paragraph or quote that does not fit the character budget is omitted together with every
   later block. A list, a code block or a table that does not fit is omitted alone, so one long table does not
   hide the text after it.
+- A document of which not one block fits, or which has no block, is refused before a provider call, because no answer
+  could cite it. The delivery is terminated with the class `document`.
 - The builder records the included and the omitted block indexes, the character budget, and whether the
   context was truncated.
 - The same Document IR, builder version and budget give byte-identical provider input.
