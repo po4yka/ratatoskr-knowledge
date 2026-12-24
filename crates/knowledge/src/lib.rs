@@ -220,5 +220,6 @@ pub use user_content::{
     create_collection, create_highlight, create_tag, delete_collection, delete_tag,
     list_collection_items, list_collections, list_tags, merge_tags, move_collection_item,
     record_feedback, remove_collection_item, rename_collection, rename_tag, set_analysis_state,
-    set_read_state, tag_analysis, tag_name, untag_analysis, validate_highlight_anchor,
+    set_favorite, set_read_state, tag_analysis, tag_name, untag_analysis,
+    validate_highlight_anchor,
 };

@@ -374,6 +374,81 @@ async fn library_search_and_read_state_adapter_is_bounded_and_tenant_scoped()
     Ok(())
 }
 
+#[tokio::test]
+async fn set_favorite_keeps_the_read_state_and_hides_a_foreign_analysis()
+-> Result<(), Box<dyn std::error::Error>> {
+    let database = TestDatabase::create().await?;
+    let (read_output, unread_output, foreign_output) = seed_library_state(&database).await?;
+    let app = api_router(
+        database.database.clone(),
+        Arc::new(Metrics::new()),
+        None,
+        None,
+    );
+    let send = |output: uuid::Uuid, favorite: bool| {
+        let app = app.clone();
+        async move {
+            let command = serde_json::json!({
+                "operation": "set_favorite",
+                "tenant": "library-owner",
+                "output_id": output,
+                "favorite": favorite
+            });
+            let response = app
+                .oneshot(
+                    Request::builder()
+                        .method("POST")
+                        .uri("/internal/user-content/command")
+                        .header(header::CONTENT_TYPE, "application/json")
+                        .body(Body::from(command.to_string()))?,
+                )
+                .await?;
+            let status = response.status();
+            let body = response.into_body().collect().await?.to_bytes();
+            Ok::<_, Box<dyn std::error::Error>>((status, serde_json::from_slice::<Value>(&body)?))
+        }
+    };
+    let state = |output: uuid::Uuid| {
+        let pool = database.database.pool().clone();
+        async move {
+            sqlx::query_as::<_, (String, bool)>(
+                "select read_state, favorite from knowledge.analysis_user_states
+                 where tenant_ref = 'library-owner' and output_id = $1",
+            )
+            .bind(output)
+            .fetch_optional(&pool)
+            .await
+        }
+    };
+
+    for favorite in [false, false, true, true] {
+        assert_eq!(
+            send(read_output, favorite).await?,
+            (StatusCode::OK, serde_json::json!({"favorite": favorite}))
+        );
+        assert_eq!(
+            state(read_output).await?,
+            Some(("read".to_owned(), favorite))
+        );
+    }
+    assert_eq!(send(unread_output, true).await?.0, StatusCode::OK);
+    assert_eq!(
+        state(unread_output).await?,
+        Some(("unread".to_owned(), true))
+    );
+
+    let absence = (
+        StatusCode::NOT_FOUND,
+        serde_json::json!({"error": "user_content_not_found"}),
+    );
+    assert_eq!(send(foreign_output, true).await?, absence);
+    assert_eq!(send(uuid::Uuid::now_v7(), true).await?, absence);
+    assert_eq!(state(foreign_output).await?, None);
+
+    database.cleanup().await?;
+    Ok(())
+}
+
 async fn seed_library_state(
     database: &TestDatabase,
 ) -> Result<(uuid::Uuid, uuid::Uuid, uuid::Uuid), Box<dyn std::error::Error>> {

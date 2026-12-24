@@ -14,7 +14,7 @@ use ratatoskr_knowledge::{
     FeedbackCategory, HighlightAnchor, RankingPath, ReadState, ReadStateFilter, ResultReaderSecret,
     SearchQuery, UserContentError, add_collection_item, create_collection, create_highlight,
     create_tag, merge_tags, move_collection_item, record_feedback, search_page, set_analysis_state,
-    set_read_state, tag_analysis, tag_name,
+    set_favorite, set_read_state, tag_analysis, tag_name,
 };
 
 use crate::admin::no_store;
@@ -301,6 +301,11 @@ enum UserContentCommand {
         output_id: uuid::Uuid,
         read_state: ReadState,
     },
+    SetFavorite {
+        tenant: String,
+        output_id: uuid::Uuid,
+        favorite: bool,
+    },
     RecordFeedback {
         tenant: String,
         output_id: uuid::Uuid,
@@ -331,9 +336,10 @@ async fn run_content_command(
     state: &ApiState,
     command: UserContentCommand,
 ) -> Result<serde_json::Value, UserContentError> {
+    let pool = state.database.pool();
     match command {
         UserContentCommand::CreateTag { tenant, name } => match tag_name(&name) {
-            Ok(name) => create_tag(state.database.pool(), &tenant, name)
+            Ok(name) => create_tag(pool, &tenant, name)
                 .await
                 .map(|id| serde_json::json!({"tag_id": id})),
             Err(error) => Err(error),
@@ -342,23 +348,18 @@ async fn run_content_command(
             tenant,
             source_tag_id,
             destination_tag_id,
-        } => merge_tags(
-            state.database.pool(),
-            &tenant,
-            source_tag_id,
-            destination_tag_id,
-        )
-        .await
-        .map(|()| serde_json::json!({})),
+        } => merge_tags(pool, &tenant, source_tag_id, destination_tag_id)
+            .await
+            .map(|()| serde_json::json!({})),
         UserContentCommand::TagAnalysis {
             tenant,
             tag_id,
             output_id,
-        } => tag_analysis(state.database.pool(), &tenant, tag_id, output_id)
+        } => tag_analysis(pool, &tenant, tag_id, output_id)
             .await
             .map(|()| serde_json::json!({})),
         UserContentCommand::CreateCollection { tenant, name } => {
-            create_collection(state.database.pool(), &tenant, &name)
+            create_collection(pool, &tenant, &name)
                 .await
                 .map(|id| serde_json::json!({"collection_id": id}))
         }
@@ -367,34 +368,22 @@ async fn run_content_command(
             collection_id,
             target,
             position,
-        } => add_collection_item(
-            state.database.pool(),
-            &tenant,
-            collection_id,
-            target,
-            position,
-        )
-        .await
-        .map(|item| serde_json::json!({"item": item})),
+        } => add_collection_item(pool, &tenant, collection_id, target, position)
+            .await
+            .map(|item| serde_json::json!({"item": item})),
         UserContentCommand::MoveCollectionItem {
             tenant,
             collection_id,
             target,
             destination,
-        } => move_collection_item(
-            state.database.pool(),
-            &tenant,
-            collection_id,
-            target,
-            destination,
-        )
-        .await
-        .map(|()| serde_json::json!({})),
+        } => move_collection_item(pool, &tenant, collection_id, target, destination)
+            .await
+            .map(|()| serde_json::json!({})),
         UserContentCommand::SetAnalysisState {
             tenant,
             output_id,
             state: analysis_state,
-        } => set_analysis_state(state.database.pool(), &tenant, output_id, analysis_state)
+        } => set_analysis_state(pool, &tenant, output_id, analysis_state)
             .await
             .map(|state| serde_json::json!({"state": state})),
         UserContentCommand::SetReadState {
@@ -402,25 +391,26 @@ async fn run_content_command(
             output_id,
             read_state,
         } => read_state_response(&state.database, &tenant, output_id, read_state).await,
+        UserContentCommand::SetFavorite {
+            tenant,
+            output_id,
+            favorite,
+        } => set_favorite(pool, &tenant, output_id, favorite)
+            .await
+            .map(|favorite| serde_json::json!({"favorite": favorite})),
         UserContentCommand::RecordFeedback {
             tenant,
             output_id,
             category,
             detail,
-        } => record_feedback(
-            state.database.pool(),
-            &tenant,
-            output_id,
-            category,
-            detail.as_deref(),
-        )
-        .await
-        .map(|id| serde_json::json!({"feedback_id": id})),
+        } => record_feedback(pool, &tenant, output_id, category, detail.as_deref())
+            .await
+            .map(|id| serde_json::json!({"feedback_id": id})),
         UserContentCommand::CreateHighlight {
             tenant,
             document,
             anchor,
-        } => create_highlight(state.database.pool(), &tenant, &document, anchor)
+        } => create_highlight(pool, &tenant, &document, anchor)
             .await
             .map(|id| serde_json::json!({"highlight_id": id})),
     }

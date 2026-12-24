@@ -401,8 +401,8 @@ by process listings.
 Supported operations are `create_tag`, `rename_tag`, `merge_tags`, `delete_tag`, `tag_analysis`,
 `untag_analysis`, `create_collection`, `rename_collection`, `delete_collection`,
 `add_collection_item`, `move_collection_item`, `remove_collection_item`, `set_analysis_state`,
-`set_read_state`, `record_feedback`, and `create_highlight`. `set_read_state` changes only the effective read state
-and preserves favorite. `GET /internal/user-content/tags`, `/collections` and `/collection` list the
+`set_read_state`, `set_favorite`, `record_feedback`, and `create_highlight`. `set_read_state` changes
+only the effective read state and `set_favorite` only the favorite. `GET /internal/user-content/tags`, `/collections` and `/collection` list the
 tags, the collections and the items of one collection in pages
 ([user content](docs/specs/user-content.md)). All responses use `Cache-Control: no-store`; a foreign
 identifier is reported as the same scoped absence as a missing one.
