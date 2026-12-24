@@ -496,14 +496,33 @@ impl ProviderDraft {
             .base_url
             .unwrap_or_else(|| "https://openrouter.ai/api/v1".to_owned());
         validate_base_url("RATATOSKR__PROVIDER__OPENROUTER__BASE_URL", &base_url)?;
+        let input_micro_usd_per_mtoken = required_price(
+            "RATATOSKR__PROVIDER__OPENROUTER__INPUT_MICRO_USD_PER_MTOKEN",
+            self.input_price,
+        )?;
+        let output_micro_usd_per_mtoken = required_price(
+            "RATATOSKR__PROVIDER__OPENROUTER__OUTPUT_MICRO_USD_PER_MTOKEN",
+            self.output_price,
+        )?;
         Ok(Some(OpenRouterProviderConfig {
             api_key: ProviderSecret::new(api_key),
             model,
             base_url,
-            input_micro_usd_per_mtoken: self.input_price.unwrap_or_default(),
-            output_micro_usd_per_mtoken: self.output_price.unwrap_or_default(),
+            input_micro_usd_per_mtoken,
+            output_micro_usd_per_mtoken,
         }))
     }
+}
+
+/// The price of a provider that has a credential. Without it each cost ceiling would compare zero and
+/// never refuse a call, so a free model needs an explicit `0`.
+pub(crate) fn required_price(key: &str, price: Option<u64>) -> Result<u64, ConfigError> {
+    price.ok_or_else(|| {
+        ConfigError::new(
+            key,
+            "is required when an API key is configured; use 0 only for a free model",
+        )
+    })
 }
 
 pub(crate) fn validate_base_url(key: &str, base_url: &str) -> Result<(), ConfigError> {

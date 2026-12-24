@@ -35,6 +35,8 @@ pub enum FakeBody {
     },
     /// Sends response headers and never sends a body byte.
     Stall,
+    /// Sends response headers and closes the connection before the promised body.
+    Truncated,
 }
 
 impl FakeReply {
@@ -53,6 +55,15 @@ impl FakeReply {
         Self {
             status: 200,
             body: FakeBody::Oversized { total_bytes },
+        }
+    }
+
+    /// Builds a successful reply whose connection breaks before the body.
+    #[must_use]
+    pub fn truncated() -> Self {
+        Self {
+            status: 200,
+            body: FakeBody::Truncated,
         }
     }
 
@@ -257,6 +268,14 @@ async fn write_reply(
                 written += size;
             }
             Ok(())
+        }
+        FakeBody::Truncated => {
+            let head = format!(
+                "HTTP/1.1 {} OK\r\ncontent-type: application/json\r\ncontent-length: 100\r\n\r\n{{",
+                reply.status
+            );
+            stream.write_all(head.as_bytes()).await?;
+            stream.flush().await
         }
         FakeBody::Stall => {
             let head = format!(

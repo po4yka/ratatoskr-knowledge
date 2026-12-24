@@ -178,6 +178,94 @@ async fn successful_usage_is_recorded_once_with_cost() -> Result<(), Box<dyn std
     Ok(())
 }
 
+/// The input estimate of [`sample_request`] and the output bound of the adapter.
+const PROJECTION: (i64, i64) = (13, 16);
+
+/// The provider can bill an answer that Knowledge could not use, so the call keeps its projection.
+#[tokio::test]
+async fn a_call_that_can_be_billed_is_counted_without_an_answer()
+-> Result<(), Box<dyn std::error::Error>> {
+    for (name, reply) in [
+        ("unreadable", FakeReply::bytes(200, b"not json".to_vec())),
+        ("above the cap", FakeReply::oversized(8_192)),
+        ("cut off", FakeReply::truncated()),
+        ("stalled", FakeReply::stall()),
+    ] {
+        let database = ratatoskr_knowledge::test_support::TestDatabase::create().await?;
+        let transport = FakeTransport::start(vec![reply]).await?;
+        let provider =
+            controlled_provider(&database, &transport, generous_limits(), unit_prices())?;
+
+        assert!(provider.generate_json(sample_request()).await.is_err());
+
+        assert_eq!(transport.request_count()?, 1, "{name}: no paid repeat");
+        assert_eq!(usage(&database).await?, [PROJECTION], "{name}");
+        database.cleanup().await?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_call_that_is_never_billed_leaves_no_usage() -> Result<(), Box<dyn std::error::Error>> {
+    let database = ratatoskr_knowledge::test_support::TestDatabase::create().await?;
+    let transport = FakeTransport::start(vec![
+        FakeReply::bytes(401, Vec::new()),
+        FakeReply::bytes(429, Vec::new()),
+        FakeReply::bytes(500, Vec::new()),
+        FakeReply::bytes(503, Vec::new()),
+    ])
+    .await?;
+    let provider = controlled_provider(&database, &transport, generous_limits(), unit_prices())?;
+    for _ in 0..2 {
+        assert!(provider.generate_json(sample_request()).await.is_err());
+    }
+    assert_eq!(transport.request_count()?, 4);
+    drop(transport);
+    assert!(provider.generate_json(sample_request()).await.is_err());
+
+    assert_eq!(usage(&database).await?, []);
+    database.cleanup().await?;
+    Ok(())
+}
+
+/// A shutdown or a caller's deadline drops the call, and the provider still bills it.
+#[tokio::test]
+async fn a_cancelled_call_is_counted() -> Result<(), Box<dyn std::error::Error>> {
+    let database = ratatoskr_knowledge::test_support::TestDatabase::create().await?;
+    let transport = FakeTransport::start(vec![FakeReply::stall()]).await?;
+    let provider = controlled_provider(&database, &transport, generous_limits(), unit_prices())?;
+    let cancelled = tokio::select! {
+        _ = provider.generate_json(sample_request()) => false,
+        () = async {
+            while transport.request_count().unwrap_or(1) == 0 {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        } => true,
+    };
+    assert!(cancelled);
+
+    assert_eq!(usage(&database).await?, [PROJECTION]);
+    database.cleanup().await?;
+    Ok(())
+}
+
+async fn usage(
+    database: &ratatoskr_knowledge::test_support::TestDatabase,
+) -> Result<Vec<(i64, i64)>, Box<dyn std::error::Error>> {
+    Ok(
+        sqlx::query_as("select input_tokens, output_tokens from knowledge.provider_usage")
+            .fetch_all(database.database.pool())
+            .await?,
+    )
+}
+
+fn unit_prices() -> TokenPrices {
+    TokenPrices {
+        input_micro_usd_per_mtoken: 1_000_000,
+        output_micro_usd_per_mtoken: 1_000_000,
+    }
+}
+
 fn controlled_provider(
     database: &ratatoskr_knowledge::test_support::TestDatabase,
     transport: &FakeTransport,
@@ -190,7 +278,7 @@ fn controlled_provider(
         credential: ProviderSecret::new(CREDENTIAL.to_owned()),
         max_output_tokens: 16,
         response_byte_cap: 4_096,
-        call_deadline: Duration::from_secs(5),
+        call_deadline: Duration::from_millis(700),
         connect_timeout: Duration::from_secs(5),
         retry: RetryPolicy::new(3, 0, 0),
     })?;

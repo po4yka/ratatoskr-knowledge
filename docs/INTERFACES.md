@@ -51,7 +51,7 @@ read-through boundary for the channel-digest service, not a public analysis API.
   network, rate-limit, and server faults with jittered backoff, and accepts HTTPS or loopback
   plain-text base URLs. Its credential exists only inside the authorization header and redacts itself
   in every diagnostic surface.
-- `BudgetLedger` records one durable `knowledge.provider_usage` row per real response and refuses
+- `BudgetLedger` records one durable `knowledge.provider_usage` row per call that can be billed and refuses
   calls whose conservative projection would exceed the daily or monthly token or cost ceiling in UTC
   windows.
 - `RepositoryAnalysisConsumer` durably records

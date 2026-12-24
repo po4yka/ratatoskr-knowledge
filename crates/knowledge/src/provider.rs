@@ -145,6 +145,43 @@ impl ProviderFailure {
         }
     }
 
+    /// Reports whether the provider can bill the failed call: it answered with success, or it got the
+    /// request and Knowledge did not wait for the end.
+    #[must_use]
+    pub const fn may_be_billed(&self) -> bool {
+        matches!(
+            self.class,
+            ProviderFailureClass::Timeout | ProviderFailureClass::SizeLimit
+        ) || matches!(self.http_status, Some(200..=299))
+    }
+
+    /// Reports whether an adapter may repeat the request inside one call: the fault passes, and the
+    /// provider bills nothing for the request that failed.
+    #[must_use]
+    pub(crate) const fn is_free_to_repeat(self) -> bool {
+        matches!(
+            self.class,
+            ProviderFailureClass::Network
+                | ProviderFailureClass::RateLimited
+                | ProviderFailureClass::ServerError
+        ) && !self.may_be_billed()
+    }
+
+    /// Reports whether the failure concerns the provider or the account and not the request, so that
+    /// another request would fail in the same way now.
+    #[must_use]
+    pub const fn concerns_every_request(&self) -> bool {
+        matches!(
+            self.class,
+            ProviderFailureClass::Network
+                | ProviderFailureClass::RateLimited
+                | ProviderFailureClass::AuthError
+                | ProviderFailureClass::PaymentRequired
+                | ProviderFailureClass::ModelUnavailable
+                | ProviderFailureClass::BudgetExhausted
+        )
+    }
+
     /// Reports whether the pipeline may retry within its shared call budget.
     ///
     /// A spend-budget refusal and an operator-fixable refusal are not transient in this sense: a

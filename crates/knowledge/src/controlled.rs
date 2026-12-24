@@ -4,7 +4,8 @@ use std::sync::Arc;
 
 use crate::{
     BudgetError, BudgetLedger, BudgetLimits, GenerationRequest, LlmProvider, ProviderError,
-    ProviderFailure, ProviderFailureClass, ProviderIdentity, RateLimiter, TokenPrices,
+    ProviderFailure, ProviderFailureClass, ProviderIdentity, ProviderUsage, RateLimiter,
+    TokenPrices,
 };
 
 /// Conservative projection inputs applied before every inner call.
@@ -21,9 +22,9 @@ pub struct SpendControls {
 /// Wraps any provider with the shared rate limiter and durable budget ledger.
 ///
 /// Admission is spaced by the limiter; spend is refused before the call using
-/// a conservative projection; actual usage is recorded after each response.
-/// A failed usage record never discards a valid response; it is logged with
-/// bounded fields only.
+/// a conservative projection, which is recorded before the request starts and
+/// corrected after it. A failed correction never discards a valid response; it
+/// is logged with bounded fields only.
 #[derive(Debug)]
 pub struct ControlledProvider<P> {
     inner: P,
@@ -74,28 +75,33 @@ impl<P: LlmProvider> LlmProvider for ControlledProvider<P> {
     ) -> Result<crate::ProviderResponse, ProviderFailure> {
         self.limiter.admit().await;
         let identity = self.inner.identity();
-        let projection = projected_input_tokens(&request);
-        let output_bound = u64::from(self.controls.max_output_tokens);
-        if let Err(error) = self
+        let projected = ProviderUsage {
+            input_tokens: projected_input_tokens(&request),
+            output_tokens: u64::from(self.controls.max_output_tokens),
+        };
+        let admitted = self
             .ledger
-            .ensure_within_budget(
+            .admit(
                 &identity.provider,
-                projection,
-                output_bound,
+                &identity.model,
+                projected,
                 &self.controls.prices,
                 &self.controls.limits,
             )
-            .await
-        {
-            tracing::info!(
-                operation = "provider_call",
-                provider = %identity.provider,
-                model = %identity.model,
-                outcome = "refused",
-                failure_class = ProviderFailureClass::BudgetExhausted.as_str()
-            );
-            return Err(budget_failure(&error));
-        }
+            .await;
+        let usage_id = match admitted {
+            Ok(usage_id) => usage_id,
+            Err(error) => {
+                tracing::info!(
+                    operation = "provider_call",
+                    provider = %identity.provider,
+                    model = %identity.model,
+                    outcome = "refused",
+                    failure_class = ProviderFailureClass::BudgetExhausted.as_str()
+                );
+                return Err(budget_failure(&error));
+            }
+        };
         let started = std::time::Instant::now();
         let outcome = self.inner.generate_json(request).await;
         let duration_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
@@ -119,15 +125,12 @@ impl<P: LlmProvider> LlmProvider for ControlledProvider<P> {
                 duration_ms
             ),
         }
-        if let Ok(response) = &outcome
-            && let Some(cost) = self
-                .controls
-                .prices
-                .estimate_cost_micro_usd(response.usage.input_tokens, response.usage.output_tokens)
-            && let Err(BudgetError::Query(_)) = self
-                .ledger
-                .record_usage(&identity.provider, &identity.model, response.usage, cost)
-                .await
+        let used = outcome.as_ref().map(|response| response.usage);
+        if self
+            .ledger
+            .settle(usage_id, used, &self.controls.prices)
+            .await
+            .is_err()
         {
             tracing::warn!(
                 operation = "provider_call",
