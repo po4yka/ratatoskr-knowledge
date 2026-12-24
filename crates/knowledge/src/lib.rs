@@ -9,6 +9,7 @@ mod archive_events;
 mod article;
 mod blob_registry;
 mod blob_store;
+mod block_text;
 mod budget;
 mod channel_digest_recap;
 mod channel_digest_recap_context;
@@ -160,7 +161,7 @@ pub use family_pipeline::{
 pub use github_readme::{GithubReadmeClient, GithubReadmeClientError, GithubReadmeClientSettings};
 pub use indexer::{
     EMBEDDING_STORAGE_DIMENSIONS, EmbeddingWrite, Indexer, IndexerLimits, IndexingIdentity,
-    IndexingOutcome, IndexingTarget, PendingSource, failure_attempt_count, pending_indexing_batch,
+    IndexingOutcome, IndexingTarget, PendingSource, pending_indexing_batch,
     record_indexing_failure, store_embeddings,
 };
 pub use note_analysis::{

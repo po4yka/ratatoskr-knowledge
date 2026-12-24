@@ -7,6 +7,8 @@ use std::time::{Duration, Instant};
 
 use ratatoskr_knowledge::test_support::{FakeReply, FakeTransport, TestDatabase};
 
+const EMBEDDINGS_PRICE: &str = "RATATOSKR__PROVIDER__EMBEDDINGS__INPUT_MICRO_USD_PER_MTOKEN";
+
 #[tokio::test]
 async fn configured_process_serves_admin_without_inference_credentials()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -524,6 +526,7 @@ async fn reindex_embeddings_subcommand_reports_totals_and_exits_zero()
         .env("RATATOSKR__PROVIDER__EMBEDDINGS__PROVIDER", "openai")
         .env("RATATOSKR__PROVIDER__EMBEDDINGS__API_KEY", "test-key")
         .env("RATATOSKR__PROVIDER__EMBEDDINGS__MODEL", "fake-embedder")
+        .env(EMBEDDINGS_PRICE, "0")
         .env(
             "RATATOSKR__PROVIDER__EMBEDDINGS__BASE_URL",
             format!("http://{address}/v1"),
@@ -573,6 +576,7 @@ async fn startup_names_the_reindex_that_a_new_embeddings_provider_needs()
             "RATATOSKR__PROVIDER__EMBEDDINGS__MODEL",
             "gemini-embedding-2",
         )
+        .env(EMBEDDINGS_PRICE, "0")
         .env(
             "RATATOSKR__PROVIDER__EMBEDDINGS__BASE_URL",
             "http://127.0.0.1:1",

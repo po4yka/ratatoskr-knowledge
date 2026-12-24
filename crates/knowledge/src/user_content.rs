@@ -404,7 +404,8 @@ pub async fn record_feedback(
 /// Validates an anchor against Unicode-scalar offsets in one supplied Document IR revision.
 ///
 /// # Errors
-/// Returns scoped absence for an unknown block and invalid for an empty or out-of-range range.
+/// Returns scoped absence for an unknown block, and invalid for an empty or out-of-range range and
+/// for a list or a table, which have no single text that an offset could count in.
 pub fn validate_highlight_anchor(
     document: &Document,
     block_id: BlockId,
@@ -423,11 +424,27 @@ pub fn validate_highlight_anchor(
             | DocumentBlock::Paragraph {
                 block_id: candidate,
                 text,
+            }
+            | DocumentBlock::Code {
+                block_id: candidate,
+                text,
                 ..
-            } if *candidate == block_id => Some(text.as_str()),
+            }
+            | DocumentBlock::Quote {
+                block_id: candidate,
+                text,
+            } if *candidate == block_id => Some(Ok(text.as_str())),
+            DocumentBlock::List {
+                block_id: candidate,
+                ..
+            }
+            | DocumentBlock::Table {
+                block_id: candidate,
+                ..
+            } if *candidate == block_id => Some(Err(UserContentError::Invalid)),
             _ => None,
         })
-        .ok_or(UserContentError::NotFound)?;
+        .ok_or(UserContentError::NotFound)??;
     let length = u32::try_from(text.chars().count()).map_err(|_| UserContentError::Invalid)?;
     if start >= end || end > length {
         Err(UserContentError::Invalid)

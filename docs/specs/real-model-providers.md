@@ -35,14 +35,23 @@ Each classified answer keeps its HTTP status.
 - The response is read in parts and cut off at the cap (default 1048576 bytes). The process never holds more of the
   body than that.
 - The adapter repeats a rate limit, a server fault or a network fault, with at most 3 tries and a jittered backoff.
+  It does not repeat a request after a successful answer began, because that answer is billed. A connect timeout is
+  a network fault.
   A timeout, an operator refusal and a permanent failure are not repeated inside the call.
 - One limiter spaces the starts of all inference requests of the process (default 60 per minute). A second request
   starts no earlier than one interval after the first.
 
 ## Spend
 
-- Each real provider response adds one row to the usage ledger: provider, model, input tokens, output tokens,
-  estimated cost in micro-US dollars and time.
+- Each admitted call has one row in the usage ledger: purpose, provider, model, input tokens, output tokens,
+  estimated cost in micro-US dollars and time. The row is written before the request starts, with the projection.
+- An answer replaces the projection with its actual tokens. This includes an answer that fails the validation and
+  the answer of a repair.
+- A failed call keeps the projection when the provider can bill it: a timeout after the connection was made, a
+  body above the cap, a connection that broke during a successful answer, and a successful answer that cannot be
+  read. So does a call that was cancelled or whose process ended.
+- A failed call that is taken as not billed leaves no row: an error status, or a connection that was never made or
+  broke before an answer began.
 - Before a call the ledger projects the request from the context size, the output token bound and the configured
   prices. The call is refused, and no request starts, when the projection passes any of the four ceilings.
 
@@ -79,5 +88,6 @@ Each classified answer keeps its HTTP status.
   bound, request spacing and the four ceilings. Each has a finite default except the credential.
 - An unknown key, a value that is not Unicode or an invalid value stops the startup. The message names the key and the
   rule and never the value.
-- A credential needs a model id. Without a credential the process and the default tests stay offline.
+- A credential needs a model id and the input and output price of that model. The price `0` is accepted for a free
+  model; a missing price stops the startup, because the cost ceilings would never refuse a call. Without a credential the process and the default tests stay offline.
 - A plain-text base URL is accepted only for a loopback host.

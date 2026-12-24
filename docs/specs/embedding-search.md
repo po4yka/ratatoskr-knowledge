@@ -44,6 +44,7 @@ ranking for a tenant. [Search documents](search-documents.md) describes the text
   for 1536 dimensions. A vector of zeros is refused.
 - Embeddings have their own four ceilings. Usage is counted for each purpose, so inference and embeddings do not
   spend each other's budget when one provider serves both.
+- An API key needs the input price of the model, as for [inference](real-model-providers.md#configuration).
 - An answer without token usage is charged by the estimate that admitted the request: one token for four
   characters.
 - An answer with another number, order or dimension of vectors than the request is `request_invalid`.
@@ -66,7 +67,12 @@ ranking for a tenant. [Search documents](search-documents.md) describes the text
   failure entry per source and identity holds the error class and the attempt count.
 - After the configured number of failures (default 5) the step makes no more calls for that source. Only a
   [reindex](reindex-jobs.md) that succeeds clears the entry.
-- When the spend ledger is exhausted, no request is sent and the refusal is recorded as a failure entry.
+- A run that cannot be indexed never holds back another run. Runs without a search entry of their own output and
+  sources at the failure limit are not selected, and sources with fewer failures come first.
+- A failure that every request would meet adds no failure entry: an exhausted budget, a rate limit, a refused
+  credential or payment, an unknown model or a network fault. It ends the pass, and the next pass waits for the
+  poll interval. A server fault adds an entry and ends the pass as well.
+- When the spend ledger is exhausted, no request is sent.
 
 ## Hybrid ranking
 

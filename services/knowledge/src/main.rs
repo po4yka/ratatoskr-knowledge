@@ -556,10 +556,10 @@ fn spawn_indexing_worker(
     });
 }
 
-/// Runs passes until one makes no progress.
+/// Runs passes until one indexes nothing or meets a provider failure.
 ///
-/// Sources that can never progress (no projection, exhausted failure bound)
-/// report zero work and wait for the next interval instead of spinning.
+/// The next pass then waits for the poll interval, so a provider that is down or a spent budget
+/// does not make the loop spin.
 async fn run_indexing_pass(worker: &IndexingWorker, metrics: &Metrics) {
     let IndexingWorker::Enabled(indexer) = worker else {
         return;
@@ -570,7 +570,7 @@ async fn run_indexing_pass(worker: &IndexingWorker, metrics: &Metrics) {
                 metrics.record_index_pass();
                 metrics.record_indexed(outcome.indexed);
                 metrics.record_index_failures(outcome.failed);
-                if outcome.indexed == 0 && outcome.failed == 0 {
+                if outcome.indexed == 0 || outcome.provider_failed {
                     return;
                 }
             }

@@ -14,7 +14,7 @@ use uuid::Uuid;
 use crate::chunking::{CHUNKING_VERSION, ChunkPolicy, chunk_article};
 use crate::database::PersistenceError;
 use crate::embeddings::EmbeddingProvider;
-use crate::provider::ProviderFailureClass;
+use crate::provider::{ProviderFailure, ProviderFailureClass};
 
 /// Storage dimensionality mirrored from the fixed vector column typmod.
 pub const EMBEDDING_STORAGE_DIMENSIONS: i32 = 1536;
@@ -75,14 +75,12 @@ pub struct PendingSource {
     pub owner_context: String,
     /// Canonical tenant text of the projection.
     pub tenant_ref: String,
-    /// Projected title, empty when unprojected.
+    /// Projected title.
     pub title: String,
-    /// Projected lead, empty when unprojected.
+    /// Projected lead.
     pub lead: String,
-    /// Projected body, empty when unprojected.
+    /// Projected body.
     pub body: String,
-    /// Whether a searchable projection exists at all.
-    pub has_projection: bool,
 }
 
 /// Bounds configuring one indexer instance.
@@ -101,36 +99,48 @@ pub struct IndexerLimits {
 pub struct IndexingOutcome {
     /// Sources embedded and transitioned to `indexed`.
     pub indexed: usize,
-    /// Sources skipped for lacking a searchable projection.
-    pub skipped_without_projection: usize,
-    /// Sources whose provider call or validation failed and was recorded.
+    /// Sources whose text, provider call or validation failed.
     pub failed: usize,
-    /// Sources skipped because their failure attempts reached the bound.
-    pub bound_skipped: usize,
+    /// The pass ended early, because the provider refused or was not there. The caller waits before
+    /// the next pass.
+    pub provider_failed: bool,
+}
+
+/// What happened to one selected source.
+enum SourceOutcome {
+    Indexed,
+    /// The failure is recorded against the source.
+    Failed,
+    /// The failure concerns the provider, so the rest of the batch would meet it too.
+    ProviderFailed,
 }
 
 /// Raw selected shape for one pending candidate row.
-#[allow(clippy::type_complexity)]
 type PendingRow = (
     Uuid,
     Uuid,
     Uuid,
-    Option<Uuid>,
-    Option<String>,
-    Option<String>,
-    Option<String>,
-    Option<String>,
-    Option<String>,
-    bool,
+    Uuid,
+    String,
+    String,
+    String,
+    String,
+    String,
 );
 
-/// Selects the oldest persisted runs up to `limit`.
+/// Selects up to `limit` persisted runs that the step can index now.
+///
+/// A run without a search entry of its own output, and a source that reached `max_failure_attempts`
+/// under `identity`, are not selected, so they never take the place of another run. Sources with
+/// fewer failures come first, and among them the oldest run.
 ///
 /// # Errors
 ///
 /// Returns [`PersistenceError`] when the database read fails.
 pub async fn pending_indexing_batch<'e, E>(
     executor: E,
+    identity: &IndexingIdentity,
+    max_failure_attempts: i32,
     limit: i64,
 ) -> Result<Vec<PendingSource>, PersistenceError>
 where
@@ -138,16 +148,23 @@ where
 {
     let rows: Vec<PendingRow> = sqlx::query_as(
         "select r.run_id, r.source_ref_id, o.output_id, s.document_id,
-                s.owner_context, s.tenant_ref,
-                s.title, s.lead, s.body,
-                (s.search_document_id is not null)
+                s.owner_context, s.tenant_ref, s.title, s.lead, s.body
          from knowledge.analysis_runs r
          join knowledge.analysis_outputs o on o.run_id = r.run_id
-         left join knowledge.search_documents s on s.latest_output_id = o.output_id
-         where r.state = 'persisted'
-         order by r.updated_at asc, r.run_id asc
-         limit $1",
+         join knowledge.search_documents s on s.latest_output_id = o.output_id
+         left join knowledge.embedding_failures f
+           on f.source_ref_id = r.source_ref_id
+          and f.chunking_version = $1 and f.provider = $2
+          and f.model = $3 and f.prompt_version = $4
+         where r.state = 'persisted' and coalesce(f.attempt, 0) < $5
+         order by coalesce(f.attempt, 0) asc, r.updated_at asc, r.run_id asc
+         limit $6",
     )
+    .bind(CHUNKING_VERSION)
+    .bind(&identity.provider)
+    .bind(&identity.model)
+    .bind(&identity.prompt_version)
+    .bind(max_failure_attempts)
     .bind(limit)
     .fetch_all(executor)
     .await
@@ -165,19 +182,17 @@ where
                 title,
                 lead,
                 body,
-                has_projection,
             )| {
                 PendingSource {
                     run_id,
                     source_ref_id,
                     output_id,
-                    document_id: document_id.unwrap_or_default(),
-                    owner_context: owner_context.unwrap_or_default(),
-                    tenant_ref: tenant_ref.unwrap_or_default(),
-                    title: title.unwrap_or_default(),
-                    lead: lead.unwrap_or_default(),
-                    body: body.unwrap_or_default(),
-                    has_projection,
+                    document_id,
+                    owner_context,
+                    tenant_ref,
+                    title,
+                    lead,
+                    body,
                 }
             },
         )
@@ -282,37 +297,6 @@ pub async fn store_embeddings(
     Ok(())
 }
 
-/// Returns the recorded failure attempt count for one source identity.
-///
-/// # Errors
-///
-/// Returns [`PersistenceError`] when the database read fails.
-pub async fn failure_attempt_count<'e, E>(
-    executor: E,
-    identity: &IndexingIdentity,
-    source_ref_id: Uuid,
-) -> Result<i32, PersistenceError>
-where
-    E: sqlx::Executor<'e, Database = sqlx::Postgres>,
-{
-    let (attempt,): (Option<i32>,) = sqlx::query_as(
-        "select f.attempt from knowledge.embedding_failures f
-         where f.source_ref_id = $1
-           and f.chunking_version = $2 and f.provider = $3
-           and f.model = $4 and f.prompt_version = $5",
-    )
-    .bind(source_ref_id)
-    .bind(CHUNKING_VERSION)
-    .bind(&identity.provider)
-    .bind(&identity.model)
-    .bind(&identity.prompt_version)
-    .fetch_optional(executor)
-    .await
-    .map_err(PersistenceError::Query)?
-    .unwrap_or((None,));
-    Ok(attempt.unwrap_or(0))
-}
-
 /// Records one indexing failure, upserting the per-identity row in place.
 ///
 /// Returns the new attempt count. Storage stays bounded: one row per
@@ -398,22 +382,20 @@ impl<P: EmbeddingProvider> Indexer<P> {
     /// provider failures are captured as failure records instead.
     pub async fn process_pending(&self) -> Result<IndexingOutcome, PersistenceError> {
         let mut outcome = IndexingOutcome::default();
+        let provider_identity = self.provider.identity();
+        let identity = IndexingIdentity {
+            provider: provider_identity.provider,
+            model: provider_identity.model,
+            prompt_version: provider_identity.prompt_version,
+        };
         let batch = pending_indexing_batch(
             self.database.pool(),
+            &identity,
+            self.limits.max_failure_attempts,
             i64::try_from(self.limits.batch_sources).unwrap_or(i64::MAX),
         )
         .await?;
-        let provider_identity = self.provider.identity();
-        let identity = IndexingIdentity {
-            provider: provider_identity.provider.clone(),
-            model: provider_identity.model.clone(),
-            prompt_version: provider_identity.prompt_version.clone(),
-        };
         for source in batch {
-            if !source.has_projection {
-                outcome.skipped_without_projection += 1;
-                continue;
-            }
             let target = IndexingTarget {
                 run_id: source.run_id,
                 source_ref_id: source.source_ref_id,
@@ -422,88 +404,50 @@ impl<P: EmbeddingProvider> Indexer<P> {
                 owner_context: source.owner_context.clone(),
                 document_id: source.document_id,
             };
-            let attempts =
-                failure_attempt_count(self.database.pool(), &identity, source.source_ref_id)
-                    .await?;
-            if attempts >= self.limits.max_failure_attempts {
-                outcome.bound_skipped += 1;
-                continue;
-            }
-            if self.index_source(&source, &target, &identity).await? {
-                outcome.indexed += 1;
-            } else {
-                outcome.failed += 1;
+            match self.index_source(&source, &target, &identity).await? {
+                SourceOutcome::Indexed => outcome.indexed += 1,
+                SourceOutcome::Failed => outcome.failed += 1,
+                SourceOutcome::ProviderFailed => {
+                    outcome.failed += 1;
+                    outcome.provider_failed = true;
+                    break;
+                }
             }
         }
         Ok(outcome)
     }
 
-    /// Embeds and persists one source; `Ok(false)` means a recorded failure.
+    /// Embeds and persists one source, or records why that failed.
     async fn index_source(
         &self,
         source: &PendingSource,
         target: &IndexingTarget,
         identity: &IndexingIdentity,
-    ) -> Result<bool, PersistenceError> {
+    ) -> Result<SourceOutcome, PersistenceError> {
         let chunks = chunk_article(&source.title, &source.lead, &source.body, self.policy);
         if chunks.is_empty() {
-            return Ok(false);
+            self.record_failure(identity, target, ProviderFailureClass::RequestInvalid)
+                .await?;
+            return Ok(SourceOutcome::Failed);
         }
         let mut vectors: Vec<Vec<f32>> = Vec::with_capacity(chunks.len());
         for group in input_groups(
             chunks.iter().map(|chunk| chunk.text.clone()).collect(),
             self.limits.max_input_characters,
         ) {
-            let response = match self.provider.embed(group).await {
-                Ok(response) => response,
-                Err(failure) => {
-                    tracing::warn!(
-                        operation = "embedding_indexing",
-                        outcome = "provider_failure",
-                        failure_class = failure.class.as_str(),
-                        http_status = failure.http_status,
-                        "indexing embed failed"
-                    );
-                    let mut transaction = self
-                        .database
-                        .pool()
-                        .begin()
-                        .await
-                        .map_err(PersistenceError::Query)?;
-                    record_indexing_failure(&mut transaction, identity, target, failure.class)
-                        .await?;
-                    transaction
-                        .commit()
-                        .await
-                        .map_err(PersistenceError::Query)?;
-                    return Ok(false);
-                }
-            };
-            vectors.extend(response.vectors);
+            match self.provider.embed(group).await {
+                Ok(response) => vectors.extend(response.vectors),
+                Err(failure) => return self.provider_failure(identity, target, &failure).await,
+            }
         }
         if vectors.len() != chunks.len()
             || vectors.iter().any(|vector| {
                 vector.len() != usize::try_from(EMBEDDING_STORAGE_DIMENSIONS).unwrap_or(0)
             })
         {
-            let mut transaction = self
-                .database
-                .pool()
-                .begin()
-                .await
-                .map_err(PersistenceError::Query)?;
-            record_indexing_failure(
-                &mut transaction,
-                identity,
-                target,
-                ProviderFailureClass::RequestInvalid,
-            )
-            .await?;
-            transaction
-                .commit()
-                .await
-                .map_err(PersistenceError::Query)?;
-            return Ok(false);
+            self.record_failure(identity, target, ProviderFailureClass::RequestInvalid)
+                .await?;
+            return Ok(SourceOutcome::Failed);
         }
         let writes: Vec<EmbeddingWrite> = chunks
             .into_iter()
@@ -537,7 +481,52 @@ impl<P: EmbeddingProvider> Indexer<P> {
             .commit()
             .await
             .map_err(PersistenceError::Query)?;
-        Ok(true)
+        Ok(SourceOutcome::Indexed)
+    }
+
+    /// Decides whether a failed call counts against the source.
+    ///
+    /// A refusal that every request would meet is not the fault of the source: counted, a spent
+    /// budget would use up the attempts of all waiting sources. A server fault can come from one
+    /// input, so it counts, and it ends the pass as well.
+    async fn provider_failure(
+        &self,
+        identity: &IndexingIdentity,
+        target: &IndexingTarget,
+        failure: &ProviderFailure,
+    ) -> Result<SourceOutcome, PersistenceError> {
+        tracing::warn!(
+            operation = "embedding_indexing",
+            outcome = "provider_failure",
+            failure_class = failure.class.as_str(),
+            http_status = failure.http_status,
+            "indexing embed failed"
+        );
+        if failure.concerns_every_request() {
+            return Ok(SourceOutcome::ProviderFailed);
+        }
+        self.record_failure(identity, target, failure.class).await?;
+        Ok(if failure.class == ProviderFailureClass::ServerError {
+            SourceOutcome::ProviderFailed
+        } else {
+            SourceOutcome::Failed
+        })
+    }
+
+    async fn record_failure(
+        &self,
+        identity: &IndexingIdentity,
+        target: &IndexingTarget,
+        class: ProviderFailureClass,
+    ) -> Result<(), PersistenceError> {
+        let mut connection = self
+            .database
+            .pool()
+            .acquire()
+            .await
+            .map_err(PersistenceError::Query)?;
+        record_indexing_failure(&mut connection, identity, target, class).await?;
+        Ok(())
     }
 }
 

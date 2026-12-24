@@ -27,6 +27,8 @@ Edge calls these operations for the signed-in owner.
 
 - A highlight is checked against the text of the supplied Document IR block. Offsets count Unicode scalar
   values. An absent block or an offset outside the text is refused, and nothing is stored.
+- A heading, a paragraph, a code block and a quote can have a highlight. A list and a table are refused as
+  invalid, because they have no single text that an offset could count in.
 - Only the anchor is stored, never the text. A highlight never moves to another revision.
 
 ## Not offered

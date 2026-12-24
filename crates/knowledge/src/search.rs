@@ -10,6 +10,7 @@ use self::sql::HYBRID_SEARCH_SQL;
 pub(crate) use self::supersession::retire_superseded_projections;
 pub use self::text_bound::SEARCH_TEXT_MAX_BYTES;
 use crate::ReadState;
+use crate::block_text::structured_text;
 
 /// Searchable text fields extracted from one Document IR revision.
 ///
@@ -33,9 +34,8 @@ pub(crate) struct SearchText {
 /// The title comes from `Document.title`, else from the first Heading
 /// block, else stays empty. When the title field wins, the first Heading
 /// block is discarded rather than demoted into the body, so an article's
-/// duplicated H1 is never re-counted at weight C. Every later Heading
-/// block joins the body alongside the remaining Paragraph blocks, in
-/// document order.
+/// duplicated H1 is never re-counted at weight C. Every other block joins
+/// the body in document order.
 pub(crate) fn extract_search_text(document: &Document) -> SearchText {
     let mut title = document.title.clone().unwrap_or_default();
     let mut lead: Option<String> = None;
@@ -61,7 +61,7 @@ pub(crate) fn extract_search_text(document: &Document) -> SearchText {
                     body_parts.push(text.clone());
                 }
             }
-            _ => {}
+            other => body_parts.extend(structured_text(other)),
         }
     }
 
