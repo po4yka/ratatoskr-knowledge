@@ -16,6 +16,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::cancels::{CancelProcessor, cancel_consumer};
 use crate::channel_recap::{RecapProcessor, recap_consumer};
+use crate::deferral::finish_deferred;
 use crate::inbox_cleanup::clean_up_inbox;
 use crate::ingest::{FamilyProcessor, IngestContext, IngestFamily, ingest_consumer};
 use crate::outbox_gauge::watch_outbox;
@@ -26,6 +27,13 @@ use crate::{Lifecycle, Metrics, bus};
 /// minute (XR-021 CONTRACTS.md R2-05). It is no configuration key, so a deployment cannot make a
 /// persistent fault run hotter.
 pub const REDELIVERY: Backoff = Backoff::new(Duration::from_secs(2), Duration::from_mins(1));
+
+/// The production delay before a delivery that waits for an operator, or that failed for another
+/// reason since it waits, is tried again: 5 minutes, doubling, at most one hour.
+const DEFERRED_RETRY: Backoff = Backoff::new(Duration::from_mins(5), Duration::from_hours(1));
+
+/// How often the worker looks for a waiting delivery that is due.
+const DEFERRED_POLL: Duration = Duration::from_secs(5);
 
 /// The workers cannot be built from the configuration. Names the part and nothing of its settings.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -69,6 +77,10 @@ pub struct BusWorkers {
     /// How long a published deletion acknowledgement waits before a repeat of its deletion fact
     /// produces it again; [`DELETION_ACK_REARM_AFTER`] in production.
     pub ack_rearm_after: Duration,
+    /// The delay before a waiting delivery is tried again; 5 minutes up to one hour in production.
+    pub deferred_retry: Backoff,
+    /// How often the waiting deliveries are looked at; 5 seconds in production.
+    pub deferred_poll: Duration,
 }
 
 impl BusWorkers {
@@ -91,6 +103,8 @@ impl BusWorkers {
             metrics,
             redelivery: REDELIVERY,
             ack_rearm_after: DELETION_ACK_REARM_AFTER,
+            deferred_retry: DEFERRED_RETRY,
+            deferred_poll: DEFERRED_POLL,
         }
     }
 
@@ -183,6 +197,7 @@ impl BusWorkers {
         ));
         if let Some(context) = ingest {
             clean_up_inbox(&mut workers, self.database.clone());
+            finish_deferred(&mut workers, Arc::clone(&context));
             workers.spawn_consumer(
                 client.clone(),
                 cancel_consumer(),

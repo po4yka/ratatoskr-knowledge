@@ -1,0 +1,80 @@
+# Deferred deliveries
+
+What happens to an ingest delivery whose analysis is refused by a spend budget or by a provider that an operator has
+to fix. [Knowledge ingest](knowledge-ingest.md) describes every other delivery.
+
+## Where it waits
+
+- The stream drops a message after 7 days, and a message that waits holds up its durable. So the delivery waits in
+  `knowledge.deferred_deliveries`: the envelope is stored, and the message is acknowledged after that commit.
+- The wait for a budget or an operator has no limit in time.
+- A crash between the commit and the acknowledgement brings the message back. There is still one row, and the time
+  since which it waits stays.
+- One worker gives the stored envelope to the handler of its family, so the facts, the reports, the notifications and
+  the checks are those of a delivery from the bus. The row is deleted after the handler finished. A crash before that
+  repeats the handler, which makes no second provider call for an accepted analysis and publishes no second fact.
+- One handler of a family runs at a time, from the bus or from the table.
+- A transient failure of a delivery from the bus stays on the bus.
+- [Channel recaps](channel-digest-recap-analysis.md) do not wait. `ratatoskr-channel-digests` fails a run that waits
+  longer than its deadline (30 minutes by default, one day at most) and ignores a recap that comes later. A recap that
+  waits for the next window would be paid for and not read, so the run fails at once and the user can ask again.
+
+## When it is tried again
+
+| Refused by | Next attempt |
+|---|---|
+| a spend budget | the start of the next UTC day, also when the monthly ceiling refused |
+| the provider, for an operator | after 5 minutes, doubling up to 1 hour |
+
+- The refusal of one delivery moves all that wait for the same reason, because they share the provider and its
+  ceilings. So one delivery asks for all. A day on which the monthly ceiling still refuses costs one query and no
+  provider call.
+- When a delivery that waited for the operator ends, the others that wait for the operator are due at once.
+- At the start of the process all of them are due, because the operator can have raised a ceiling or changed a
+  credential. The first refusal moves them away again.
+- A delivery that fails for another reason after its wait, such as note bytes that are gone or a README route that
+  does not answer, is tried again alone, after 5 minutes and doubling up to 1 hour. After 7 days of such failures the
+  next one ends it: a repository request gets its `failed` fact, and every other family gets a line in the log. The
+  time that a delivery waited for a budget or an operator is not counted.
+
+## Order
+
+- The tenants take turns, one delivery each.
+- Inside a tenant the captured documents come first, then notes, repositories, archive objects and social posts. In
+  each group the one that waits longest comes first.
+- A delivery that was tried from the table three times without an end goes behind all others, so that one which can
+  never succeed does not stop the rest.
+
+## What the user sees while it waits
+
+| Family | State |
+|---|---|
+| Captured document | Its operation ended as `partially_succeeded` with the warning `knowledge.analysis.deferred`. The document is not in the search. The user gets `analysis_ready` when the analysis is there |
+| Note | The search shows the last analysed revision, or nothing for a new note |
+| Repository | The request is pending at the requester. The search shows the last analysed revision |
+| Archive object, social post | The search shows the last analysed revision, or nothing for a new source |
+
+A used budget also raises one `budget_reached` notification for each owner and window ([Real model
+providers](real-model-providers.md#spend)).
+
+## What ends it early
+
+- A newer revision of the same note, archive object or social source removes the older one at once, with its snapshot
+  in the inbox.
+- A newer request for the same repository removes the older one. The older request gets a `failed` fact with
+  `dependency_unavailable`, retryable, in the same transaction, because the requester keeps it open until a fact
+  comes.
+- A cancel of the capture ends its waiting analysis without a provider call. The operation is reported already, so
+  there is no second report and no notification.
+- Each [deletion](privacy-deletion.md) scope removes the matching rows, and so does the removal of a source, a note or
+  a vault connection. The check after a deletion counts them.
+
+## Visibility
+
+- `ratatoskr_knowledge_deferred_deliveries` is the number of deliveries that wait, and
+  `ratatoskr_knowledge_deferred_oldest_seconds` is how long the oldest one does. Both are gauges without a label. They
+  are absent until the first read, and when the ingest is not enabled.
+- The log names the family and a closed class. An envelope can hold the full text of a source, so nothing of it is in
+  the log or in a metric.
+
+Tests: `crates/knowledge/tests/deferred.rs`, `services/knowledge/tests/ingest_bus/waiting.rs`.

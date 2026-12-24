@@ -29,6 +29,7 @@ mod config_recap;
 mod context;
 mod controlled;
 mod database;
+mod deferred;
 mod deletion;
 mod deletion_ack;
 mod deletion_audit;
@@ -132,6 +133,9 @@ pub use context::{
 };
 pub use controlled::{ControlledProvider, SpendControls};
 pub use database::{Database, PersistenceError};
+pub use deferred::{
+    DeferReason, DeferredDeliveries, DeferredDelivery, DeferredStats, NewDeferredDelivery,
+};
 pub use deletion::{
     DeletionCounts, DeletionError, DeletionReceipt, DeletionScope, delete_source, delete_tenant,
     execute_deletion, verify_scope_empty,

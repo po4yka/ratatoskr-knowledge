@@ -2,7 +2,7 @@ use std::collections::VecDeque;
 use std::future::{Future, ready};
 use std::sync::{Arc, Mutex};
 
-use crate::{BudgetCeiling, GenerationRequest};
+use crate::{BudgetCeiling, DeferReason, GenerationRequest};
 
 /// Safe bounded token usage reported by a provider.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -67,10 +67,15 @@ impl ProviderError {
         )
     }
 
-    /// Whether only an operator can make a later delivery succeed.
+    /// What a call waits for when it was refused by something without a near end: the next window
+    /// of a spent budget, or an operator.
     #[must_use]
-    pub const fn needs_operator(&self) -> bool {
-        matches!(self, Self::OperatorAction)
+    pub const fn defer_reason(&self) -> Option<DeferReason> {
+        match self {
+            Self::BudgetExhausted => Some(DeferReason::Budget),
+            Self::OperatorAction => Some(DeferReason::Operator),
+            _ => None,
+        }
     }
 }
 

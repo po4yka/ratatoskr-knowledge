@@ -24,7 +24,7 @@ removes what was derived. [Knowledge ingest](knowledge-ingest.md) describes the 
 ## Spend
 
 An archive call is checked against the shared [budget ledger](real-model-providers.md) before it is made.
-When the budget is used, the provider is not called and the item waits for a later delivery.
+When the budget is used, the provider is not called and the item [waits in the database](deferred-deliveries.md).
 
 ## Completion
 

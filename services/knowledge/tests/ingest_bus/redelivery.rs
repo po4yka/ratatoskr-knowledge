@@ -30,7 +30,7 @@ use crate::fixtures::{
 };
 use crate::harness::{BROKER, Harness};
 use crate::ingest_support::{TestResult, eventually};
-use crate::log_capture::capture;
+use crate::log_capture::{Captured, capture};
 
 /// The deliveries a fault must outlast: three more than the budget that used to end a delivery.
 pub(crate) const DELIVERIES_PAST_THE_OLD_BUDGET: u64 = 8;
@@ -116,6 +116,17 @@ pub(crate) async fn assert_counted(harness: &Harness) -> TestResult {
         "the operator plane counted {counted} redeliveries"
     );
     Ok(())
+}
+
+/// The log says once that a delivery of `family` waits for the operator.
+pub(crate) fn assert_waited(logs: &Captured, family: IngestFamily) {
+    let text = logs.text();
+    let lines = text.lines().filter(|line| {
+        line.contains("ingest delivery waits in the database")
+            && line.contains(&format!("family=\"{}\"", family.label()))
+            && line.contains("class=\"operator\"")
+    });
+    assert_eq!(lines.count(), 1, "{text}");
 }
 
 async fn publish_capture(harness: &Harness) -> TestResult {
@@ -362,50 +373,6 @@ async fn a_provider_outage_longer_than_five_deliveries_does_not_lose_a_capture()
     Ok(())
 }
 
-/// A spend ceiling that refuses the call for eight deliveries and then lifts: the capture is
-/// redelivered, never termed, and analysed once after the rollover. The ceiling is a daily and
-/// monthly window, so a refusal is a wait and not a verdict on the capture (XR-021 CONTRACTS.md
-/// R4-05 rule 1).
-#[tokio::test]
-async fn a_spend_budget_refusal_longer_than_five_deliveries_does_not_lose_a_capture() -> TestResult
-{
-    let _serial = BROKER.lock().await;
-    let harness = Harness::start_fast().await?;
-    let mut script: Vec<_> = (0..DELIVERIES_PAST_THE_OLD_BUDGET)
-        .map(|_| Err(ProviderError::BudgetExhausted))
-        .collect();
-    script.push(Ok(response(SOCIAL_ANALYSIS)));
-    let worker = harness.spawn(Arc::new(ScriptedProvider::new(script)));
-    publish_capture(&harness).await?;
-
-    redelivered_until(
-        &harness,
-        IngestFamily::Social,
-        DELIVERIES_PAST_THE_OLD_BUDGET,
-    )
-    .await?;
-    eventually("the capture is analysed once the budget clears", || async {
-        Ok(harness.search_documents().await? == 1)
-    })
-    .await?;
-    eventually("the completion fact is published once", || async {
-        Ok(harness.facts_on(COMPLETED_SUBJECT).await?.len() == 1)
-    })
-    .await?;
-    quiet(&harness, IngestFamily::Social).await?;
-    assert_eq!(
-        harness
-            .rows_in(&["analysis_runs", "analysis_outputs"])
-            .await?,
-        2
-    );
-    assert_eq!(harness.rows_in(&["outbox"]).await?, 1);
-    assert_counted(&harness).await?;
-    worker.stop().await?;
-    harness.database.cleanup().await?;
-    Ok(())
-}
-
 /// Three deliveries of provider errors followed by four of a refused completion fact: the
 /// capture is analysed once and its completion fact is queued once, after eight deliveries. The
 /// two faults are of different kinds, so each recovery path is exercised in one message's life.
@@ -626,9 +593,9 @@ pub(crate) async fn rejecting_provider(
     Ok((transport, Arc::new(provider)))
 }
 
-/// One fact of `family` whose provider answers 401 for the first eight deliveries: it is applied
-/// once the credential works, none of its deliveries is terminated, and the counter and the log
-/// say so without content (XR-021 CONTRACTS.md R5-08 rule 1).
+/// One fact of `family` whose provider answers 401 to the first eight calls: its message is
+/// acknowledged after the first, it is applied once the credential works, and the log says that it
+/// waits, without content (XR-021 CONTRACTS.md R5-08 rule 1).
 async fn survives_a_rejected_credential(
     family: IngestFamily,
     subject: &str,
@@ -655,12 +622,12 @@ async fn survives_a_rejected_credential(
         )
         .await?;
 
-    redelivered_until(&harness, family, DELIVERIES_PAST_THE_OLD_BUDGET).await?;
     eventually("the fact is analysed once the credential works", || async {
         Ok(harness.search_documents().await? == 1)
     })
     .await?;
-    quiet(&harness, family).await?;
+    harness.settled(family, 1).await?;
+    harness.waiting(0).await?;
     assert_eq!(
         transport.request_count()?,
         9,
@@ -672,27 +639,8 @@ async fn survives_a_rejected_credential(
             .await?,
         2
     );
-    assert_counted(&harness).await?;
-    let warnings: Vec<String> = logs
-        .text()
-        .lines()
-        .filter(|line| line.contains("will be redelivered"))
-        .map(str::to_owned)
-        .collect();
-    for delivered in 2..=DELIVERIES_PAST_THE_OLD_BUDGET {
-        assert!(
-            warnings.iter().any(|line| {
-                line.contains(&format!("family=\"{}\"", family.label()))
-                    && line.contains("class=\"provider_operator_action\"")
-                    && line.contains(&format!("delivered={delivered}"))
-            }),
-            "delivery {delivered} is logged with its family and class: {warnings:?}"
-        );
-    }
-    assert!(
-        !warnings.iter().any(|line| line.contains("delivered=1")),
-        "the first failure is not a redelivery"
-    );
+    assert_eq!(operator_redeliveries(&harness).await?, 0);
+    assert_waited(&logs, family);
     assert_eq!(logs.lines_containing("sk-or-v1-LEAKME"), 0, "no credential");
     assert_eq!(logs.lines_containing("A useful post"), 0, "no content");
     worker.stop().await?;

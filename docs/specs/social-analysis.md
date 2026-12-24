@@ -30,5 +30,5 @@ the source and the content digest, and carries no text.
 ## Spend
 
 A social call is checked against the shared [budget ledger](real-model-providers.md) before it is made. When
-earlier work of any family used the daily budget, the provider is not called and the event waits for a later
-delivery.
+earlier work of any family used the daily budget, the provider is not called and the event
+[waits in the database](deferred-deliveries.md).

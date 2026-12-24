@@ -201,6 +201,7 @@ impl<'a> RepositoryAnalysisConsumer<'a> {
                     subject: OutboxSubject::RepositoryAnalysisCompleted,
                     dedupe_suffix: "completed",
                     payload,
+                    waiting: None,
                 },
             )
             .await?;
@@ -218,6 +219,35 @@ impl<'a> RepositoryAnalysisConsumer<'a> {
         request: &RepositoryAnalysisRequested,
         failure_code: AnalysisFailureCode,
         retryable: bool,
+    ) -> Result<Option<RepositoryAnalysisFailed>, RepositoryAnalysisError> {
+        self.settle_failed(request, failure_code, retryable, None)
+            .await
+    }
+
+    /// Ends a request that waits as the delivery `waiting`, because a newer request of the same
+    /// repository replaced it. The requester learns that it can ask again, and the fact and the
+    /// removal of the waiting delivery commit together.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RepositoryAnalysisError`] when owned state cannot be updated.
+    pub async fn replace_waiting(
+        &self,
+        request: &RepositoryAnalysisRequested,
+        waiting: uuid::Uuid,
+    ) -> Result<(), RepositoryAnalysisError> {
+        let code = AnalysisFailureCode::DependencyUnavailable;
+        self.settle_failed(request, code, true, Some(waiting))
+            .await?;
+        Ok(())
+    }
+
+    async fn settle_failed(
+        &self,
+        request: &RepositoryAnalysisRequested,
+        failure_code: AnalysisFailureCode,
+        retryable: bool,
+        waiting: Option<uuid::Uuid>,
     ) -> Result<Option<RepositoryAnalysisFailed>, RepositoryAnalysisError> {
         let fact = RepositoryAnalysisFailed {
             owner: request.owner,
@@ -242,6 +272,7 @@ impl<'a> RepositoryAnalysisConsumer<'a> {
                     subject: OutboxSubject::RepositoryAnalysisFailed,
                     dedupe_suffix: "failed",
                     payload,
+                    waiting,
                 },
             )
             .await?;
@@ -267,6 +298,13 @@ impl<'a> RepositoryAnalysisConsumer<'a> {
             .begin()
             .await
             .map_err(PersistenceError::Query)?;
+        if let Some(waiting) = terminal.waiting {
+            sqlx::query("delete from knowledge.deferred_deliveries where event_id = $1")
+                .bind(waiting)
+                .execute(&mut *transaction)
+                .await
+                .map_err(PersistenceError::Query)?;
+        }
         let settled: Option<(uuid::Uuid, String)> = sqlx::query_as(
             "update knowledge.repository_analysis_requests
              set state = $2, analysis_result_ref = $3, failure_code = $4, retryable = $5,
@@ -303,8 +341,9 @@ impl<'a> RepositoryAnalysisConsumer<'a> {
         .await
         .map_err(PersistenceError::Query)?;
         let Some((cause_event_id, cause_correlation_id)) = settled else {
+            // The request has its fact already. Only the removal of a waiting delivery is left.
             transaction
-                .rollback()
+                .commit()
                 .await
                 .map_err(PersistenceError::Query)?;
             return Ok(false);
@@ -345,6 +384,8 @@ struct Terminal<'a> {
     subject: OutboxSubject,
     dedupe_suffix: &'static str,
     payload: serde_json::Value,
+    /// The waiting delivery of the request that is removed with it.
+    waiting: Option<uuid::Uuid>,
 }
 
 /// The Unix time in milliseconds that an identity of a time-ordered version carries.

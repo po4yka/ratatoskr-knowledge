@@ -49,6 +49,9 @@ only `knowledge.*` objects:
   only a tenant deletion removes it;
 - `budget_notices` holds, for each tenant and spend ceiling, the window for which the tenant was told
   last that the ceiling is reached. Only a tenant deletion removes it;
+- `deferred_deliveries` holds the envelope of each ingest delivery that waits for a spend budget or an operator, with
+  its source, the reason and the time of the next attempt. Its message is acknowledged, so the row alone brings the
+  analysis back. It goes when the handler finished, and with every deletion of its source;
 - `outbox` holds every message that Knowledge publishes, as a complete event envelope: the completion
   and failure facts, the operation reports and the deletion acknowledgements, committed with the state change that produced
   them. It is the outbox table of `ratatoskr-service-runtime` with one more constraint, the closed

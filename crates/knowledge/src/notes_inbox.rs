@@ -15,6 +15,7 @@
 
 use uuid::Uuid;
 
+use crate::deletion_state::delete_deferred_source;
 use crate::note_analysis::NOTES_OWNER;
 use crate::{Database, DeletionScope, PersistenceError, SourceInboxError, execute_deletion};
 
@@ -306,6 +307,8 @@ async fn remove_file(
     tenant_ref: &str,
     file_id: Uuid,
 ) -> Result<(), SourceInboxError> {
+    // A note that waits for its first analysis has no source revision yet.
+    delete_deferred_source(transaction, tenant_ref, &file_id.to_string()).await?;
     let derived: bool = sqlx::query_scalar(
         "select exists (select 1 from knowledge.source_refs
                         where tenant_ref = $1 and owner_context = $2 and source_document_id = $3)",

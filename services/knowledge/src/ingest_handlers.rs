@@ -15,28 +15,24 @@ use ratatoskr_event_envelope::{EventEnvelope, EventPayload};
 use ratatoskr_github_contracts::{AnalysisFailureCode, RepositoryAnalysisRequested};
 use ratatoskr_identifiers::{EntityRef, Extensions, TenantRef, WireTimestamp};
 use ratatoskr_knowledge::{
-    ArchiveEventAdmission, ArchiveEventConsumer, ArchiveEventError, DocumentIntake,
+    ArchiveEventAdmission, ArchiveEventConsumer, ArchiveEventError, DeferReason, DocumentIntake,
     DocumentIntakeError, EventCause, EventOutbox, EventOutboxError, FamilyPipeline,
-    FamilyPipelineError, LlmProvider, OutboxFact, OutboxSubject, ProviderError,
-    RepositoryAnalysisConsumer, RepositoryReadmeError, SourceInbox, SourceInboxAdmission,
-    SourceInboxError, collect_pending_blobs,
+    FamilyPipelineError, LlmProvider, OutboxFact, OutboxSubject, RepositoryAnalysisConsumer,
+    RepositoryReadmeError, SourceInbox, SourceInboxAdmission, SourceInboxError,
+    collect_pending_blobs,
 };
 use ratatoskr_social_contracts::{
     SocialSourceAnalysisCompleted, SocialSourceCaptured, SocialSourceRemoved, SocialSourceSnapshot,
     SocialSourceUpdated,
 };
 
-use crate::ingest::{IngestContext, TERMINAL_DELIVERY};
+use crate::ingest::{IngestContext, IngestFamily, TERMINAL_DELIVERY};
 use crate::ingest_deletion::{archive_acknowledgement, social_acknowledgement};
 
 const DOCUMENT_PRODUCERS: &[&str] = &["ratatoskr-extractor"];
 const SOCIAL_PRODUCERS: &[&str] = &["ratatoskr-x", "ratatoskr-instagram", "ratatoskr-threads"];
 const ARCHIVE_PRODUCERS: &[&str] = &["ratatoskr-chatgpt", "ratatoskr-claude"];
 const REPOSITORY_PRODUCERS: &[&str] = &["ratatoskr-github"];
-
-/// The class logged when the provider refused a call for a reason only an operator can fix, such as
-/// a rejected credential or an empty balance (XR-021 CONTRACTS.md R5-08 rule 1).
-const OPERATOR_ACTION: &str = "provider_operator_action";
 
 /// What a handler decided about one delivery.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -52,9 +48,11 @@ pub(crate) enum Outcome {
     ///
     /// The repository family is the one exception to the missing delivery budget, and the budget
     /// covers plain transient faults only: its handler stops returning this outcome for such a
-    /// fault at [`TERMINAL_DELIVERY`] and settles a failed fact instead. An operator-fixable
-    /// provider failure and a spend-budget refusal keep returning it at every delivery.
+    /// fault at [`TERMINAL_DELIVERY`] and settles a failed fact instead.
     Retry(&'static str),
+    /// The provider or the spend budget refused the call, and only an operator or the next window
+    /// changes that. The delivery is stored and waits in the database, however long it takes.
+    Wait(DeferReason),
 }
 
 pub(crate) fn decode(
@@ -108,12 +106,13 @@ pub(crate) fn inbox_failure(error: &SourceInboxError, retry_class: &'static str)
 }
 
 /// A failed analysis: a source that can never be analysed is rejected, anything else is the
-/// provider, a timeout, a held run or the database and is redelivered.
+/// provider, a timeout, a held run or the database and is redelivered, except for a refusal without
+/// a near end.
 pub(crate) fn analysis_failure(error: &FamilyPipelineError, retry_class: &'static str) -> Outcome {
     if error.is_permanent() {
         Outcome::Reject("unanalysable")
-    } else if error.needs_operator() {
-        Outcome::Retry(OPERATOR_ACTION)
+    } else if let Some(reason) = error.defer_reason() {
+        Outcome::Wait(reason)
     } else {
         Outcome::Retry(retry_class)
     }
@@ -153,8 +152,9 @@ impl<P: LlmProvider> IngestContext<P> {
                 }
                 _ => "document",
             }),
-            Err(error) if error.needs_operator() => Outcome::Retry(OPERATOR_ACTION),
-            Err(_) => Outcome::Retry("document_analysis"),
+            Err(error) => error
+                .defer_reason()
+                .map_or(Outcome::Retry("document_analysis"), Outcome::Wait),
         }
     }
 
@@ -200,6 +200,9 @@ impl<P: LlmProvider> IngestContext<P> {
         };
         if !analyse {
             return Outcome::Done;
+        }
+        if let Err(outcome) = self.replace_waiting(IngestFamily::Social, &envelope).await {
+            return outcome;
         }
         if let Err(error) = self
             .pipeline()
@@ -350,6 +353,12 @@ impl<P: LlmProvider> IngestContext<P> {
         if !analyse {
             return Outcome::Done;
         }
+        if let Err(outcome) = self
+            .replace_waiting(IngestFamily::AiArchive, &envelope)
+            .await
+        {
+            return outcome;
+        }
         let pipeline = self.pipeline();
         if conversation {
             match pipeline
@@ -438,6 +447,9 @@ impl<P: LlmProvider> IngestContext<P> {
             return Outcome::Reject("owner");
         }
         let cause = EventCause::of(&envelope);
+        if let Err(outcome) = self.settle_replaced_requests(&envelope, &request).await {
+            return outcome;
+        }
         let Err(failure) = self
             .pipeline()
             .execute_repository(&request, &cause, &self.readme)
@@ -446,7 +458,7 @@ impl<P: LlmProvider> IngestContext<P> {
             return Outcome::Done;
         };
         let (code, retryable) = match repository_disposition(&failure, delivered) {
-            RepositoryDisposition::Wait(class) => return Outcome::Retry(class),
+            RepositoryDisposition::Wait(reason) => return Outcome::Wait(reason),
             RepositoryDisposition::RetryWithinBudget => {
                 return Outcome::Retry("repository_analysis");
             }
@@ -473,9 +485,9 @@ impl<P: LlmProvider> IngestContext<P> {
 /// What the repository handler does with one failed delivery (XR-021 CONTRACTS.md R6-01 rule 2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum RepositoryDisposition {
-    /// The provider cannot answer until an operator or the spend window changes; redeliver at
-    /// every delivery under this log class, and never settle.
-    Wait(&'static str),
+    /// The provider cannot answer until an operator or the spend window changes; wait, and never
+    /// settle.
+    Wait(DeferReason),
     /// A plain transient fault with budget left; redeliver.
     RetryWithinBudget,
     /// Record the request and settle this failure code; the flag says whether a later fresh
@@ -491,14 +503,8 @@ enum RepositoryDisposition {
 /// requester is told only by the terminal fact and GitHub never re-queues a request that settled
 /// as failed (XR-021 CONTRACTS.md R6-01).
 fn repository_disposition(error: &FamilyPipelineError, delivered: u32) -> RepositoryDisposition {
-    if error.needs_operator() {
-        return RepositoryDisposition::Wait(OPERATOR_ACTION);
-    }
-    if matches!(
-        error,
-        FamilyPipelineError::Provider(ProviderError::BudgetExhausted)
-    ) {
-        return RepositoryDisposition::Wait("repository_analysis");
+    if let Some(reason) = error.defer_reason() {
+        return RepositoryDisposition::Wait(reason);
     }
     let (code, retryable, transient) = classify_repository_failure(error);
     if transient && delivered < TERMINAL_DELIVERY {
@@ -578,7 +584,9 @@ fn archive_owner(envelope: &EventEnvelope) -> Result<TenantRef, Outcome> {
 #[cfg(test)]
 mod tests {
     use ratatoskr_github_contracts::AnalysisFailureCode;
-    use ratatoskr_knowledge::{FamilyPipelineError, ProviderError, RepositoryReadmeError};
+    use ratatoskr_knowledge::{
+        DeferReason, FamilyPipelineError, ProviderError, RepositoryReadmeError,
+    };
 
     use super::{
         RepositoryDisposition, TERMINAL_DELIVERY, classify_repository_failure,
@@ -619,7 +627,7 @@ mod tests {
                     &FamilyPipelineError::Provider(ProviderError::OperatorAction),
                     delivered
                 ),
-                RepositoryDisposition::Wait("provider_operator_action"),
+                RepositoryDisposition::Wait(DeferReason::Operator),
                 "an operator-fixable failure waits at delivery {delivered}"
             );
             assert_eq!(
@@ -627,7 +635,7 @@ mod tests {
                     &FamilyPipelineError::Provider(ProviderError::BudgetExhausted),
                     delivered
                 ),
-                RepositoryDisposition::Wait("repository_analysis"),
+                RepositoryDisposition::Wait(DeferReason::Budget),
                 "a spend-budget refusal waits at delivery {delivered}"
             );
         }

@@ -40,6 +40,7 @@ async fn owned_schema_applies_twice_without_cross_schema_objects()
             "channel_recap_runs",
             "collection_items",
             "collections",
+            "deferred_deliveries",
             "deletion_records",
             "embedding_chunks",
             "embedding_failures",

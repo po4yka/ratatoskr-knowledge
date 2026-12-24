@@ -13,6 +13,7 @@ use ratatoskr_knowledge::{
     LlmProvider,
 };
 use ratatoskr_service_runtime::{Backoff, ConsumerSpec, Disposition, Incoming, Processor};
+use tokio::sync::Mutex;
 
 use crate::Metrics;
 use crate::ingest_handlers::Outcome;
@@ -126,6 +127,11 @@ pub(crate) struct IngestContext<P> {
     pub(crate) readme: GithubReadmeClient,
     pub(crate) metrics: Arc<Metrics>,
     pub(crate) ack_rearm_after: Duration,
+    pub(crate) deferred_retry: Backoff,
+    pub(crate) deferred_poll: Duration,
+    /// One handler of a family runs at a time, from the bus or from the waiting deliveries. The
+    /// order guards of the families were made for a durable that is consumed serially.
+    turns: [Mutex<()>; IngestFamily::ALL.len()],
 }
 
 impl<P: LlmProvider> IngestContext<P> {
@@ -138,10 +144,22 @@ impl<P: LlmProvider> IngestContext<P> {
             provider,
             metrics: Arc::clone(&workers.metrics),
             ack_rearm_after: workers.ack_rearm_after,
+            deferred_retry: workers.deferred_retry,
+            deferred_poll: workers.deferred_poll,
+            turns: Default::default(),
         })
     }
 
-    async fn handle(&self, family: IngestFamily, bytes: &[u8], delivered: u32) -> Outcome {
+    pub(crate) async fn handle(
+        &self,
+        family: IngestFamily,
+        bytes: &[u8],
+        delivered: u32,
+    ) -> Outcome {
+        let _turn = match self.turns.get(family as usize) {
+            Some(turn) => Some(turn.lock().await),
+            None => None,
+        };
         match family {
             IngestFamily::Documents => self.documents(bytes).await,
             IngestFamily::Social => self.social(bytes).await,
@@ -159,7 +177,8 @@ impl<P: LlmProvider> IngestContext<P> {
     /// R4-05 rule 3). The runtime logs a rejection with its class.
     fn disposition(&self, family: IngestFamily, outcome: &Outcome, delivered: u32) -> Disposition {
         match *outcome {
-            Outcome::Done => Disposition::Done,
+            // `process` stores a waiting delivery and answers with what became of that.
+            Outcome::Done | Outcome::Wait(_) => Disposition::Done,
             Outcome::Reject(class) => Disposition::Reject(class),
             Outcome::Retry(class) => {
                 self.metrics.record_ingest_redelivery();
@@ -224,7 +243,15 @@ impl<P: LlmProvider + 'static> Processor for FamilyProcessor<P> {
             self.context
                 .handle(self.family, &message.payload, delivered),
         );
-        let outcome = work.await;
+        let mut outcome = work.await;
+        if let Outcome::Wait(reason) = outcome {
+            // The row is committed before the message is acknowledged. A crash between the two
+            // brings the message back, and the second store changes nothing.
+            outcome = self
+                .context
+                .defer(self.family, &message.payload, reason)
+                .await;
+        }
         self.context.disposition(self.family, &outcome, delivered)
     }
 }

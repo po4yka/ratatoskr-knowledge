@@ -60,7 +60,7 @@ Tests: `services/knowledge/tests/ingest_bus/authorized.rs`.
 
 - `knowledge.analysis.deferred` is the only code that promises a later analysis.
 - The id in `analysis:<uuid>` is the one that search returns and the [analysis read](analysis-read.md) takes.
-- A deferred analysis still comes: the delivery is redelivered as before, and its end is not reported again. The
+- A deferred analysis still comes: the delivery [waits in the database](deferred-deliveries.md), and its end is not reported again. The
   user gets one `analysis_ready` notification instead, with the operation and the analysis. The row of the
   operation records it, so a later delivery raises no second one.
 - Any other failure that a later delivery can fix leaves the operation running.
@@ -72,7 +72,8 @@ Tests: `services/knowledge/tests/ingest_bus/authorized.rs`.
 - A cancel that arrives before the document is recorded and not reported. When the document arrives, it is
   registered, no call is made, and `cancelled` is reported.
 - A cancel of an operation that Knowledge does not know is recorded and not answered, because another service may
-  run it. A cancel after the report, or for another owner, changes nothing.
+  run it. A cancel after the report, or for another owner, changes nothing. The one exception is a deferred analysis:
+  the cancel ends its wait, without a second report.
 - The report and the row that says it was made commit together, so a redelivery reports nothing twice.
 
 Tests: `services/knowledge/tests/ingest_bus/capture_operation.rs`.
@@ -138,8 +139,8 @@ Tests: `services/knowledge/tests/ingest_bus/deletion_ack.rs`, `services/knowledg
 - The repository family differs for a plain transient fault, for example an unavailable README. Its fifth
   delivery publishes one retryable `knowledge.repository_analysis.failed.v1` without content and acknowledges
   the request.
-- A provider refusal that an operator can fix, and a used spend budget, are waited out in every family. The
-  repository family publishes no failure for them after any number of deliveries.
+- A provider refusal that an operator can fix, and a used spend budget, are waited out in every family, however long
+  that takes. The delivery then [waits in the database](deferred-deliveries.md) and its message is acknowledged.
 
 | Provider status | Class | Kind |
 |---|---|---|
@@ -206,7 +207,8 @@ Tests: `services/knowledge/tests/ingest_outage.rs`, `crates/knowledge/tests/conf
   acknowledgement. It has no label.
 - From the second delivery on, each one is logged with `family`, `class` and `delivered`, and never with content
   or the tenant.
-- No table records an abandoned delivery.
+- No table records an abandoned delivery. The deliveries that wait for a budget or an operator have
+  [their own gauges](deferred-deliveries.md#visibility).
 
 ## Size limits
 

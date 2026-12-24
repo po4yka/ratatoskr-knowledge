@@ -24,10 +24,11 @@ pub(crate) async fn insert_audit_row(
              ai_archive_object_inbox_deleted, repository_analysis_requests_deleted,
              ai_archive_tombstones_deleted, social_tombstones_deleted, outbox_deleted,
              channel_recap_rows_deleted, notes_files_deleted, notes_disconnections_deleted,
-             capture_operations_deleted, budget_notices_deleted, blob_digests_removed
+             capture_operations_deleted, budget_notices_deleted,
+             deferred_deliveries_deleted, blob_digests_removed
          ) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16,
                    $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31,
-                   $32, $33, 0)",
+                   $32, $33, $34, 0)",
     )
     .bind(deletion_id)
     .bind(scope.tenant_ref())
@@ -62,6 +63,7 @@ pub(crate) async fn insert_audit_row(
     .bind(i32_count(counts.notes_disconnections)?)
     .bind(i32_count(counts.capture_operations)?)
     .bind(i32_count(counts.budget_notices)?)
+    .bind(i32_count(counts.deferred_deliveries)?)
     .execute(&mut **transaction)
     .await
     .map_err(DeletionError::Query)?;

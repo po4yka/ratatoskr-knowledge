@@ -9,7 +9,7 @@ use crate::nul_text::clean_strings;
 use crate::{
     AnalysisFailure, AnalysisIdentity, ArticlePipeline, ArticleValidationError, BlobError,
     BlobStore, CaptureEnd, CaptureOperation, CaptureOperations, ContextError, Database,
-    EventOutboxError, GenerationRequest, LlmProvider, PersistenceError, PipelineError,
+    DeferReason, EventOutboxError, GenerationRequest, LlmProvider, PersistenceError, PipelineError,
     PreparedContext, ProviderError, ReportCause, SourceReference, build_generation_request,
     prepare_context,
 };
@@ -82,13 +82,6 @@ impl DocumentIntakeError {
         }
     }
 
-    /// Whether only an operator can make a later delivery succeed: the provider refused the call
-    /// for a reason such as a rejected credential or an empty balance.
-    #[must_use]
-    pub const fn needs_operator(&self) -> bool {
-        matches!(self, Self::Analysis(error) if error.needs_operator())
-    }
-
     /// The cause of a permanent failure, for the run and for the owner of the capture.
     const fn failure(&self) -> AnalysisFailure {
         match self {
@@ -108,14 +101,14 @@ impl DocumentIntakeError {
         }
     }
 
-    /// Whether the analysis waits for something without a near end: an operator or the next window
-    /// of a spent budget.
-    const fn is_deferred(&self) -> bool {
-        self.needs_operator()
-            || matches!(
-                self,
-                Self::Analysis(PipelineError::Provider(ProviderError::BudgetExhausted))
-            )
+    /// What the analysis waits for when it waits for something without a near end: an operator or
+    /// the next window of a spent budget.
+    #[must_use]
+    pub const fn defer_reason(&self) -> Option<DeferReason> {
+        match self {
+            Self::Analysis(error) => error.defer_reason(),
+            _ => None,
+        }
     }
 }
 
@@ -209,7 +202,7 @@ impl<'a> DocumentIntake<'a> {
                     .await?;
                 return Ok(DocumentIntakeOutcome::Cancelled);
             }
-            Err(error) if error.is_deferred() => CaptureEnd::Deferred,
+            Err(error) if error.defer_reason().is_some() => CaptureEnd::Deferred,
             Err(error) if error.is_permanent() => CaptureEnd::Failed(error.failure()),
             Err(_) => return outcome,
         };
