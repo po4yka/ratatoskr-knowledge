@@ -2,6 +2,7 @@ use ratatoskr_document_contracts::Document;
 use ratatoskr_identifiers::BlobRef;
 use uuid::Uuid;
 
+use crate::analyzed_document::AnalyzedDocument;
 use crate::blob_registry::lock_and_verify;
 use crate::run_driver::{DriveFailure, Rejected, RunDriver};
 use crate::search::{
@@ -128,7 +129,7 @@ impl<'a, P: LlmProvider> ArticlePipeline<'a, P> {
                 run_id,
                 request,
                 |bytes| validate_article(bytes, context),
-                |value, raw| self.persist(run_id, value, raw, document),
+                |value, raw| self.persist(run_id, value, raw, document, context),
             )
             .await?;
         Ok(serde_json::from_value(value).map_err(PersistenceError::Encode)?)
@@ -140,8 +141,12 @@ impl<'a, P: LlmProvider> ArticlePipeline<'a, P> {
         result: serde_json::Value,
         reference: BlobRef,
         document: &Document,
+        context: &PreparedContext,
     ) -> Result<(), DriveFailure> {
         let raw_response = serde_json::to_value(&reference).map_err(PersistenceError::Encode)?;
+        let analyzed = AnalyzedDocument::of_article(document, context)
+            .and_then(serde_json::to_value)
+            .map_err(PersistenceError::Encode)?;
         let mut transaction = self
             .database
             .pool()
@@ -152,13 +157,14 @@ impl<'a, P: LlmProvider> ArticlePipeline<'a, P> {
         let output_id = Uuid::now_v7();
         sqlx::query(
             "insert into knowledge.analysis_outputs (
-                output_id, run_id, result, raw_response
-             ) values ($1, $2, $3, $4)",
+                output_id, run_id, result, raw_response, document
+             ) values ($1, $2, $3, $4, $5)",
         )
         .bind(output_id)
         .bind(run_id)
         .bind(result)
         .bind(raw_response)
+        .bind(analyzed)
         .execute(&mut *transaction)
         .await
         .map_err(PersistenceError::Query)?;

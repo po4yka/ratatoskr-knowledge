@@ -78,7 +78,8 @@ persists the evidence and result, and makes the result searchable.
   regeneration after a model, chunking, or lexical-projection change;
 - two loopback listeners: an operator listener with `/live`, `/ready`, `/metrics` and `/version`, and
   an API listener (default `127.0.0.1:8091`, where Edge routes the Knowledge domain API) with the
-  capability document, the `/internal/search` adapter, the user-content routes and an
+  capability document, the `/internal/search` adapter, the two reads of one accepted analysis and of
+  the exact document it was made from, the user-content routes and an
   independently authenticated channel-recap result reader;
 - tenant-scoped user content over accepted analyses: normalized tags and transactional tag merge,
   ordered collections of analysis outputs or immutable source revisions, read/favorite state,
@@ -128,7 +129,7 @@ channel_recap_outbox
 ```
 
 Source bytes stay with the source-owning service. Knowledge stores the immutable Document IR
-identity and source `BlobRef`. Raw model-response bytes stay in the Knowledge blob root under their
+identity, the source `BlobRef`, and with each accepted analysis the text that was analyzed. Raw model-response bytes stay in the Knowledge blob root under their
 SHA-256 address.
 
 ## Run the process

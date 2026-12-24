@@ -281,7 +281,7 @@ async fn seed_accepted(
     let run = Uuid::now_v7();
     sqlx::query("insert into knowledge.analysis_runs (run_id,source_ref_id,contract_version,prompt_version,context_builder_version,model_policy,state) values ($1,$2,'test','test','test','test','completed')")
         .bind(run).bind(source).execute(database.database.pool()).await?;
-    let output: Uuid = sqlx::query_scalar("insert into knowledge.analysis_outputs (output_id,run_id,result,raw_response,accepted) values ($1,$2,'{}'::jsonb,'{}'::jsonb,true) returning output_id")
+    let output: Uuid = sqlx::query_scalar("insert into knowledge.analysis_outputs (output_id,run_id,result,raw_response,document,accepted) values ($1,$2,'{}'::jsonb,'{}'::jsonb,'{}'::jsonb,true) returning output_id")
         .bind(Uuid::now_v7()).bind(run).fetch_one(database.database.pool()).await?;
     Ok((source, output))
 }

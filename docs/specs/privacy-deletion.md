@@ -12,6 +12,8 @@ How Knowledge erases everything that it derived for a tenant, a source or an arc
 
 - One transaction removes `source_refs`, `analysis_runs`, `analysis_attempts`, `analysis_outputs`,
   `search_projection_inputs`, `search_documents`, `embedding_chunks` and `embedding_failures`.
+- The document of an analysis is a column of `analysis_outputs`, so it goes with that row. This also holds for a
+  source whose bytes another service owns, such as a note, a README or an extracted document.
 - It also removes the [user content](user-content.md) and the inbox state: inbox snapshots, heads, archive
   object payloads, repository requests, tombstones, note guards and outbox rows. A source or archive scope
   removes only the matching rows, and keeps sibling rows and the receipt that makes its own tombstone
