@@ -19,13 +19,23 @@ canonical Document IR.
 
 ## Context
 
-- The context holds the title, the language and the supported blocks in document order. Heading and
-  paragraph blocks are supported.
-- Text inside a block is never cut. The first block that is not supported or does not fit the character
-  budget is omitted together with every later block.
+- The context holds the title, the language and the blocks in document order. Each block is one line,
+  `block <index> <label>: <content>`. The content and every string in the label are JSON, so no string of a
+  source can add a line.
+- A block is never cut, so a citation never names a block of which the model saw only a part.
+- The first heading, paragraph or quote that does not fit the character budget is omitted together with every
+  later block. A list, a code block or a table that does not fit is omitted alone, so one long table does not
+  hide the text after it.
 - The builder records the included and the omitted block indexes, the character budget, and whether the
   context was truncated.
 - The same Document IR, builder version and budget give byte-identical provider input.
+
+| Kind | Label | Content |
+|---|---|---|
+| `heading`, `paragraph`, `quote` | `heading <level>`, `paragraph`, `quote` | the text |
+| `code` | `code in <language>`, or `code` when the source declares no language | the text with its line breaks |
+| `list` | `ordered list of [depth, text]` or `unordered list of [depth, text]` | all items in order |
+| `table` | `table with header <cells>`, or `table` without a header | all rows in order |
 
 ## Prompt boundary
 

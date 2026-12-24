@@ -12,6 +12,12 @@ entries of one tenant.
   one.
 - A social, archive or note source is searchable as its current revision only
   ([knowledge ingest](knowledge-ingest.md)). A document and a repository keep one entry for each revision.
+- The entry of an article has the document title, or else its first heading, as title, the first paragraph as
+  lead, and every other block as body. A list item is one line, indented by two spaces for each level. A table
+  row is one line with ` | ` between its cells, the header first. The language of a code block is not searched.
+- A page that is captured again with another content digest is a second document with its own entry, its own
+  analysis and its own user content. The reader sees both, also when only the extraction changed and not the
+  page. Knowledge does not merge them.
 - The text of an entry is at most 300000 bytes. The title is kept first, then the lead, then the body.
 - The entry of an archived conversation has the conversation title as title, the plain text of its messages as
   body, and the text of the first message cut at 280 characters as lead. It holds no identifier, role label or

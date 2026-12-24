@@ -14,11 +14,11 @@ pub struct PreparedContext {
     pub source: String,
     /// Block indexes included in provider-visible order.
     pub included_block_indexes: Vec<u32>,
-    /// Complete tail-block indexes omitted from provider input.
+    /// Indexes of the blocks omitted from provider input. A block is never cut.
     pub omitted_block_indexes: Vec<u32>,
     /// Configured Unicode character budget.
     pub character_budget: usize,
-    /// Whether any complete tail block was omitted.
+    /// Whether any block was omitted.
     pub truncated: bool,
 }
 
@@ -93,17 +93,23 @@ pub fn prepare_context(
 
     let mut included_block_indexes = Vec::new();
     let mut omitted_block_indexes = Vec::new();
-    let mut truncated = false;
+    let mut ended = false;
     for (position, block) in document.blocks.iter().enumerate() {
         let index = u32::try_from(position).map_err(|_| ContextError::TooManyBlocks)?;
         let Some(rendered) = render_block(index, block)? else {
-            truncated = true;
+            ended = true;
             omitted_block_indexes.push(index);
             continue;
         };
         let fits = source.chars().count() + rendered.chars().count() <= character_budget;
-        if truncated || !fits {
-            truncated = true;
+        if ended || !fits {
+            // A long list, code block or table leaves the prose after it its place.
+            ended |= !matches!(
+                block,
+                DocumentBlock::List { .. }
+                    | DocumentBlock::Code { .. }
+                    | DocumentBlock::Table { .. }
+            );
             omitted_block_indexes.push(index);
         } else {
             source.push_str(&rendered);
@@ -111,6 +117,7 @@ pub fn prepare_context(
         }
     }
 
+    let truncated = !omitted_block_indexes.is_empty();
     Ok(PreparedContext {
         source,
         included_block_indexes,
@@ -120,17 +127,37 @@ pub fn prepare_context(
     })
 }
 
+/// Renders one block as one line. Every string of the source is JSON, so none can forge a line.
 fn render_block(index: u32, block: &DocumentBlock) -> Result<Option<String>, ContextError> {
-    let rendered = match block {
-        DocumentBlock::Heading { level, text, .. } => {
-            let text = serde_json::to_string(text).map_err(|_| ContextError::Encode)?;
-            Some(format!("block {index} heading {level}: {text}\n"))
+    let (label, content) = match block {
+        DocumentBlock::Heading { level, text, .. } => (format!("heading {level}"), json(text)?),
+        DocumentBlock::Paragraph { text, .. } => ("paragraph".to_owned(), json(text)?),
+        DocumentBlock::List { ordered, items, .. } => {
+            let order = if *ordered { "ordered" } else { "unordered" };
+            let items: Vec<_> = items.iter().map(|item| (item.depth, &item.text)).collect();
+            (format!("{order} list of [depth, text]"), json(&items)?)
         }
-        DocumentBlock::Paragraph { text, .. } => {
-            let text = serde_json::to_string(text).map_err(|_| ContextError::Encode)?;
-            Some(format!("block {index} paragraph: {text}\n"))
+        DocumentBlock::Code { language, text, .. } => {
+            let label = match language {
+                Some(language) => format!("code in {}", json(language)?),
+                None => "code".to_owned(),
+            };
+            (label, json(text)?)
         }
-        _ => None,
+        DocumentBlock::Quote { text, .. } => ("quote".to_owned(), json(text)?),
+        DocumentBlock::Table { header, rows, .. } => {
+            let label = if header.is_empty() {
+                "table".to_owned()
+            } else {
+                format!("table with header {}", json(header)?)
+            };
+            (label, json(rows)?)
+        }
+        _ => return Ok(None),
     };
-    Ok(rendered)
+    Ok(Some(format!("block {index} {label}: {content}\n")))
+}
+
+fn json<T: Serialize + ?Sized>(value: &T) -> Result<String, ContextError> {
+    serde_json::to_string(value).map_err(|_| ContextError::Encode)
 }
