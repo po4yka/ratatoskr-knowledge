@@ -601,7 +601,7 @@ async fn tenant_deletion_removes_the_notes_guards() -> Result<(), Box<dyn std::e
     Ok(())
 }
 
-/// A tenant deletion removes the operations of the tenant. The deletion of one source keeps them,
+/// A tenant deletion removes the operations and the budget notices of the tenant. The deletion of one source keeps them,
 /// so a cancel that was asked for still counts, and only releases the run.
 #[tokio::test]
 async fn capture_operations_follow_their_tenant_and_outlive_one_source()
@@ -620,18 +620,33 @@ async fn capture_operations_follow_their_tenant_and_outlive_one_source()
         .await?;
     }
 
+    for tenant in [T, U] {
+        sqlx::query(
+            "insert into knowledge.budget_notices
+                 (tenant_ref, purpose, measure, budget_window, window_start)
+             values ($1, 'inference', 'token', 'daily', now())",
+        )
+        .bind(tenant)
+        .execute(database.database.pool())
+        .await?;
+    }
+
     let receipt = delete_tenant(&database.database, &blobs, T).await?;
 
+    assert_eq!(rows(&database, "budget_notices", T).await?, 0);
+    assert_eq!(rows(&database, "budget_notices", U).await?, 1);
+    assert_eq!(receipt.counts.budget_notices, 1);
     assert_eq!(rows(&database, "capture_operations", T).await?, 0);
     assert_eq!(rows(&database, "capture_operations", U).await?, 1);
     assert_eq!(receipt.counts.capture_operations, 1);
-    let audited: i32 = sqlx::query_scalar(
-        "select capture_operations_deleted from knowledge.deletion_records where tenant_ref = $1",
+    let audited: (i32, i32) = sqlx::query_as(
+        "select capture_operations_deleted, budget_notices_deleted
+         from knowledge.deletion_records where tenant_ref = $1",
     )
     .bind(T)
     .fetch_one(database.database.pool())
     .await?;
-    assert_eq!(audited, 1);
+    assert_eq!(audited, (1, 1));
 
     let (source_ref_id, run_id) = (uuid(601), uuid(602));
     let source = uuid(603).to_string();

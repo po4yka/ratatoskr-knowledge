@@ -5,9 +5,9 @@ use ratatoskr_identifiers::{BlockId, ContentDigest, DigestAlgorithm, DigestHex, 
 use ratatoskr_knowledge::test_support::TestDatabase;
 use ratatoskr_knowledge::{
     AnalysisState, CollectionTarget, FeedbackCategory, HighlightStyle, ReadState, UserContentError,
-    add_collection_item, create_collection, create_tag, list_collection_items, merge_tags,
-    move_collection_item, record_feedback, set_analysis_state, set_read_state, tag_analysis,
-    tag_name, validate_highlight_anchor,
+    UserContentPage, add_collection_item, create_collection, create_tag, list_collection_items,
+    merge_tags, move_collection_item, record_feedback, set_analysis_state, set_read_state,
+    tag_analysis, tag_name, validate_highlight_anchor,
 };
 use uuid::Uuid;
 
@@ -84,21 +84,24 @@ async fn collection_moves_preserve_unaffected_order() -> Result<(), Box<dyn std:
         2,
     )
     .await?;
+    let listed = list_collection_items(
+        database.database.pool(),
+        "user:collections",
+        collection,
+        UserContentPage::new(10, 0)?,
+    )
+    .await?;
+    let order: Vec<_> = listed
+        .items
+        .iter()
+        .map(|item| (item.position, item.target))
+        .collect();
     assert_eq!(
-        list_collection_items(database.database.pool(), "user:collections", collection).await?,
-        vec![
-            ratatoskr_knowledge::CollectionItem {
-                position: 0,
-                target: CollectionTarget::Source(first)
-            },
-            ratatoskr_knowledge::CollectionItem {
-                position: 1,
-                target: CollectionTarget::Source(last)
-            },
-            ratatoskr_knowledge::CollectionItem {
-                position: 2,
-                target: CollectionTarget::Source(middle)
-            },
+        order,
+        [
+            (0, CollectionTarget::Source(first)),
+            (1, CollectionTarget::Source(last)),
+            (2, CollectionTarget::Source(middle)),
         ]
     );
     database.cleanup().await?;

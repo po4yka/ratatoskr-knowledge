@@ -124,12 +124,6 @@ async fn try_raise_budget_reached(
         BudgetWindow::Daily => ("day", "daily", "day"),
         BudgetWindow::Monthly => ("month", "monthly", "month"),
     };
-    // The clock and the time zone of the ledger, so the window here is the window that refused.
-    let window: String = sqlx::query_scalar("select to_char(date_trunc($1, now()), 'YYYY-MM-DD')")
-        .bind(unit)
-        .fetch_one(database.pool())
-        .await
-        .map_err(PersistenceError::Query)?;
     let (purpose, work, effect) = match ceiling.purpose {
         BudgetPurpose::Inference => ("inference", "AI analysis", "New analyses wait until"),
         BudgetPurpose::Embeddings => (
@@ -142,6 +136,29 @@ async fn try_raise_budget_reached(
         BudgetMeasure::Tokens => "token",
         BudgetMeasure::Cost => "cost",
     };
+    let outbox = EventOutbox::new(database);
+    let mut transaction = outbox.begin().await?;
+    // The clock and the time zone of the ledger, so the window here is the window that refused.
+    let window: Option<String> = sqlx::query_scalar(
+        "insert into knowledge.budget_notices as n
+             (tenant_ref, purpose, measure, budget_window, window_start)
+         values ($1, $2, $3, $4, date_trunc($5, now()))
+         on conflict (tenant_ref, purpose, measure, budget_window) do update
+             set window_start = excluded.window_start
+             where n.window_start <> excluded.window_start
+         returning to_char(window_start, 'YYYY-MM-DD')",
+    )
+    .bind(tenant_ref)
+    .bind(purpose)
+    .bind(measure)
+    .bind(period)
+    .bind(unit)
+    .fetch_optional(&mut *transaction)
+    .await
+    .map_err(PersistenceError::Query)?;
+    let Some(window) = window else {
+        return Ok(());
+    };
     let fact = News {
         class: NotificationClass::BudgetReached,
         title: "AI budget reached",
@@ -153,6 +170,6 @@ async fn try_raise_budget_reached(
         key: format!("budget_reached:{tenant}:{purpose}:{measure}:{period}:{window}"),
     }
     .fact(tenant)?;
-    EventOutbox::new(database).enqueue(&fact).await?;
-    Ok(())
+    EventOutbox::enqueue_in(&mut transaction, &fact).await?;
+    outbox.commit(transaction).await
 }

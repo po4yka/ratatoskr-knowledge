@@ -133,6 +133,8 @@ async fn ai_archive_conversation_is_indexed_and_tombstone_removes_it() -> TestRe
         Ok(harness.search_documents().await? == 1)
     })
     .await?;
+    // The completion is queued after the search document, and before the acknowledgement.
+    harness.settled(IngestFamily::AiArchive, 1).await?;
     assert_eq!(
         harness
             .count(

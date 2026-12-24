@@ -12,6 +12,10 @@ pub(crate) const HYBRID_SEARCH_SQL: &str = "with lex as (
      cross join websearch_to_tsquery('russian', $2) as q(tsq)
      where s.tenant_ref = $1
        and ($8::text is null or coalesce(us.read_state, 'unread') = $8)
+       and ($13::uuid is null or exists (
+        select 1 from knowledge.analysis_taggings g
+        where g.tag_id = $13 and g.tenant_ref = s.tenant_ref
+          and g.output_id = s.latest_output_id))
        and s.search_vector @@ q.tsq
      limit $9
  ),
@@ -38,6 +42,10 @@ pub(crate) const HYBRID_SEARCH_SQL: &str = "with lex as (
       and us.output_id = d.latest_output_id
      where d.tenant_ref = $1
        and ($8::text is null or coalesce(us.read_state, 'unread') = $8)
+       and ($13::uuid is null or exists (
+        select 1 from knowledge.analysis_taggings g
+        where g.tag_id = $13 and g.tenant_ref = d.tenant_ref
+          and g.output_id = d.latest_output_id))
      limit $9
  ),
  fused as (

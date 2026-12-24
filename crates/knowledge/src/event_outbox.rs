@@ -204,7 +204,8 @@ impl<'a> EventOutbox<'a> {
 
     /// Inserts `fact` inside the caller's transaction.
     ///
-    /// Returns whether a row was inserted; a fact that is already queued or published is dropped.
+    /// Returns whether a row was inserted; a fact whose row is still there is dropped. The
+    /// relay deletes a published row after 7 days.
     ///
     /// # Errors
     ///

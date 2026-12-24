@@ -24,6 +24,8 @@ use sha2::{Digest as _, Sha256};
 use tower::ServiceExt as _;
 use uuid::Uuid;
 
+#[path = "analysis_read/library.rs"]
+mod library;
 #[path = "analysis_read/structured.rs"]
 mod structured;
 
@@ -114,7 +116,7 @@ fn digest(digit: char) -> Value {
 fn article(blocks: &[DocumentBlock], revision: char) -> TestResult<EventEnvelope> {
     let document: Document = serde_json::from_value(json!({
         "document_id": "018f0000-0000-7000-8000-000000000a01",
-        "source_address": "document:quokka-notes",
+        "source_address": "https://example.com/quokka?page=1",
         "content_digest": digest(revision),
         "title": "Quokka notes", "language": "en",
         "blocks": blocks, "provenance": []
@@ -201,6 +203,7 @@ async fn an_article_is_read_with_citations_that_name_its_blocks() -> TestResult 
         "018f0000-0000-7000-8000-000000000a01"
     );
     assert_eq!(analysis["title"], "Quokka notes");
+    assert_eq!(analysis["source_url"], "https://example.com/quokka?page=1");
     assert_eq!(analysis["result"]["summary"], "Quokkas crossed the island.");
     assert_eq!(
         analysis["citations"],

@@ -42,13 +42,16 @@ only `knowledge.*` objects:
 - `notes_files` orders the changes of one note file by connection sequence, and `notes_disconnections`
   records a removed vault connection, so a late change never recreates a removed note;
 - `capture_operations` holds one row for each operation that a capture handed over or that a user
-  cancelled: the run it waits for, the cancel and the reported status. The row outlives the run, and
+  cancelled: the run it waits for, the cancel, the reported status and the time of its
+  `analysis_ready` notification. The row outlives the run, and
   only a tenant deletion removes it;
+- `budget_notices` holds, for each tenant and spend ceiling, the window for which the tenant was told
+  last that the ceiling is reached. Only a tenant deletion removes it;
 - `outbox` holds every message that Knowledge publishes, as a complete event envelope: the completion
   and failure facts, the operation reports and the deletion acknowledgements, committed with the state change that produced
   them. It is the outbox table of `ratatoskr-service-runtime` with one more constraint, the closed
   list of subjects. `message_id` is derived from a natural key of the fact, so the same fact has one
-  row. A published row stays, because it stops a second publication of its fact;
+  row. The relay deletes a published row after 7 days, and no table refers to one;
 - `blob_erasure_queue` holds the Knowledge-owned digests of deleted rows until no row references
   them and the bytes are removed. Deletion never enumerates the blob root.
 

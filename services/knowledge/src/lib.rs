@@ -6,6 +6,7 @@
 mod admin;
 mod api;
 mod api_analyses;
+mod api_library;
 mod bus;
 mod cancels;
 mod channel_recap;
@@ -14,6 +15,7 @@ mod ingest_deletion;
 mod ingest_handlers;
 mod ingest_notes;
 mod metrics;
+mod outbox_gauge;
 mod provider_runtime;
 mod workers;
 

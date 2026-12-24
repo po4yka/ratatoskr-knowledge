@@ -366,6 +366,13 @@ async fn a_long_wait_ends_the_capture_and_the_analysis_still_comes() -> TestResu
             .map(|value| format!("knowledge.analysis {value}")),
         Some(stored_analysis(&harness).await?)
     );
+    // The relay deletes the published row after 7 days. The same capture is no news then.
+    sqlx::query("delete from knowledge.outbox")
+        .execute(harness.database.database.pool())
+        .await?;
+    publish_document(&harness, EVENT_B, Some(FIRST)).await?;
+    harness.settled(IngestFamily::Documents, 4).await?;
+    assert_eq!(harness.rows_in(&["outbox"]).await?, 0);
     worker.stop().await?;
     harness.database.cleanup().await?;
     Ok(())

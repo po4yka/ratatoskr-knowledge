@@ -159,6 +159,7 @@ create table if not exists knowledge.deletion_records (
     notes_files_deleted integer not null default 0,
     notes_disconnections_deleted integer not null default 0,
     capture_operations_deleted integer not null default 0,
+    budget_notices_deleted integer not null default 0,
     blob_digests_removed integer not null,
     completed_at timestamptz not null default now(),
     constraint deletion_records_scope_check check (scope in ('tenant', 'source', 'archive'))
@@ -545,10 +546,14 @@ create index if not exists analysis_taggings_tenant_output_idx
 create table if not exists knowledge.collections (
     collection_id uuid primary key,
     tenant_ref text not null,
+    normalized_name text not null,
     name text not null,
     created_at timestamptz not null default now(),
     updated_at timestamptz not null default now(),
-    constraint collections_name_check check (char_length(name) between 1 and 256)
+    constraint collections_normalized_name_check
+        check (char_length(normalized_name) between 1 and 256),
+    constraint collections_name_check check (char_length(name) between 1 and 256),
+    constraint collections_tenant_normalized_name_key unique (tenant_ref, normalized_name)
 );
 
 create index if not exists collections_tenant_updated_idx
@@ -753,8 +758,9 @@ create table if not exists knowledge.embedding_failures (
 
 -- The outbox of ratatoskr-service-runtime (crates/service-runtime/sql/messaging.sql in
 -- ratatoskr-contracts), with one check of our own: the closed list of subjects. The payload is the
--- whole envelope. The message id is derived from the natural identity of the fact, so a published
--- row must stay: it is what drops the fact of a redelivery.
+-- whole envelope. The message id is derived from the natural identity of the fact, so the row
+-- drops the fact of a redelivery. The relay deletes a published row after the 7 days for which the
+-- streams keep a message. No table may refer to a row.
 create table if not exists knowledge.outbox (
     message_id       uuid        primary key,
     position         bigint      generated always as identity,
@@ -804,6 +810,7 @@ create table if not exists knowledge.capture_operations (
     run_id              uuid        references knowledge.analysis_runs(run_id) on delete set null,
     cancel_requested_at timestamptz,
     reported_status     text,
+    ready_raised_at     timestamptz,
     created_at          timestamptz not null default now(),
     primary key (tenant_ref, operation_id),
     constraint capture_operations_reported_status_check
@@ -812,6 +819,20 @@ create table if not exists knowledge.capture_operations (
 
 create index if not exists capture_operations_run_idx
     on knowledge.capture_operations (run_id) where run_id is not null;
+
+-- The window of each spend ceiling for which a tenant was told last. A month is longer than the time
+-- for which a published outbox row stays, so the row alone cannot stop a second notification.
+create table if not exists knowledge.budget_notices (
+    tenant_ref    text        not null,
+    purpose       text        not null,
+    measure       text        not null,
+    budget_window text        not null,
+    window_start  timestamptz not null,
+    primary key (tenant_ref, purpose, measure, budget_window),
+    constraint budget_notices_purpose_check check (purpose in ('inference', 'embeddings')),
+    constraint budget_notices_measure_check check (measure in ('token', 'cost')),
+    constraint budget_notices_window_check check (budget_window in ('daily', 'monthly'))
+);
 
 create index if not exists outbox_unpublished_idx on knowledge.outbox (position)
     where published_at is null and undeliverable_at is null;

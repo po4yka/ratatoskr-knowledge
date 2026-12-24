@@ -17,6 +17,7 @@ use tokio_util::sync::CancellationToken;
 use crate::cancels::{CancelProcessor, cancel_consumer};
 use crate::channel_recap::{RecapProcessor, recap_consumer};
 use crate::ingest::{FamilyProcessor, IngestContext, IngestFamily, ingest_consumer};
+use crate::outbox_gauge::watch_outbox;
 use crate::provider_runtime::IngestProvider;
 use crate::{Lifecycle, Metrics, bus};
 
@@ -159,12 +160,20 @@ impl BusWorkers {
             let section = &self.config.channel_recap;
             (&section.bus_endpoint, &section.bus_credentials_file)
         };
+        let bound = Duration::from_millis(self.config.limits.shutdown_timeout_ms);
+        let mut workers = Supervisor::new(self.lifecycle.workers(), shutdown.clone());
+        // Before the bus: the facts of an earlier run are counted while the bus is down.
+        watch_outbox(
+            &mut workers,
+            self.database.pool().clone(),
+            outbox.clone(),
+            Arc::clone(&self.metrics),
+        );
         let bus = self.lifecycle.workers().component("bus");
         let connect = || bus::connect(endpoint, credentials.as_deref());
         let Some(client) = connect_when_up(&bus, &shutdown, connect).await else {
-            return Ok(());
+            return workers.drain(bound).await;
         };
-        let mut workers = Supervisor::new(self.lifecycle.workers(), shutdown.clone());
         workers.spawn_relay(Relay::new(
             self.database.pool().clone(),
             outbox,
@@ -191,7 +200,6 @@ impl BusWorkers {
             workers.spawn_consumer(client, spec, processor);
         }
         shutdown.cancelled().await;
-        let bound = Duration::from_millis(self.config.limits.shutdown_timeout_ms);
         workers.drain(bound).await
     }
 }

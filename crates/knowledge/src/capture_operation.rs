@@ -287,8 +287,19 @@ impl<'a> CaptureOperations<'a> {
             // The operation ended before its analysis did, so only a notification can still tell
             // the user. A failure for good has no later delivery that could come here.
             if !first && reported == CaptureEnd::Deferred.status() {
-                raise_analysis_ready(&mut transaction, operation.tenant, aggregate_id, output)
-                    .await?;
+                let news = sqlx::query(
+                    "update knowledge.capture_operations set ready_raised_at = now()
+                     where tenant_ref = $1 and operation_id = $2 and ready_raised_at is null",
+                )
+                .bind(&tenant)
+                .bind(operation_id)
+                .execute(&mut *transaction)
+                .await
+                .map_err(PersistenceError::Query)?;
+                if news.rows_affected() == 1 {
+                    raise_analysis_ready(&mut transaction, operation.tenant, aggregate_id, output)
+                        .await?;
+                }
                 return outbox.commit(transaction).await;
             }
             results.push(serde_json::json!({

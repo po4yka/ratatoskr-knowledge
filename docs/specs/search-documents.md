@@ -52,10 +52,19 @@ shows an entry of another tenant.
   relative order.
 - The state rows of another tenant never change a result or a page boundary.
 
+## Tag
+
+- An optional `tag_id` keeps the entries whose newest accepted output has this [tag](user-content.md). It applies
+  where the read state applies, in the text leg and in the vector leg, before each leg takes its candidates. An old
+  analysis with the tag is therefore found behind any number of better matches without it.
+- An unknown tag and the tag of another tenant give an empty page, not an error.
+- The tag stays on the analysis that got it. When the source gets a newer analysis, the entry shows that one, which
+  has no tag until the user gives it one.
+
 ## Endpoint
 
 - The API listener serves `GET /internal/search`. The operator listener does not.
-- The parameters are `tenant` (required), `q`, `read_state`, `limit` (1–100, default 25) and `offset` (0 or
+- The parameters are `tenant` (required), `q`, `read_state`, `tag_id`, `limit` (1–100, default 25) and `offset` (0 or
   more). An unknown parameter is refused.
 - The response is JSON with `results` and `has_more`. A result has `analysis_id`, `owner_context`,
   `document_id`, `title`, `snippet`, `rank` and `read_state`.

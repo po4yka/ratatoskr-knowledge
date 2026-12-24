@@ -150,6 +150,29 @@ async fn a_refused_analysis_tells_its_owner_once_for_each_ceiling() -> TestResul
             .to_owned(),
     ));
     assert_eq!(notifications(&database).await?, expected);
+
+    // The relay deletes a published row after 7 days, and a month is longer.
+    sqlx::query("delete from knowledge.outbox")
+        .execute(database.database.pool())
+        .await?;
+    let refused = intake
+        .accept(&document(FIRST_OWNER, 2)?, &monthly, &blobs)
+        .await;
+    assert!(refused.is_err(), "the ledger refuses the call");
+    assert_eq!(notifications(&database).await?, Vec::new());
+
+    // The next window is news again.
+    sqlx::query(
+        "update knowledge.budget_notices set window_start = window_start - interval '1 month'
+         where budget_window = 'monthly'",
+    )
+    .execute(database.database.pool())
+    .await?;
+    let refused = intake
+        .accept(&document(FIRST_OWNER, 2)?, &monthly, &blobs)
+        .await;
+    assert!(refused.is_err(), "the ledger refuses the call");
+    assert_eq!(notifications(&database).await?.len(), 1);
     database.cleanup().await?;
     Ok(())
 }
