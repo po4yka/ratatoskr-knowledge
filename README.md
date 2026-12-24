@@ -179,6 +179,7 @@ RATATOSKR__LIMITS__EMBEDDINGS_DAILY_TOKEN_BUDGET
 RATATOSKR__LIMITS__EMBEDDINGS_MONTHLY_TOKEN_BUDGET
 RATATOSKR__LIMITS__EMBEDDINGS_DAILY_COST_MICRO_USD
 RATATOSKR__LIMITS__EMBEDDINGS_MONTHLY_COST_MICRO_USD
+RATATOSKR__PROVIDER__EMBEDDINGS__PROVIDER
 RATATOSKR__PROVIDER__EMBEDDINGS__API_KEY
 RATATOSKR__PROVIDER__EMBEDDINGS__BASE_URL
 RATATOSKR__PROVIDER__EMBEDDINGS__MODEL
@@ -212,7 +213,9 @@ RATATOSKR__INGEST__GITHUB_README_SERVICE_SECRET
 Unknown or invalid `RATATOSKR__` keys stop startup without printing their values. Without
 `RATATOSKR__PROVIDER__OPENROUTER__API_KEY` the process stays offline and the real adapter cannot
 make a request; without `RATATOSKR__PROVIDER__EMBEDDINGS__API_KEY` the process serves lexical
-search only and performs no embedding calls.
+search only and performs no embedding calls. With that key,
+`RATATOSKR__PROVIDER__EMBEDDINGS__PROVIDER` (`openai`, `openrouter` or `gemini`) is required;
+`docs/specs/embedding-search.md` describes the providers and what a change of provider needs.
 Without `RATATOSKR__CHANNEL_RECAP__RESULT_READER_SERVICE_SECRET`, the result-reader route is not
 installed. Supplying it enables only that route; it does not enable the recap worker and it is not
 interchangeable with the digest-source credential used in the opposite direction.

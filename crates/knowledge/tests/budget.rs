@@ -61,9 +61,9 @@ async fn monthly_ceiling_counts_earlier_days() -> Result<(), Box<dyn std::error:
     sqlx::query(
         "insert into knowledge.provider_usage (
             usage_id, provider, model, input_tokens, output_tokens,
-            estimated_cost_micro_usd, recorded_at
+            estimated_cost_micro_usd, purpose, recorded_at
          ) values ($1, 'openrouter', 'openai/gpt-oss-20b', 140, 0, 0,
-                   now() - interval '1 day')",
+                   'inference', now() - interval '1 day')",
     )
     .bind(uuid::Uuid::now_v7())
     .execute(database.database.pool())

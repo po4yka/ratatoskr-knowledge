@@ -5,7 +5,8 @@ leaves the process. [Provider pipeline](fake-provider-pipeline.md) describes wha
 
 ## Wire format
 
-- There is exactly one real adapter. It speaks the OpenRouter chat completions protocol behind the
+- There is exactly one real inference adapter. The [embeddings providers](embedding-search.md#providers) are
+  separate. It speaks the OpenRouter chat completions protocol behind the
   provider-neutral boundary.
 - The fixed policy is the system message. The task, the output schema and the untrusted source content are in the
   user message. The body carries the model id, a JSON-only response format and the output token bound, and never a
@@ -52,7 +53,7 @@ Each classified answer keeps its HTTP status.
 | Daily cost | 5000000 micro-US dollars |
 | Monthly cost | 50000000 micro-US dollars |
 
-- All analysis families share this ledger. The cost ceilings use the configured prices, so a call can be refused
+- All analysis families share these ceilings. Embeddings calls are counted apart, against their own. The cost ceilings use the configured prices, so a call can be refused
   while tokens are left.
 
 ## Retry, repair and cancellation

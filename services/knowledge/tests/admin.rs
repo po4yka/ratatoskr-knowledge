@@ -8,8 +8,8 @@ use axum::http::{Request, StatusCode, header};
 use http_body_util::BodyExt as _;
 use ratatoskr_knowledge::test_support::{FakeReply, FakeTransport, TestDatabase};
 use ratatoskr_knowledge::{
-    BudgetLedger, BudgetLimits, ControlledEmbeddings, EmbeddingsSettings, HybridRetriever,
-    OpenAiCompatibleEmbeddings, ProviderSecret, RateLimiter, RetryPolicy, TokenPrices,
+    BudgetLedger, BudgetLimits, ControlledEmbeddings, EmbeddingsSettings, HttpEmbeddings,
+    HybridRetriever, ProviderSecret, RateLimiter, RetryPolicy, TokenPrices,
 };
 use ratatoskr_knowledge_service::{Lifecycle, Listener, Metrics, admin_router, api_router};
 use serde_json::Value;
@@ -526,6 +526,7 @@ async fn fake_hybrid_retriever(
     let transport =
         FakeTransport::start(vec![FakeReply::bytes(200, serde_json::to_vec(&envelope)?)]).await?;
     let settings = EmbeddingsSettings {
+        backend: ratatoskr_knowledge::EmbeddingsBackend::OpenAi,
         base_url: format!("http://{}", transport.local_addr()),
         model: "fixture-embedder".to_owned(),
         credential: ProviderSecret::new("secret-key".to_owned()),
@@ -537,7 +538,7 @@ async fn fake_hybrid_retriever(
         connect_timeout: Duration::from_secs(1),
         retry: RetryPolicy::new(1, 0, 0),
     };
-    let adapter = OpenAiCompatibleEmbeddings::new(settings)?;
+    let adapter = HttpEmbeddings::new(settings)?;
     let retriever = Arc::new(HybridRetriever::new(ControlledEmbeddings::new(
         adapter,
         Arc::new(RateLimiter::new(Duration::ZERO)),

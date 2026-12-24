@@ -9,8 +9,8 @@ use std::time::Duration;
 
 use ratatoskr_knowledge::{
     BlobStore, BudgetLedger, BudgetLimits, ChunkPolicy, Config, ControlledEmbeddings, Database,
-    DeletionReceipt, EmbeddingsSettings, HybridRetriever, Indexer, IndexerLimits,
-    OpenAiCompatibleEmbeddings, RateLimiter, ResultReaderSecret, RetryPolicy, TokenPrices,
+    DeletionReceipt, EmbeddingsSettings, HttpEmbeddings, HybridRetriever, Indexer, IndexerLimits,
+    IndexingIdentity, RateLimiter, ResultReaderSecret, RetryPolicy, TokenPrices,
     collect_pending_blobs, init_telemetry,
 };
 use ratatoskr_knowledge_service::{
@@ -79,6 +79,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // One shared control stack backs both background indexing and hybrid
     // search; without an embeddings credential both stay offline.
     let stack = build_embeddings_stack(&config, &database)?;
+    if let Some(stack) = &stack {
+        warn_of_other_identities(&database, stack).await?;
+    }
     let retriever: Option<Arc<HybridSearchRetriever>> = match &stack {
         Some(stack) => Some(Arc::new(HybridRetriever::new(
             stack.controlled_embeddings()?,
@@ -410,11 +413,9 @@ impl EmbeddingStack {
     /// validated settings cannot build a transport.
     fn controlled_embeddings(
         &self,
-    ) -> Result<
-        ControlledEmbeddings<OpenAiCompatibleEmbeddings>,
-        ratatoskr_knowledge::EmbeddingsWireError,
-    > {
-        let adapter = OpenAiCompatibleEmbeddings::new(self.settings.clone())?;
+    ) -> Result<ControlledEmbeddings<HttpEmbeddings>, ratatoskr_knowledge::EmbeddingsWireError>
+    {
+        let adapter = HttpEmbeddings::new(self.settings.clone())?;
         Ok(ControlledEmbeddings::new(
             adapter,
             Arc::clone(&self.limiter),
@@ -423,6 +424,31 @@ impl EmbeddingStack {
             self.prices,
         ))
     }
+}
+
+/// Names the reindex job when stored vectors belong to another provider, model or version. Startup
+/// changes no vector: a full reindex costs provider calls, so the operator starts it.
+async fn warn_of_other_identities(
+    database: &Database,
+    stack: &EmbeddingStack,
+) -> Result<(), ratatoskr_knowledge::PersistenceError> {
+    let identity = IndexingIdentity {
+        provider: stack.settings.backend.as_str().to_owned(),
+        model: stack.settings.model.clone(),
+        prompt_version: stack.settings.prompt_version.clone(),
+    };
+    let sources =
+        ratatoskr_knowledge::count_sources_of_other_identities(database.pool(), &identity).await?;
+    if sources > 0 {
+        tracing::warn!(
+            sources,
+            provider = identity.provider,
+            model = identity.model,
+            "stored vectors belong to another embeddings identity and are found by text only; \
+             run reindex-embeddings"
+        );
+    }
+    Ok(())
 }
 
 /// Builds the shared embeddings controls; `None` keeps the process offline.
@@ -441,6 +467,7 @@ fn build_embeddings_stack(
                 Box::<dyn std::error::Error>::from("embeddings rate must divide a minute")
             })?;
     let settings = EmbeddingsSettings {
+        backend: embeddings.backend,
         base_url: embeddings.base_url.clone(),
         model: embeddings.model.clone(),
         credential: embeddings.api_key.clone(),
@@ -473,7 +500,7 @@ fn build_embeddings_stack(
 /// Background indexing composition; absent credentials disable it entirely.
 enum IndexingWorker {
     Disabled,
-    Enabled(Box<Indexer<ControlledEmbeddings<OpenAiCompatibleEmbeddings>>>),
+    Enabled(Box<Indexer<ControlledEmbeddings<HttpEmbeddings>>>),
 }
 
 fn build_indexing_worker(

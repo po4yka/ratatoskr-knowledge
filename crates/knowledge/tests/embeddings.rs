@@ -6,9 +6,9 @@ use std::time::Duration;
 use ratatoskr_knowledge::test_support::{FakeReply, FakeTransport};
 use ratatoskr_knowledge::{
     BudgetLedger, BudgetLimits, ControlledEmbeddings, EmbeddingProvider as _, EmbeddingResponse,
-    EmbeddingsSettings, OpenAiCompatibleEmbeddings, ProviderError, ProviderFailureClass,
+    EmbeddingsBackend, EmbeddingsSettings, HttpEmbeddings, ProviderError, ProviderFailureClass,
     ProviderSecret, ProviderUsage, RateLimiter, RetryPolicy, ScriptedEmbeddingProvider,
-    ScriptedEmbeddingSuccess, TokenPrices, embeddings_request_body,
+    ScriptedEmbeddingSuccess, TokenPrices,
 };
 
 const CREDENTIAL: &str = "sk-embeddings-LEAKME";
@@ -28,59 +28,218 @@ const RATE_LIMITED_ENVELOPE: &str =
     r#"{"error": {"message": "slow down", "type": "rate_limit_error"}}"#;
 
 #[tokio::test]
-async fn openai_compatible_embeddings_maps_wire() -> Result<(), Box<dyn std::error::Error>> {
-    let inputs = vec!["first chunk".to_owned(), "second chunk".to_owned()];
+async fn openai_and_openrouter_send_one_batch_with_the_dimensions()
+-> Result<(), Box<dyn std::error::Error>> {
+    for (backend, name) in [
+        (EmbeddingsBackend::OpenAi, "openai"),
+        (EmbeddingsBackend::OpenRouter, "openrouter"),
+    ] {
+        let transport = replies(&[(200, SUCCESS_ENVELOPE)]).await?;
+        let provider = HttpEmbeddings::new(adapter_settings(backend, MODEL, &transport))?;
 
-    let body = embeddings_request_body(MODEL, &inputs)?;
-    assert_eq!(body["model"], MODEL);
-    let embedded_inputs = body["input"].as_array().ok_or("input must be an array")?;
-    assert_eq!(embedded_inputs.len(), inputs.len());
-    assert_eq!(embedded_inputs[0], inputs[0]);
-    assert_eq!(embedded_inputs[1], inputs[1]);
-    assert!(
-        !body.to_string().contains(CREDENTIAL),
-        "no credential may enter a serialized body"
-    );
+        let identity = provider.identity();
+        assert_eq!(identity.provider, name);
+        assert_eq!(identity.model, MODEL);
+        assert_eq!(identity.dimensions, 4);
+        assert_eq!(identity.prompt_version, "none.v1");
 
-    let transport = FakeTransport::start(vec![FakeReply::bytes(
-        200,
-        SUCCESS_ENVELOPE.as_bytes().to_vec(),
-    )])
+        let response = provider
+            .embed(vec!["first chunk".to_owned(), "second chunk".to_owned()])
+            .await?;
+
+        assert_eq!(
+            response,
+            EmbeddingResponse {
+                vectors: vec![vec![0.25, -0.5, 1.0, -1.0], vec![0.5, 0.5, -0.25, 0.125]],
+                input_tokens: 19,
+            }
+        );
+        let recorded = transport.recorded()?;
+        assert_eq!(recorded.len(), 1);
+        assert_eq!(recorded[0].path, "/api/v1/embeddings");
+        assert_eq!(
+            recorded[0].authorization.as_deref(),
+            Some(format!("Bearer {CREDENTIAL}").as_str())
+        );
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&recorded[0].body)?,
+            serde_json::json!({
+                "model": MODEL,
+                "input": ["first chunk", "second chunk"],
+                "dimensions": 4,
+                "encoding_format": "float",
+            }),
+            "the body holds the request and no credential"
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn gemini_embeds_one_text_for_each_request() -> Result<(), Box<dyn std::error::Error>> {
+    let database = ratatoskr_knowledge::test_support::TestDatabase::create().await?;
+    let transport = replies(&[
+        (
+            200,
+            r#"{"embedding":{"values":[1.0,0.0,0.0,0.0]},"usageMetadata":{"promptTokenCount":3}}"#,
+        ),
+        (
+            200,
+            r#"{"embedding":{"values":[0.0,1.0,0.0,0.0]},"usageMetadata":{"promptTokenCount":5}}"#,
+        ),
+    ])
     .await?;
-    let provider = OpenAiCompatibleEmbeddings::new(adapter_settings(transport.local_addr()))?;
-
-    let identity = provider.identity();
-    assert_eq!(identity.provider, "openai-compatible");
-    assert_eq!(identity.model, MODEL);
-    assert_eq!(identity.dimensions, 4);
-    assert_eq!(identity.prompt_version, "none.v1");
-
-    let response = provider.embed(inputs).await?;
-
-    assert_eq!(transport.request_count()?, 1);
-    let recorded = transport.recorded()?;
-    assert_eq!(recorded[0].path, "/api/v1/embeddings");
-    let expected_authorization = format!("Bearer {CREDENTIAL}");
-    assert_eq!(
-        recorded[0].authorization.as_deref(),
-        Some(expected_authorization.as_str())
+    let provider = controlled(
+        HttpEmbeddings::new(adapter_settings(
+            EmbeddingsBackend::Gemini,
+            "gemini-embedding-2",
+            &transport,
+        ))?,
+        &database,
     );
+    assert_eq!(provider.identity().provider, "gemini");
+
+    let response = provider
+        .embed(vec!["first".to_owned(), "second".to_owned()])
+        .await?;
+
     assert_eq!(
         response,
         EmbeddingResponse {
-            vectors: vec![vec![0.25, -0.5, 1.0, -1.0], vec![0.5, 0.5, -0.25, 0.125]],
-            input_tokens: 19,
+            vectors: vec![vec![1.0, 0.0, 0.0, 0.0], vec![0.0, 1.0, 0.0, 0.0]],
+            input_tokens: 8,
         }
     );
-
-    let limited_transport = FakeTransport::start(vec![FakeReply::bytes(
-        429,
-        RATE_LIMITED_ENVELOPE.as_bytes().to_vec(),
-    )])
+    let recorded = transport.recorded()?;
+    assert_eq!(
+        recorded.len(),
+        2,
+        "two texts of one request give one aggregated vector"
+    );
+    for (request, text) in recorded.iter().zip(["first", "second"]) {
+        assert_eq!(
+            request.path,
+            "/api/v1/models/gemini-embedding-2:embedContent"
+        );
+        assert_eq!(request.authorization, None);
+        assert_eq!(
+            request.headers.get("x-goog-api-key").map(String::as_str),
+            Some(CREDENTIAL)
+        );
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&request.body)?,
+            serde_json::json!({
+                "content": { "parts": [{ "text": text }] },
+                "output_dimensionality": 4,
+            })
+        );
+    }
+    let ledger: Vec<(String, i64)> = sqlx::query_as(
+        "select provider, input_tokens::bigint from knowledge.provider_usage order by input_tokens",
+    )
+    .fetch_all(database.database.pool())
     .await?;
-    let limited =
-        OpenAiCompatibleEmbeddings::new(adapter_settings(limited_transport.local_addr()))?;
-    let failure = limited
+    assert_eq!(
+        ledger,
+        [("gemini".to_owned(), 3), ("gemini".to_owned(), 5)],
+        "each request has its own usage row"
+    );
+    database.cleanup().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_truncated_gemini_vector_is_stored_with_unit_length()
+-> Result<(), Box<dyn std::error::Error>> {
+    let transport = replies(&[(200, r#"{"embedding":{"values":[3.0,0.0,4.0,0.0]}}"#)]).await?;
+    let provider = HttpEmbeddings::new(adapter_settings(
+        EmbeddingsBackend::Gemini,
+        "gemini-embedding-001",
+        &transport,
+    ))?;
+
+    let response = provider.embed(vec!["one text".to_owned()]).await?;
+
+    assert_eq!(response.vectors, [[0.6, 0.0, 0.8, 0.0]]);
+    assert!(
+        response.input_tokens > 0,
+        "an answer without usage is charged by the estimate"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_long_list_is_split_into_bounded_requests() -> Result<(), Box<dyn std::error::Error>> {
+    let database = ratatoskr_knowledge::test_support::TestDatabase::create().await?;
+    let answer = |count: usize| {
+        let data: Vec<_> = (0..count)
+            .map(|index| serde_json::json!({"index": index, "embedding": [1.0, 0.0, 0.0, 0.0]}))
+            .collect();
+        serde_json::json!({"data": data, "usage": {"prompt_tokens": count}}).to_string()
+    };
+    let transport = replies(&[(200, &answer(16)), (200, &answer(1))]).await?;
+    let provider = controlled(
+        HttpEmbeddings::new(adapter_settings(
+            EmbeddingsBackend::OpenAi,
+            MODEL,
+            &transport,
+        ))?,
+        &database,
+    );
+
+    let response = provider.embed(vec!["chunk".to_owned(); 17]).await?;
+
+    assert_eq!(response.vectors.len(), 17);
+    assert_eq!(response.input_tokens, 17);
+    assert_eq!(transport.request_count()?, 2);
+    database.cleanup().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_answer_that_does_not_fit_the_request_is_refused()
+-> Result<(), Box<dyn std::error::Error>> {
+    for (backend, body) in [
+        (EmbeddingsBackend::OpenAi, r#"{"data":[]}"#),
+        (
+            EmbeddingsBackend::OpenAi,
+            r#"{"data":[{"index":1,"embedding":[1.0,0.0,0.0,0.0]}]}"#,
+        ),
+        (
+            EmbeddingsBackend::OpenRouter,
+            r#"{"data":[{"index":0,"embedding":[1.0,0.0]}]}"#,
+        ),
+        (
+            EmbeddingsBackend::Gemini,
+            r#"{"embedding":{"values":[1.0,0.0]}}"#,
+        ),
+        (
+            EmbeddingsBackend::Gemini,
+            r#"{"embedding":{"values":[0.0,0.0,0.0,0.0]}}"#,
+        ),
+    ] {
+        let transport = replies(&[(200, body)]).await?;
+        let provider = HttpEmbeddings::new(adapter_settings(backend, MODEL, &transport))?;
+        let failure = provider
+            .embed(vec!["chunk".to_owned()])
+            .await
+            .err()
+            .ok_or(body)?;
+        assert_eq!(
+            failure.class,
+            ProviderFailureClass::RequestInvalid,
+            "{body}"
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn transport_faults_are_classified() -> Result<(), Box<dyn std::error::Error>> {
+    let limited = replies(&[(429, RATE_LIMITED_ENVELOPE)]).await?;
+    let provider =
+        HttpEmbeddings::new(adapter_settings(EmbeddingsBackend::OpenAi, MODEL, &limited))?;
+    let failure = provider
         .embed(vec!["chunk".to_owned()])
         .await
         .err()
@@ -89,24 +248,63 @@ async fn openai_compatible_embeddings_maps_wire() -> Result<(), Box<dyn std::err
     assert_eq!(failure.class, ProviderFailureClass::RateLimited);
     assert_eq!(failure.http_status, Some(429));
 
-    let oversized_transport = FakeTransport::start(vec![FakeReply::oversized(8_192)]).await?;
-    let oversized =
-        OpenAiCompatibleEmbeddings::new(adapter_settings(oversized_transport.local_addr()))?;
-    let failure = oversized
+    let oversized = FakeTransport::start(vec![FakeReply::oversized(8_192)]).await?;
+    let provider = HttpEmbeddings::new(adapter_settings(
+        EmbeddingsBackend::OpenAi,
+        MODEL,
+        &oversized,
+    ))?;
+    let failure = provider
         .embed(vec!["chunk".to_owned()])
         .await
         .err()
         .ok_or("expected a size failure")?;
     assert_eq!(failure.error, ProviderError::Permanent);
     assert_eq!(failure.class, ProviderFailureClass::SizeLimit);
-    assert_eq!(oversized_transport.request_count()?, 1);
+    assert_eq!(oversized.request_count()?, 1);
     Ok(())
 }
 
-fn adapter_settings(address: std::net::SocketAddr) -> EmbeddingsSettings {
+async fn replies(bodies: &[(u16, &str)]) -> Result<FakeTransport, std::io::Error> {
+    FakeTransport::start(
+        bodies
+            .iter()
+            .map(|(status, body)| FakeReply::bytes(*status, body.as_bytes().to_vec()))
+            .collect(),
+    )
+    .await
+}
+
+fn controlled(
+    provider: HttpEmbeddings,
+    database: &ratatoskr_knowledge::test_support::TestDatabase,
+) -> ControlledEmbeddings<HttpEmbeddings> {
+    ControlledEmbeddings::new(
+        provider,
+        Arc::new(RateLimiter::new(Duration::ZERO)),
+        BudgetLedger::new(database.database.pool().clone()),
+        BudgetLimits {
+            daily_tokens: u64::MAX,
+            monthly_tokens: u64::MAX,
+            daily_cost_micro_usd: u64::MAX,
+            monthly_cost_micro_usd: u64::MAX,
+        },
+        TokenPrices {
+            input_micro_usd_per_mtoken: 0,
+            output_micro_usd_per_mtoken: 0,
+        },
+    )
+}
+
+fn adapter_settings(
+    backend: EmbeddingsBackend,
+    model: &str,
+    transport: &FakeTransport,
+) -> EmbeddingsSettings {
     EmbeddingsSettings {
-        base_url: format!("http://{address}/api/v1"),
-        model: MODEL.to_owned(),
+        backend,
+        base_url: format!("http://{}/api/v1", transport.local_addr()),
+        model: model.to_owned(),
         credential: ProviderSecret::new(CREDENTIAL.to_owned()),
         dimensions: 4,
         prompt_version: "none.v1".to_owned(),
@@ -118,11 +316,59 @@ fn adapter_settings(address: std::net::SocketAddr) -> EmbeddingsSettings {
     }
 }
 
+/// `openrouter` can serve inference and embeddings, and each has its own ceilings.
+#[tokio::test]
+async fn inference_does_not_spend_the_embeddings_budget() -> Result<(), Box<dyn std::error::Error>>
+{
+    let database = ratatoskr_knowledge::test_support::TestDatabase::create().await?;
+    BudgetLedger::new(database.database.pool().clone())
+        .record_usage(
+            "openrouter",
+            "openai/gpt-oss-20b",
+            ProviderUsage {
+                input_tokens: 90,
+                output_tokens: 10,
+            },
+            0,
+        )
+        .await?;
+    let transport = replies(&[(
+        200,
+        r#"{"data":[{"index":0,"embedding":[1.0,0.0,0.0,0.0]}],"usage":{"prompt_tokens":2}}"#,
+    )])
+    .await?;
+    let provider = ControlledEmbeddings::new(
+        HttpEmbeddings::new(adapter_settings(
+            EmbeddingsBackend::OpenRouter,
+            MODEL,
+            &transport,
+        ))?,
+        Arc::new(RateLimiter::new(Duration::ZERO)),
+        BudgetLedger::new(database.database.pool().clone()),
+        BudgetLimits {
+            daily_tokens: 100,
+            monthly_tokens: 100,
+            daily_cost_micro_usd: u64::MAX,
+            monthly_cost_micro_usd: u64::MAX,
+        },
+        TokenPrices {
+            input_micro_usd_per_mtoken: 0,
+            output_micro_usd_per_mtoken: 0,
+        },
+    );
+
+    let response = provider.embed(vec!["chunk".to_owned()]).await?;
+
+    assert_eq!(response.input_tokens, 2);
+    database.cleanup().await?;
+    Ok(())
+}
+
 #[tokio::test]
 async fn controlled_embeddings_refuses_exhausted_budget() -> Result<(), Box<dyn std::error::Error>>
 {
     let database = ratatoskr_knowledge::test_support::TestDatabase::create().await?;
-    let ledger = BudgetLedger::new(database.database.pool().clone());
+    let ledger = BudgetLedger::new(database.database.pool().clone()).for_embeddings();
     // The wrapper keys spend windows on the inner identity's provider string,
     // and the scripted fake reports "scripted_fake".
     ledger

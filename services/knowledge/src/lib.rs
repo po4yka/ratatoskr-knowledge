@@ -18,7 +18,7 @@ mod metrics;
 mod provider_runtime;
 mod redelivery;
 
-use ratatoskr_knowledge::{ControlledEmbeddings, HybridRetriever, OpenAiCompatibleEmbeddings};
+use ratatoskr_knowledge::{ControlledEmbeddings, HttpEmbeddings, HybridRetriever};
 
 pub use admin::{Lifecycle, Listener, admin_router};
 pub use api::{CHANNEL_DIGEST_RESULT_ROUTE, api_router};
@@ -36,4 +36,4 @@ pub use redelivery::{Redelivery, RedeliverySchedule};
 
 /// The production hybrid retrieval selector over the controlled embeddings
 /// adapter.
-pub type HybridSearchRetriever = HybridRetriever<ControlledEmbeddings<OpenAiCompatibleEmbeddings>>;
+pub type HybridSearchRetriever = HybridRetriever<ControlledEmbeddings<HttpEmbeddings>>;

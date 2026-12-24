@@ -23,6 +23,34 @@ ranking for a tenant. [Search documents](search-documents.md) describes the text
   stored.
 - Applying the schema a second time succeeds and changes nothing.
 
+## Providers
+
+- One embeddings provider is active, named by `RATATOSKR__PROVIDER__EMBEDDINGS__PROVIDER`. The name is required
+  with an API key and is the provider in the identity of every vector.
+
+| Name | Request | Credential header | Default base URL |
+|---|---|---|---|
+| `openai` | `POST {base}/embeddings` | `Authorization: Bearer` | `https://api.openai.com/v1` |
+| `openrouter` | `POST {base}/embeddings` | `Authorization: Bearer` | `https://openrouter.ai/api/v1` |
+| `gemini` | `POST {base}/models/{model}:embedContent` | `x-goog-api-key` | `https://generativelanguage.googleapis.com/v1beta` |
+
+- Every request names the dimensions (`dimensions`, or `output_dimensionality` for Gemini), so the model must
+  support 1536: for example `text-embedding-3-small`, `text-embedding-3-large`, `gemini-embedding-2` or
+  `gemini-embedding-001`. `text-embedding-ada-002` does not accept the field.
+- `openai` and `openrouter` take at most 16 texts in one request. `gemini` takes one, because
+  `gemini-embedding-2` gives one aggregated vector for several texts of a request. Rate, budget and usage are
+  accounted for each request, so a long source costs one request slot for each Gemini chunk.
+- A Gemini vector is scaled to length 1 before it is stored or compared. `gemini-embedding-001` does not do that
+  for 1536 dimensions. A vector of zeros is refused.
+- Embeddings have their own four ceilings. Usage is counted for each purpose, so inference and embeddings do not
+  spend each other's budget when one provider serves both.
+- An answer without token usage is charged by the estimate that admitted the request: one token for four
+  characters.
+- An answer with another number, order or dimension of vectors than the request is `request_invalid`.
+- The texts carry no task prefix and no task type, for documents and for queries alike.
+- The Gemini model id has no `models/` prefix and only letters, digits, `-`, `.` and `_`, because it is a part of
+  the request path.
+
 ## Background indexing
 
 - A background step selects runs at `persisted`, embeds them under the active identity, and stores the
@@ -61,3 +89,7 @@ ranking for a tenant. [Search documents](search-documents.md) describes the text
 
 - Startup, analysis and search never rewrite stored vectors, also when the configured identity changed. Only
   the explicit [reindex job](reindex-jobs.md) does.
+- After a change of the provider, the model or the prompt version, the stored vectors are not compared with a
+  query. Those sources are found by text until `reindex-embeddings` has replaced their vectors. New analyses get
+  vectors of the new identity without a reindex.
+- When such vectors exist, startup writes one warning with the number of sources and the name of the job.
