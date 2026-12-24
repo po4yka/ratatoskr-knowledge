@@ -52,9 +52,9 @@ service started without its broker is published when the broker comes.
 
 `authorized.rs` boots a broker that enforces exactly the Knowledge stanza of
 `deploy/nats/identity.conf` and runs the real recap and ingest workers under that identity. It feeds
-each of the seven durables (the recap command and the document, social, AI-archive, repository, note
+each of the eight durables (the recap command, a cancel and the document, social, AI-archive, repository, note
 file and note vault events) one valid message and requires every durable to show one delivery and nothing pending or
-unacknowledged, the process to report ready, and the five completion facts to reach the stream once;
+unacknowledged, the process to report ready, and the five completion facts and the operation report to reach the stream once;
 a second test observes the identity's refusals. Removing any one durable's grants, its acknowledgement
 grant, its pull grant or a completion subject from the stanza turns the first test red. The test
 proves the workers run under the stanza, not that the stanza equals Platform's copy; the workspace

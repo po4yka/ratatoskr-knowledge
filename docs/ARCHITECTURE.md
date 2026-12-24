@@ -525,10 +525,12 @@ knowledge.repository_analysis.requested.v1
 
 Live: consumed by the ingest worker through six Edge-provisioned durables on `ratatoskr_events`
 (`ratatoskr_knowledge_documents`, `_social_sources`, `_ai_archive`, `_repository_requests`,
-`_notes_files`, `_notes_vaults`), and by the channel-recap worker through `ratatoskr_knowledge_channel_recap` on `ratatoskr_commands`.
+`_notes_files`, `_notes_vaults`), and by the channel-recap worker through `ratatoskr_knowledge_channel_recap` on `ratatoskr_commands`. The ingest worker also reads the
+cancels of Platform through `ratatoskr_knowledge_operation_cancels` on `ratatoskr_commands`.
 
 ```text
 cmd.knowledge.channel_digest_recap.requested.v1
+cmd.platform.operation.cancel_requested.v1
 evt.content.document.extracted.v1
 evt.social.source.captured.v1
 evt.social.source.updated.v1
@@ -565,6 +567,7 @@ evt.knowledge.repository_analysis.failed.v1
 evt.knowledge.channel_digest_recap.completed.v1
 evt.knowledge.channel_digest_recap.failed.v1
 evt.knowledge.deletion.acknowledged.v1
+evt.platform.operation.reported.v1
 ```
 
 `knowledge.analysis.failed.v1`, `knowledge.search_document.indexed.v1` and

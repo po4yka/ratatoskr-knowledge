@@ -108,6 +108,7 @@ ai_archive_object_inbox
 ai_archive_tombstones
 notes_files
 notes_disconnections
+capture_operations
 search_projection_inputs
 search_documents
 embedding_chunks
@@ -266,10 +267,15 @@ ratatoskr_events / ratatoskr_knowledge_ai_archive          evt.ai_archive.>
 ratatoskr_events / ratatoskr_knowledge_repository_requests evt.knowledge.repository_analysis.requested.v1
 ratatoskr_events / ratatoskr_knowledge_notes_files         evt.notes.file.changed.v1
 ratatoskr_events / ratatoskr_knowledge_notes_vaults        evt.notes.vault.>
+ratatoskr_commands / ratatoskr_knowledge_operation_cancels cmd.platform.operation.cancel_requested.v1
 ```
 
+A document event that carries `operation_id` hands the operation of a capture over: Knowledge ends it with
+`platform.operation.reported.v1` when the analysis ends, and a cancel stops it before the next paid call
+([Knowledge ingest](docs/specs/knowledge-ingest.md#the-operation-of-a-capture)).
+
 Each durable is explicit-ack, deliver-all, unlimited redelivery, with an ack wait of 120 seconds
-that Edge fixes (XR-021 S04) and that Knowledge verifies. `RATATOSKR__INGEST__ACK_WAIT_SECONDS` and
+(30 for the cancels) that Edge fixes (XR-021 S04) and that Knowledge verifies. `RATATOSKR__INGEST__ACK_WAIT_SECONDS` and
 `RATATOSKR__CHANNEL_RECAP__ACK_WAIT_SECONDS` exist only to state that value (120 and 30); any other
 value stops startup, because a service that disagrees with its durable never starts consuming. A
 delivery from the wrong producer, without a tenant,
@@ -484,7 +490,7 @@ remains a separate planned change.
 `ratatoskr-workspace` pins this repository as `repos/knowledge` (profiles `core`, `social` and
 `ai-archive`) together with the producers and contracts it consumes, and its harness checks the
 parts of this repository that other services depend on: `deploy/nats/identity.conf` against the
-KNOWLEDGE stanza of Platform's ACL, the seven durables this service verifies against the table Edge
+KNOWLEDGE stanza of Platform's ACL, the eight durables this service verifies against the table Edge
 provisions, and the ports in `deploy/systemd/knowledge.conf.example` against the deployment target.
 The workspace's Telegram library profile starts Knowledge for search and read-state; it needs Docker
 and has not been run for this snapshot. The native cross-service smoke of changeset XR-021 passed for

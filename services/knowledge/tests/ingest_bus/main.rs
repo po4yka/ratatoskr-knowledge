@@ -10,6 +10,7 @@ mod ingest_support;
 mod log_capture;
 
 mod authorized;
+mod capture_operation;
 mod deletion_ack;
 mod fixtures;
 mod harness;

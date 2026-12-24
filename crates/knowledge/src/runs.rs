@@ -424,11 +424,11 @@ impl Database {
     /// Puts a failed run back to `queued` so a later delivery can call the provider again.
     ///
     /// This is the one transition out of `failed`. Only the run driver calls it, and only when the
-    /// last call failed for a cause that a later delivery may not meet again; the attempt rows stay
-    /// as the record of what happened.
+    /// last call failed for a cause that a later delivery may not meet again, or when no call was
+    /// made because the document was refused; the attempt rows stay as the record of what happened.
     pub(crate) async fn reopen_failed_run(&self, run_id: Uuid) -> Result<bool, PersistenceError> {
         let result = sqlx::query(
-            "update knowledge.analysis_runs set state = 'queued', updated_at = now()
+            "update knowledge.analysis_runs set state = 'queued', failure_code = null, updated_at = now()
              where run_id = $1 and state = 'failed'",
         )
         .bind(run_id)
@@ -436,6 +436,26 @@ impl Database {
         .await
         .map_err(PersistenceError::Query)?;
         Ok(result.rows_affected() == 1)
+    }
+
+    /// Fails a run that no provider call was made for, because its document was refused.
+    pub(crate) async fn refuse_run(
+        &self,
+        run_id: Uuid,
+        failure_code: &str,
+    ) -> Result<(), PersistenceError> {
+        sqlx::query(
+            "update knowledge.analysis_runs
+             set state = 'failed', failure_code = $2, updated_at = now()
+             where run_id = $1 and state in ('queued', 'context_prepared')
+               and not exists (select 1 from knowledge.analysis_attempts where run_id = $1)",
+        )
+        .bind(run_id)
+        .bind(failure_code)
+        .execute(self.pool())
+        .await
+        .map_err(PersistenceError::Query)?;
+        Ok(())
     }
 
     /// Returns the existing run for a complete identity or creates it once.

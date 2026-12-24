@@ -95,8 +95,10 @@ read-through boundary for the channel-digest service, not a public analysis API.
 - `DocumentIntake` registers an extracted document under the extractor's context with the
   extractor-owned Document IR blob as provenance, creates the run once and analyses it with the
   article pipeline.
-- `EventOutbox` writes completion facts and the deletion acknowledgement to the transactional outbox
-  (`acknowledge_deletion` queues it, or produces it again when it was published more than the re-arm
+- `CaptureOperations` holds the operations that captures handed over. `DocumentIntake` ends each one with
+  one report, and `cancel` records a cancel, which stops the article pipeline before its next call.
+- `EventOutbox` writes completion facts, operation reports and the deletion acknowledgement to the
+  transactional outbox (`acknowledge_deletion` queues it, or produces it again when it was published more than the re-arm
   window ago); `RepositoryAnalysisConsumer`
   settles a request and queues its terminal fact in the same transaction.
 - `GithubReadmeClient` resolves a GitHub README reference over loopback with a bearer, refuses

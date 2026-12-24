@@ -28,14 +28,17 @@ use tokio_util::sync::CancellationToken;
 use crate::fixtures::{
     ARCHIVE_ANALYSIS, ARTICLE_ANALYSIS, CAPTURED, CONTRACT_CONVERSATION, CONVERSATION_ADDED,
     EVENT_A, EVENT_B, EVENT_C, EVENT_D, HttpStub, OWNER, REPOSITORY_ANALYSIS_ABSENT,
-    REPOSITORY_REQUESTED, SOCIAL_ANALYSIS, envelope, extracted_document, recap_command,
-    repository_request, routed, social_payload,
+    REPOSITORY_REQUESTED, SOCIAL_ANALYSIS, cancel_command, envelope, extracted_document,
+    recap_command, repository_request, routed, social_payload,
 };
 use crate::ingest_support::{TestResult, eventually};
 
 const COMMANDS_STREAM: &str = "ratatoskr_commands";
 const RECAP_DURABLE: &str = "ratatoskr_knowledge_channel_recap";
 const RECAP_SUBJECT: &str = "cmd.knowledge.channel_digest_recap.requested.v1";
+const CANCELS_DURABLE: &str = "ratatoskr_knowledge_operation_cancels";
+const CANCEL_SUBJECT: &str = "cmd.platform.operation.cancel_requested.v1";
+const CAPTURE_OPERATION: &str = "018f0000-0000-7000-8000-00000000ca01";
 const FOREIGN_DURABLE: &str = "ratatoskr_channel_digest_recap_completed";
 const PLACEHOLDER_PREFIX: &str = "UREPLACE_ME_WITH_THE_PUBLIC_NKEY_OF_RATATOSKR_KNOWLEDGE_";
 
@@ -239,6 +242,17 @@ async fn provision(context: &jetstream::Context) -> TestResult {
             ..pull::Config::default()
         })
         .await?;
+    commands
+        .create_consumer(pull::Config {
+            durable_name: Some(CANCELS_DURABLE.to_owned()),
+            filter_subject: CANCEL_SUBJECT.to_owned(),
+            ack_policy: AckPolicy::Explicit,
+            ack_wait: Duration::from_secs(30),
+            deliver_policy: DeliverPolicy::All,
+            max_deliver: -1,
+            ..pull::Config::default()
+        })
+        .await?;
     let events = context
         .create_stream(stream::Config {
             name: EVENTS_STREAM.to_owned(),
@@ -300,13 +314,33 @@ const NOTES_CONNECTION: &str = "018f0000-0000-7000-8000-00000000c001";
 const NOTES_EVENT_FILE: &str = "018f0000-0000-7000-8000-000000000b15";
 const NOTES_EVENT_VAULT: &str = "018f0000-0000-7000-8000-000000000b16";
 
-/// One valid message for each of the seven durables: the recap command and the six ingest
+/// A cancel of an operation of another service, which is recorded and not answered.
+async fn publish_foreign_cancel(fabric: &Authorized) -> TestResult {
+    let command = cancel_command("018f0000-0000-7000-8000-00000000ca09", OWNER)?;
+    fabric.publish(CANCEL_SUBJECT, command).await
+}
+
+/// The extracted document with the operation of its capture.
+fn captured_document() -> Result<serde_json::Value, Box<dyn std::error::Error>> {
+    let mut document = extracted_document()?;
+    if let Some(object) = document.as_object_mut() {
+        object.insert(
+            "operation_id".to_owned(),
+            serde_json::json!(CAPTURE_OPERATION),
+        );
+    }
+    Ok(document)
+}
+
+/// One valid message for each of the eight durables: the recap command, a cancel and the six ingest
 /// families.
 async fn publish_one_valid_message_per_durable(
     fabric: &Authorized,
     recap_command: Vec<u8>,
 ) -> TestResult {
     fabric.publish(RECAP_SUBJECT, recap_command).await?;
+    publish_foreign_cancel(fabric).await?;
+    let document = captured_document()?;
     fabric
         .publish(
             "evt.content.document.extracted.v1",
@@ -315,7 +349,7 @@ async fn publish_one_valid_message_per_durable(
                 "content.document.extracted.v1",
                 "ratatoskr-extractor",
                 Some(OWNER),
-                &extracted_document()?,
+                &document,
             ),
         )
         .await?;
@@ -403,7 +437,10 @@ async fn publish_one_valid_message_per_durable(
 
 /// Every durable fetched exactly one message and holds none open.
 async fn assert_every_durable_consumed_and_acknowledged(fabric: &Authorized) -> TestResult {
-    let mut durables = vec![(COMMANDS_STREAM, RECAP_DURABLE)];
+    let mut durables = vec![
+        (COMMANDS_STREAM, RECAP_DURABLE),
+        (COMMANDS_STREAM, CANCELS_DURABLE),
+    ];
     durables.extend(
         IngestFamily::ALL
             .into_iter()
@@ -469,6 +506,7 @@ async fn every_knowledge_consumer_runs_and_acknowledges_under_the_pinned_identit
         "evt.knowledge.analysis.completed.v1",
         "evt.knowledge.ai_archive_analysis.completed.v1",
         "evt.knowledge.repository_analysis.completed.v1",
+        "evt.platform.operation.reported.v1",
     ] {
         eventually(subject, || async {
             Ok(fabric.messages_on(subject).await? == 1)

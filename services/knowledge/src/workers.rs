@@ -1,5 +1,5 @@
-//! The supervised bus workers: the relay of the outbox, the ingest consumers and the channel recap
-//! consumer, all on one connection (`ratatoskr-service-runtime`).
+//! The supervised bus workers: the relay of the outbox, the ingest consumers, the consumer of
+//! operation cancels and the channel recap consumer, all on one connection (`ratatoskr-service-runtime`).
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -9,11 +9,12 @@ use ratatoskr_knowledge::{
     knowledge_outbox,
 };
 use ratatoskr_service_runtime::{
-    Backoff, DrainError, NatsPublisher, Outbox, Relay, RelaySettings, Supervisor,
+    Backoff, DrainError, NatsPublisher, Outbox, Relay, RelaySettings, Supervisor, connect_when_up,
 };
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
+use crate::cancels::{CancelProcessor, cancel_consumer};
 use crate::channel_recap::{RecapProcessor, recap_consumer};
 use crate::ingest::{FamilyProcessor, IngestContext, IngestFamily, ingest_consumer};
 use crate::provider_runtime::IngestProvider;
@@ -158,8 +159,9 @@ impl BusWorkers {
             let section = &self.config.channel_recap;
             (&section.bus_endpoint, &section.bus_credentials_file)
         };
-        let Some(client) = bus::connect_until(endpoint, credentials.as_deref(), &shutdown).await
-        else {
+        let bus = self.lifecycle.workers().component("bus");
+        let connect = || bus::connect(endpoint, credentials.as_deref());
+        let Some(client) = connect_when_up(&bus, &shutdown, connect).await else {
             return Ok(());
         };
         let mut workers = Supervisor::new(self.lifecycle.workers(), shutdown.clone());
@@ -170,6 +172,11 @@ impl BusWorkers {
             RelaySettings::default(),
         ));
         if let Some(context) = ingest {
+            workers.spawn_consumer(
+                client.clone(),
+                cancel_consumer(),
+                CancelProcessor::new(self.database.clone()),
+            );
             for family in IngestFamily::ALL {
                 workers.spawn_consumer(
                     client.clone(),

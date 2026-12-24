@@ -15,10 +15,10 @@ How Knowledge erases everything that it derived for a tenant, a source or an arc
 - The document of an analysis is a column of `analysis_outputs`, so it goes with that row. This also holds for a
   source whose bytes another service owns, such as a note, a README or an extracted document.
 - It also removes the [user content](user-content.md) and the inbox state: inbox snapshots, heads, archive
-  object payloads, repository requests, tombstones, note guards and outbox rows. A source or archive scope
-  removes only the matching rows, and keeps sibling rows and the receipt that makes its own tombstone
+  object payloads, repository requests, tombstones, note guards, capture operations and outbox rows. A source
+  or archive scope removes only the matching rows, and keeps sibling rows and the receipt that makes its own tombstone
   idempotent.
-- Tags, collections and the [channel recap](channel-digest-recap-analysis.md) state go only with a tenant. The
+- Tags, collections, capture operations and the [channel recap](channel-digest-recap-analysis.md) state go only with a tenant. The
   rows of all five recap tables are counted together as `channel_recap_rows`. The outbox rows of the recap facts
   are counted with the other outbox rows.
 - Other tenants and sibling sources never change.

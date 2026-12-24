@@ -44,6 +44,7 @@ fn extracted_envelope() -> Result<EventEnvelope, Box<dyn std::error::Error>> {
             media_type: MediaType::parse("application/json")?,
             length_bytes: 256,
         },
+        operation_id: None,
         extensions: Extensions::new(),
     };
     Ok(serde_json::from_value(serde_json::json!({

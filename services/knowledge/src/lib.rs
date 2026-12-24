@@ -8,6 +8,7 @@ mod api;
 mod api_analyses;
 mod api_library;
 mod bus;
+mod cancels;
 mod channel_recap;
 mod ingest;
 mod ingest_deletion;
