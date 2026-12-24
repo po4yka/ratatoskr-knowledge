@@ -44,8 +44,11 @@ pub enum ContextError {
     /// The finite budget cannot hold required document identity fields.
     #[error("the context character budget is too small")]
     BudgetTooSmall,
-    /// No block of the document fits the budget, or the document has none. An analysis has to cite a
-    /// block of its context, so no answer of a provider could be valid.
+    /// The document has no block, so there is nothing to analyse.
+    #[error("the document has no content")]
+    Empty,
+    /// No block of the document fits the budget. An analysis has to cite a block of its context, so
+    /// no answer of a provider could be valid.
     #[error("no block of the document fits the context character budget")]
     NoBlockFits,
     /// The document has more blocks than the shared index type can address.
@@ -82,6 +85,9 @@ pub fn prepare_context(
     document: &Document,
     character_budget: usize,
 ) -> Result<PreparedContext, ContextError> {
+    if document.blocks.is_empty() {
+        return Err(ContextError::Empty);
+    }
     let title = serde_json::to_string(&document.title).map_err(|_| ContextError::Encode)?;
     let language = serde_json::to_string(
         &document

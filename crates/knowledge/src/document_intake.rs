@@ -7,10 +7,11 @@ use ratatoskr_identifiers::{DocumentId, TenantRef};
 
 use crate::nul_text::clean_strings;
 use crate::{
-    AnalysisIdentity, ArticlePipeline, ArticleValidationError, BlobStore, CaptureEnd,
-    CaptureOperation, CaptureOperations, ContextError, Database, EventOutboxError, LlmProvider,
-    PersistenceError, PipelineError, ProviderError, ReportCause, SourceReference,
-    build_generation_request, prepare_context,
+    AnalysisFailure, AnalysisIdentity, ArticlePipeline, ArticleValidationError, BlobError,
+    BlobStore, CaptureEnd, CaptureOperation, CaptureOperations, ContextError, Database,
+    EventOutboxError, GenerationRequest, LlmProvider, PersistenceError, PipelineError,
+    PreparedContext, ProviderError, ReportCause, SourceReference, build_generation_request,
+    prepare_context,
 };
 
 const PRODUCER: &str = "ratatoskr-extractor";
@@ -86,6 +87,25 @@ impl DocumentIntakeError {
     #[must_use]
     pub const fn needs_operator(&self) -> bool {
         matches!(self, Self::Analysis(error) if error.needs_operator())
+    }
+
+    /// The cause of a permanent failure, for the run and for the owner of the capture.
+    const fn failure(&self) -> AnalysisFailure {
+        match self {
+            Self::Context(ContextError::Empty) => AnalysisFailure::DocumentEmpty,
+            Self::Context(
+                ContextError::BudgetTooSmall
+                | ContextError::NoBlockFits
+                | ContextError::TooManyBlocks,
+            ) => AnalysisFailure::DocumentTooLarge,
+            Self::Analysis(PipelineError::Provider(ProviderError::Permanent)) => {
+                AnalysisFailure::ProviderRefused
+            }
+            Self::Analysis(PipelineError::Invalid | PipelineError::Blob(BlobError::TooLarge)) => {
+                AnalysisFailure::AnswerInvalid
+            }
+            _ => AnalysisFailure::Other,
+        }
     }
 
     /// Whether the analysis waits for something without a near end: an operator or the next window
@@ -190,7 +210,7 @@ impl<'a> DocumentIntake<'a> {
                 return Ok(DocumentIntakeOutcome::Cancelled);
             }
             Err(error) if error.is_deferred() => CaptureEnd::Deferred,
-            Err(error) if error.is_permanent() => CaptureEnd::Failed,
+            Err(error) if error.is_permanent() => CaptureEnd::Failed(error.failure()),
             Err(_) => return outcome,
         };
         operations.report(operation, end, &cause).await?;
@@ -252,11 +272,18 @@ impl<'a> DocumentIntake<'a> {
         .fetch_one(self.database.pool())
         .await
         .map_err(PersistenceError::Query)?;
-        let mut document = without_nul_text(&payload.document)?;
-        document.document_id =
-            DocumentId::parse(&stored_document_id).map_err(|_| PersistenceError::InvalidSource)?;
-        let context = prepare_context(&document, self.context_characters)?;
-        let request = build_generation_request(&context)?;
+        let (document, context, request) =
+            match self.prepare(&payload.document, &stored_document_id) {
+                Ok(prepared) => prepared,
+                Err(error) => {
+                    if error.is_permanent() {
+                        self.database
+                            .refuse_run(run.id, error.failure().code())
+                            .await?;
+                    }
+                    return Err(error);
+                }
+            };
         match ArticlePipeline::new(self.database, provider, blobs, self.provider_timeout)
             .for_operation(operation)
             .execute(run.id, request, &context, &document)
@@ -266,6 +293,20 @@ impl<'a> DocumentIntake<'a> {
             Err(PipelineError::Cancelled) => Ok(DocumentIntakeOutcome::Cancelled),
             Err(error) => Err(error.into()),
         }
+    }
+
+    /// The document as it is stored, with the context and the request for the provider.
+    fn prepare(
+        &self,
+        document: &Document,
+        stored_document_id: &str,
+    ) -> Result<(Document, PreparedContext, GenerationRequest), DocumentIntakeError> {
+        let mut document = without_nul_text(document)?;
+        document.document_id =
+            DocumentId::parse(stored_document_id).map_err(|_| PersistenceError::InvalidSource)?;
+        let context = prepare_context(&document, self.context_characters)?;
+        let request = build_generation_request(&context)?;
+        Ok((document, context, request))
     }
 }
 

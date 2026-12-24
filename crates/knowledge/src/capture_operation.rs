@@ -65,13 +65,53 @@ impl ReportCause {
     }
 }
 
+/// Why the analysis of a document will not come, as far as a person can tell the causes apart.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AnalysisFailure {
+    /// The document has no content.
+    DocumentEmpty,
+    /// The document does not fit the configured size of the context.
+    DocumentTooLarge,
+    /// The provider refused the content of the document.
+    ProviderRefused,
+    /// The answers of the provider were not usable.
+    AnswerInvalid,
+    /// Any other cause.
+    Other,
+}
+
+impl AnalysisFailure {
+    /// The code of the run, and of the warning after `knowledge.analysis.`.
+    pub(crate) const fn code(self) -> &'static str {
+        match self {
+            Self::DocumentEmpty => "document_empty",
+            Self::DocumentTooLarge => "document_too_large",
+            Self::ProviderRefused => "provider_refused",
+            Self::AnswerInvalid => "answer_invalid",
+            Self::Other => "failed",
+        }
+    }
+
+    const fn message(self) -> &'static str {
+        match self {
+            Self::DocumentEmpty => "The document is stored, but it has no content to analyse.",
+            Self::DocumentTooLarge => "The document is stored, but it is too large to analyse.",
+            Self::ProviderRefused => "The document is stored, but the AI provider refused it.",
+            Self::AnswerInvalid => {
+                "The document is stored, but the AI provider gave no usable answer."
+            }
+            Self::Other => "The document is stored, but it could not be analysed.",
+        }
+    }
+}
+
 /// How the analysis of a capture ended for its operation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CaptureEnd {
     /// The document has an accepted analysis.
     Analysed,
     /// The analysis failed for good; the document stays.
-    Failed,
+    Failed(AnalysisFailure),
     /// The analysis waits for a budget or an operator, which has no near end. It still comes.
     Deferred,
     /// The user cancelled the operation.
@@ -82,7 +122,7 @@ impl CaptureEnd {
     const fn status(self) -> &'static str {
         match self {
             Self::Analysed => "succeeded",
-            Self::Failed | Self::Deferred => "partially_succeeded",
+            Self::Failed(_) | Self::Deferred => "partially_succeeded",
             Self::Cancelled => "cancelled",
         }
     }
@@ -90,9 +130,9 @@ impl CaptureEnd {
     fn warnings(self) -> serde_json::Value {
         match self {
             Self::Analysed | Self::Cancelled => serde_json::json!([]),
-            Self::Failed => serde_json::json!([{
-                "code": "knowledge.analysis.failed",
-                "message": "The document is stored, but it could not be analysed."
+            Self::Failed(failure) => serde_json::json!([{
+                "code": format!("knowledge.analysis.{}", failure.code()),
+                "message": failure.message()
             }]),
             Self::Deferred => serde_json::json!([{
                 "code": "knowledge.analysis.deferred",

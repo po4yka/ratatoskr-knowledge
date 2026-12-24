@@ -46,8 +46,11 @@ create table if not exists knowledge.analysis_runs (
     context_builder_version text not null,
     model_policy text not null,
     state text not null default 'queued',
+    -- Why the document was refused before any provider call.
+    failure_code text,
     created_at timestamptz not null default now(),
     updated_at timestamptz not null default now(),
+    constraint analysis_runs_failure_check check (failure_code is null or state = 'failed'),
     constraint analysis_runs_state_check check (state in (
         'queued',
         'context_prepared',

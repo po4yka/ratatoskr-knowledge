@@ -83,7 +83,9 @@ pub use budget::{
     BudgetCeiling, BudgetError, BudgetLedger, BudgetLimits, BudgetMeasure, BudgetPurpose,
     BudgetWindow, TokenPrices,
 };
-pub use capture_operation::{CaptureEnd, CaptureOperation, CaptureOperations, ReportCause};
+pub use capture_operation::{
+    AnalysisFailure, CaptureEnd, CaptureOperation, CaptureOperations, ReportCause,
+};
 pub use channel_digest_recap::{
     DigestManifestAttemptError, DigestManifestAttemptOutcome, DigestManifestError,
     DigestManifestRequest, DigestSourceClient, DigestSourceClientError, DigestSourceClientSettings,

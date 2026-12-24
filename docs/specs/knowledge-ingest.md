@@ -46,10 +46,19 @@ Tests: `services/knowledge/tests/ingest_bus/authorized.rs`.
 | What happened | Status | Result or warning |
 |---|---|---|
 | The analysis is accepted, also when it existed before | `succeeded` | `knowledge.analysis`, `analysis:<uuid>` |
-| The analysis failed for good | `partially_succeeded` | warning `knowledge.analysis.failed` |
+| The analysis will not come | `partially_succeeded` | one warning of the next table |
 | The analysis waits for a spend budget or an operator | `partially_succeeded` | warning `knowledge.analysis.deferred` |
 | The operation was cancelled | `cancelled` | none |
 
+| Warning | Cause |
+|---|---|
+| `knowledge.analysis.document_empty` | the document has no block |
+| `knowledge.analysis.document_too_large` | no block fits the context limit |
+| `knowledge.analysis.provider_refused` | the provider refused the call for good |
+| `knowledge.analysis.answer_invalid` | the answer was invalid after its repair, or too large |
+| `knowledge.analysis.failed` | any other permanent failure |
+
+- `knowledge.analysis.deferred` is the only code that promises a later analysis.
 - The id in `analysis:<uuid>` is the one that search returns and the [analysis read](analysis-read.md) takes.
 - A deferred analysis still comes: the delivery is redelivered as before, and its end is not reported again. The
   user gets one `analysis_ready` notification instead, with the operation and the analysis.
