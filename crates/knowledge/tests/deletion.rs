@@ -689,8 +689,8 @@ async fn deleting_a_tenant_leaves_the_survivor_and_ledger_intact()
         sqlx::query(
             "insert into knowledge.provider_usage (
                  usage_id, provider, model, input_tokens, output_tokens,
-                 estimated_cost_micro_usd
-             ) values ($1, $2, 'shared_model', $3, 10, 7)",
+                 estimated_cost_micro_usd, purpose
+             ) values ($1, $2, 'shared_model', $3, 10, 7, 'inference')",
         )
         .bind(usage_id)
         .bind(provider)

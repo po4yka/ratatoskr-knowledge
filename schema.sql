@@ -165,12 +165,14 @@ create index if not exists deletion_records_tenant_idx
 
 create table if not exists knowledge.provider_usage (
     usage_id uuid primary key,
+    purpose text not null,
     provider text not null,
     model text not null,
     input_tokens bigint not null,
     output_tokens bigint not null,
     estimated_cost_micro_usd bigint not null,
     recorded_at timestamptz not null default now(),
+    constraint provider_usage_purpose_check check (purpose in ('inference', 'embeddings')),
     constraint provider_usage_tokens_check check (
         input_tokens >= 0 and output_tokens >= 0
     ),
@@ -180,7 +182,7 @@ create table if not exists knowledge.provider_usage (
 );
 
 create index if not exists provider_usage_window_idx
-    on knowledge.provider_usage (provider, recorded_at);
+    on knowledge.provider_usage (purpose, provider, recorded_at);
 
 create table if not exists knowledge.analysis_outputs (
     output_id uuid primary key,

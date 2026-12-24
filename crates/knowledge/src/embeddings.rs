@@ -192,8 +192,8 @@ const CHARACTERS_PER_TOKEN: usize = 4;
 /// Composition mirrors [`crate::ControlledProvider`]: admission is spaced by
 /// the limiter; spend is refused before the call using a conservative
 /// characters-per-token projection with zero output tokens; actual usage is
-/// recorded after each successful response keyed by the inner identity's
-/// provider string. A failed usage record never discards a valid response;
+/// recorded after each successful response keyed by the embeddings purpose and
+/// the inner identity's provider string. A failed usage record never discards a valid response;
 /// it is logged with bounded fields only.
 #[derive(Debug)]
 pub struct ControlledEmbeddings<P> {
@@ -217,7 +217,7 @@ impl<P> ControlledEmbeddings<P> {
         Self {
             inner,
             limiter,
-            ledger,
+            ledger: ledger.for_embeddings(),
             limits,
             prices,
         }

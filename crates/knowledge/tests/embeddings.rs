@@ -316,11 +316,59 @@ fn adapter_settings(
     }
 }
 
+/// `openrouter` can serve inference and embeddings, and each has its own ceilings.
+#[tokio::test]
+async fn inference_does_not_spend_the_embeddings_budget() -> Result<(), Box<dyn std::error::Error>>
+{
+    let database = ratatoskr_knowledge::test_support::TestDatabase::create().await?;
+    BudgetLedger::new(database.database.pool().clone())
+        .record_usage(
+            "openrouter",
+            "openai/gpt-oss-20b",
+            ProviderUsage {
+                input_tokens: 90,
+                output_tokens: 10,
+            },
+            0,
+        )
+        .await?;
+    let transport = replies(&[(
+        200,
+        r#"{"data":[{"index":0,"embedding":[1.0,0.0,0.0,0.0]}],"usage":{"prompt_tokens":2}}"#,
+    )])
+    .await?;
+    let provider = ControlledEmbeddings::new(
+        HttpEmbeddings::new(adapter_settings(
+            EmbeddingsBackend::OpenRouter,
+            MODEL,
+            &transport,
+        ))?,
+        Arc::new(RateLimiter::new(Duration::ZERO)),
+        BudgetLedger::new(database.database.pool().clone()),
+        BudgetLimits {
+            daily_tokens: 100,
+            monthly_tokens: 100,
+            daily_cost_micro_usd: u64::MAX,
+            monthly_cost_micro_usd: u64::MAX,
+        },
+        TokenPrices {
+            input_micro_usd_per_mtoken: 0,
+            output_micro_usd_per_mtoken: 0,
+        },
+    );
+
+    let response = provider.embed(vec!["chunk".to_owned()]).await?;
+
+    assert_eq!(response.input_tokens, 2);
+    database.cleanup().await?;
+    Ok(())
+}
+
 #[tokio::test]
 async fn controlled_embeddings_refuses_exhausted_budget() -> Result<(), Box<dyn std::error::Error>>
 {
     let database = ratatoskr_knowledge::test_support::TestDatabase::create().await?;
-    let ledger = BudgetLedger::new(database.database.pool().clone());
+    let ledger = BudgetLedger::new(database.database.pool().clone()).for_embeddings();
     // The wrapper keys spend windows on the inner identity's provider string,
     // and the scripted fake reports "scripted_fake".
     ledger
