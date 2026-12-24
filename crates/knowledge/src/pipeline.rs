@@ -5,10 +5,7 @@ use uuid::Uuid;
 use crate::analyzed_document::AnalyzedDocument;
 use crate::blob_registry::lock_and_verify;
 use crate::run_driver::{DriveFailure, Rejected, RunDriver};
-use crate::search::{
-    SearchDocumentProjection, extract_search_text, record_search_document,
-    record_search_projection_input,
-};
+use crate::search::{SearchDocumentProjection, extract_search_text, show_output};
 use crate::{
     ArticleAnalysis, ArticleValidationError, BlobError, BlobStore, CaptureOperation, Database,
     GenerationRequest, LlmProvider, PersistenceError, PreparedContext, ProviderError,
@@ -215,10 +212,7 @@ impl<'a, P: LlmProvider> ArticlePipeline<'a, P> {
             lead: extracted.lead,
             body: extracted.body,
         };
-        record_search_projection_input(&mut *transaction, &projection)
-            .await
-            .map_err(PersistenceError::Query)?;
-        record_search_document(&mut *transaction, &projection)
+        show_output(&mut transaction, &projection)
             .await
             .map_err(PersistenceError::Query)?;
         transaction

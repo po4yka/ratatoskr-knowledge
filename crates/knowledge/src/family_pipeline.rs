@@ -10,8 +10,8 @@ use ratatoskr_github_contracts::{
     ReadmeRevision, RepositoryAnalysisCompleted, RepositoryAnalysisRequested,
 };
 use ratatoskr_identifiers::{
-    BlobRef, ContentDigest, DigestAlgorithm, DigestHex, DocumentId, EntityRef, Extensions,
-    TenantRef, WireTimestamp,
+    BlobRef, ContentDigest, DigestAlgorithm, DocumentId, EntityRef, Extensions, TenantRef,
+    WireTimestamp,
 };
 use ratatoskr_social_contracts::SocialSourceSnapshot;
 use sha2::{Digest as _, Sha256};
@@ -20,11 +20,9 @@ use uuid::Uuid;
 use crate::analyzed_document::AnalyzedDocument;
 use crate::blob_registry::lock_and_verify;
 use crate::nul_text::without_nul;
+use crate::repository_analysis::repository_digest;
 use crate::run_driver::{DriveFailure, Rejected, RunDriver};
-use crate::search::{
-    SearchDocumentProjection, record_search_document, record_search_projection_input,
-    retire_superseded_projections,
-};
+use crate::search::{SearchDocumentProjection, show_output};
 use crate::{
     AnalysisIdentity, BlobError, BlobStore, Database, EventCause, EventOutboxError,
     FamilyValidationError, GenerationRequest, LlmProvider, NoteAnalysis, NoteRevision,
@@ -685,7 +683,7 @@ impl<'a, P: LlmProvider> FamilyPipeline<'a, P> {
         };
         let fields = &fields;
         let document = &serde_json::to_value(document)?;
-        Ok(driver
+        let value = driver
             .drive(
                 run_id,
                 request,
@@ -700,7 +698,39 @@ impl<'a, P: LlmProvider> FamilyPipeline<'a, P> {
                 },
                 |value, raw| self.persist(run_id, value, raw, fields, document),
             )
-            .await?)
+            .await?;
+        self.show_again(run_id, fields).await?;
+        Ok(value)
+    }
+
+    /// Shows the stored output of a source that has an earlier content again. Its run is finished,
+    /// so nothing else would replace the entry of the content between.
+    async fn show_again(
+        &self,
+        run_id: Uuid,
+        fields: &SearchFields,
+    ) -> Result<(), PersistenceError> {
+        let mut tx = self
+            .database
+            .pool()
+            .begin()
+            .await
+            .map_err(PersistenceError::Query)?;
+        let hidden: Option<Uuid> = sqlx::query_scalar(
+            "select o.output_id from knowledge.analysis_outputs o
+             join knowledge.analysis_runs r on r.run_id = o.run_id
+             where o.run_id = $1 and o.accepted and not exists (
+                 select 1 from knowledge.search_documents d where d.source_ref_id = r.source_ref_id)
+             order by o.output_id desc limit 1",
+        )
+        .bind(run_id)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(PersistenceError::Query)?;
+        if let Some(output_id) = hidden {
+            project(&mut tx, run_id, output_id, fields).await?;
+        }
+        tx.commit().await.map_err(PersistenceError::Query)
     }
 
     async fn persist(
@@ -727,33 +757,43 @@ impl<'a, P: LlmProvider> FamilyPipeline<'a, P> {
         if changed.rows_affected() != 1 {
             return Err(DriveFailure::Conflict);
         }
-        let (source_ref_id, tenant_ref, owner_context, document_id): (Uuid, String, String, String) = sqlx::query_as(
-            "select s.source_ref_id, s.tenant_ref, s.owner_context, s.source_document_id from knowledge.analysis_runs r join knowledge.source_refs s on s.source_ref_id = r.source_ref_id where r.run_id = $1",
-        ).bind(run_id).fetch_one(&mut *tx).await.map_err(PersistenceError::Query)?;
-        let document_id =
-            Uuid::parse_str(&document_id).map_err(|_| PersistenceError::InvalidSource)?;
-        let projection = SearchDocumentProjection {
-            source_ref_id,
-            latest_output_id: output_id,
-            tenant_ref,
-            owner_context,
-            document_id,
-            title: fields.title.clone(),
-            lead: fields.lead.clone(),
-            body: fields.body.clone(),
-        };
-        record_search_projection_input(&mut *tx, &projection)
-            .await
-            .map_err(PersistenceError::Query)?;
-        record_search_document(&mut *tx, &projection)
-            .await
-            .map_err(PersistenceError::Query)?;
-        retire_superseded_projections(&mut tx, source_ref_id)
-            .await
-            .map_err(PersistenceError::Query)?;
+        project(&mut tx, run_id, output_id, fields).await?;
         tx.commit().await.map_err(PersistenceError::Query)?;
         Ok(())
     }
+}
+
+/// Makes one accepted output the search entry of its source.
+async fn project(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    run_id: Uuid,
+    output_id: Uuid,
+    fields: &SearchFields,
+) -> Result<(), PersistenceError> {
+    let (source_ref_id, tenant_ref, owner_context, document_id): (Uuid, String, String, String) =
+        sqlx::query_as(
+            "select s.source_ref_id, s.tenant_ref, s.owner_context, s.source_document_id
+             from knowledge.analysis_runs r
+             join knowledge.source_refs s on s.source_ref_id = r.source_ref_id
+             where r.run_id = $1",
+        )
+        .bind(run_id)
+        .fetch_one(&mut **tx)
+        .await
+        .map_err(PersistenceError::Query)?;
+    let projection = SearchDocumentProjection {
+        source_ref_id,
+        latest_output_id: output_id,
+        tenant_ref,
+        owner_context,
+        document_id: Uuid::parse_str(&document_id).map_err(|_| PersistenceError::InvalidSource)?,
+        title: fields.title.clone(),
+        lead: fields.lead.clone(),
+        body: fields.body.clone(),
+    };
+    show_output(tx, &projection)
+        .await
+        .map_err(PersistenceError::Query)
 }
 
 #[derive(Debug)]
@@ -761,20 +801,6 @@ struct SearchFields {
     title: String,
     lead: String,
     body: String,
-}
-
-fn repository_digest(
-    request: &RepositoryAnalysisRequested,
-) -> Result<ContentDigest, FamilyPipelineError> {
-    let bytes = serde_json::to_vec(&(
-        request.source_revision.clone(),
-        request.repository_attributes.clone(),
-    ))?;
-    let hex = hex::encode(Sha256::digest(bytes));
-    Ok(ContentDigest {
-        algorithm: DigestAlgorithm::Sha256,
-        hex: DigestHex::parse(&hex).map_err(|_| FamilyPipelineError::Source)?,
-    })
 }
 
 fn verify_readme(reference: &BlobRef, bytes: &[u8]) -> Result<(), RepositoryReadmeError> {

@@ -208,6 +208,11 @@ create table if not exists knowledge.repository_analysis_requests (
     github_repository_numeric_id bigint not null,
     source_revision jsonb not null,
     repository_attributes jsonb not null,
+    -- The digest of the source revision that the request makes.
+    content_digest_hex text not null,
+    -- The time in the request id, which the Catalog creates with the revision, or else the first
+    -- admission. It orders the revisions of one repository.
+    requested_at timestamptz not null,
     requested_contract text not null,
     idempotency_digest_hex text not null unique,
     cause_event_id uuid not null,
@@ -221,6 +226,8 @@ create table if not exists knowledge.repository_analysis_requests (
     constraint repository_analysis_numeric_id_check check (github_repository_numeric_id > 0),
     constraint repository_analysis_idempotency_digest_check
         check (idempotency_digest_hex ~ '^[0-9a-f]{64}$'),
+    constraint repository_analysis_content_digest_check
+        check (content_digest_hex ~ '^[0-9a-f]{64}$'),
     constraint repository_analysis_state_check
         check (state in ('pending', 'completed', 'failed')),
     constraint repository_analysis_terminal_check check (

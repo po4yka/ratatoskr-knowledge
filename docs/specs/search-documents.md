@@ -11,7 +11,9 @@ entries of one tenant.
 - A newer accepted output replaces the text and the output reference. An older output never replaces a newer
   one.
 - A social, archive or note source is searchable as its current revision only
-  ([knowledge ingest](knowledge-ingest.md)). A document and a repository keep one entry for each revision.
+  ([knowledge ingest](knowledge-ingest.md)), and so is a [repository](repository-analysis.md). When the current revision
+  is stored, the entries of the others leave in the same transaction, and their analyses stay readable by id.
+- When a source has an earlier content again, the stored analysis of that content is shown without a model call.
 - The entry of an article has the document title, or else its first heading, as title, the first paragraph as
   lead, and every other block as body. A list item is one line, indented by two spaces for each level. A table
   row is one line with ` | ` between its cells, the header first. The language of a code block is not searched.
@@ -58,8 +60,8 @@ shows an entry of another tenant.
   where the read state applies, in the text leg and in the vector leg, before each leg takes its candidates. An old
   analysis with the tag is therefore found behind any number of better matches without it.
 - An unknown tag and the tag of another tenant give an empty page, not an error.
-- The tag stays on the analysis that got it. When the source gets a newer analysis, the entry shows that one, which
-  has no tag until the user gives it one.
+- When the source gets a newer analysis, the entry shows that one, and the tag
+  [follows](user-content.md#a-newer-analysis-of-the-same-source).
 
 ## Endpoint
 

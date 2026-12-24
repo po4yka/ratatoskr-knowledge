@@ -27,8 +27,13 @@ answers with exactly one terminal fact. The Catalog and GitHub services see the 
 - Output that breaks the schema or cites absent evidence is recorded as an invalid attempt. No analysis is
   stored for it.
 - An accepted analysis is stored with its source provenance and creates a search entry with a stable source
-  and revision identity, which only the owning tenant sees. Each revision has its own entry, so a replay or an
-  older revision never replaces a newer one.
+  and revision identity, which only the owning tenant sees.
+- Search shows a repository once. One tenant and one repository id are one source, with a README and without one. The
+  shown revision is the one of the newest request that has an accepted analysis. A newer request that failed or still
+  waits takes nothing away.
+- The newest request is the one with the latest time in its request id, which the Catalog creates together with the
+  revision and can send later. A request id without a time counts from its first admission. A redelivery or a late
+  end of an older request therefore never makes it the shown one.
 
 ## Spend
 

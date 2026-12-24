@@ -22,6 +22,22 @@ Edge calls these operations for the signed-in owner.
   a list then counts the positions again, and the next change of the collection stores them. Changes of one collection
   run one after the other.
 
+## A newer analysis of the same source
+
+- A tag, the favorite and a place in a collection belong to the source. When [search](search-documents.md) starts to show
+  another analysis of the source, they move to it from all other analyses of the source, in the same transaction.
+- The place in the collection keeps its position. What the shown analysis has already, it has once and in its own place.
+  Of several older places in one collection, the first one stays. A move can give an analysis more than 100 tags.
+- The read state does not move, because the new content is unread. A highlight does not move, because it names the text
+  of one document. Feedback stays with the analysis that it judges.
+- An older revision that finishes late is not shown, so nothing moves to it. A request without an accepted analysis
+  moves nothing.
+- A page that is captured again with another content is another document with its own entry. Nothing follows there.
+- A change that names an older analysis is kept on that analysis, and moves with the next analysis of the source.
+- An item that names a source revision stays on that revision.
+
+Test: `crates/knowledge/tests/library_follows_source.rs`.
+
 ## Routes
 
 `POST /internal/user-content/command` takes a JSON object with `operation`, `tenant` and these fields. The answer is
@@ -56,8 +72,7 @@ collections. An unknown parameter is refused.
 | `collections` | `collection_id`, `name`, `item_count`, `updated_at` (a time as below) | the last changed first |
 | `collection`, also with `collection_id` | `position`, `target`, `analysis_id`, `document_id`, `title`, `read_state` | by position |
 
-- `item_count` of a tag is the number of analyses that a [search with the tag](search-documents.md) can return. An older
-  analysis of a source that has a newer one is not counted.
+- `item_count` of a tag is the number of analyses that a [search with the tag](search-documents.md) can return.
 - A time is an instant in UTC in the form of the contracts, without a zero at the end of the fraction, such as
   `2026-12-24T10:00:00.12Z`.
 - `title` can be null. `analysis_id` and `read_state` are null for an item that names a source revision.

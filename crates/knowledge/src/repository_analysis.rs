@@ -4,7 +4,8 @@ use ratatoskr_github_contracts::{
     AnalysisFailureCode, RepositoryAnalysisCompleted, RepositoryAnalysisFailed,
     RepositoryAnalysisRequested,
 };
-use ratatoskr_identifiers::{EntityRef, Extensions};
+use ratatoskr_identifiers::{ContentDigest, DigestAlgorithm, DigestHex, EntityRef, Extensions};
+use sha2::{Digest as _, Sha256};
 
 use crate::{
     Database, EventCause, EventOutbox, EventOutboxError, OutboxFact, OutboxSubject,
@@ -104,8 +105,9 @@ impl<'a> RepositoryAnalysisConsumer<'a> {
             "insert into knowledge.repository_analysis_requests (
                 request_id, tenant_ref, repository_id, github_repository_numeric_id,
                 source_revision, repository_attributes, requested_contract, idempotency_digest_hex,
-                cause_event_id, cause_correlation_id
-             ) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+                cause_event_id, cause_correlation_id, content_digest_hex, requested_at
+             ) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11,
+                       coalesce(to_timestamp($12::bigint / 1000.0), now()))
              on conflict (idempotency_digest_hex) do nothing
              returning request_id",
         )
@@ -119,6 +121,8 @@ impl<'a> RepositoryAnalysisConsumer<'a> {
         .bind(request.idempotency_key.hex.as_str())
         .bind(cause.event_id)
         .bind(cause.correlation_id.to_wire())
+        .bind(repository_digest(request)?.hex.as_str())
+        .bind(created_at_ms(request_id))
         .fetch_optional(self.database.pool())
         .await
         .map_err(PersistenceError::Query)?;
@@ -341,4 +345,26 @@ struct Terminal<'a> {
     subject: OutboxSubject,
     dedupe_suffix: &'static str,
     payload: serde_json::Value,
+}
+
+/// The Unix time in milliseconds that an identity of a time-ordered version carries.
+fn created_at_ms(request_id: uuid::Uuid) -> Option<i64> {
+    let (seconds, nanos) = request_id.get_timestamp()?.to_unix();
+    i64::try_from(seconds)
+        .ok()?
+        .checked_mul(1000)?
+        .checked_add(i64::from(nanos / 1_000_000))
+}
+
+/// The content digest of the source revision that a request makes.
+pub(crate) fn repository_digest(
+    request: &RepositoryAnalysisRequested,
+) -> Result<ContentDigest, RepositoryAnalysisError> {
+    let bytes = serde_json::to_vec(&(&request.source_revision, &request.repository_attributes))
+        .map_err(RepositoryAnalysisError::Encode)?;
+    let hex = hex::encode(Sha256::digest(bytes));
+    Ok(ContentDigest {
+        algorithm: DigestAlgorithm::Sha256,
+        hex: DigestHex::parse(&hex).map_err(|_| PersistenceError::InvalidSource)?,
+    })
 }

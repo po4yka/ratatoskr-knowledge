@@ -83,8 +83,8 @@ Tests: `services/knowledge/tests/ingest_bus/capture_operation.rs`.
   a greater event id. It is then `AcceptedCurrent` and is analysed. An equal digest is not analysed again.
 - A strictly older delivery, or an equal one with a smaller event id, is `AcceptedHistorical` and leaves the
   head unchanged. A repeated event is a duplicate.
-- A source is searchable as its head only. The analysis of the head removes the search entries and projection
-  inputs of older revisions in the same transaction. A revision that is stored after the head moved does not
+- A source is searchable as its head only: the content digest and the archive of the head delivery. The analysis of the
+  head removes the search entries and projection inputs of the other revisions in the same transaction. A revision that is stored after the head moved does not
   become searchable. The analyses of older revisions stay.
 - After a deletion, an archive can announce a conversation again without the deleted part and with its
   original `imported_at`. The conversation is then searchable and the deleted part is not.

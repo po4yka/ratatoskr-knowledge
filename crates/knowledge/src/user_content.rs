@@ -1,6 +1,9 @@
 //! Tenant-scoped user-authored organisation and interpretation state.
 
+mod follow;
 mod library;
+
+pub(crate) use follow::follow_source;
 
 pub use library::{
     AnalysisTag, CollectionEntry, CollectionPage, CollectionSummary, TagSummary, UserContentList,
