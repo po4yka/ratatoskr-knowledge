@@ -187,9 +187,11 @@ create table if not exists knowledge.analysis_outputs (
     run_id uuid not null references knowledge.analysis_runs(run_id),
     result jsonb not null,
     raw_response jsonb not null,
+    document jsonb not null,
     accepted boolean not null default true,
     created_at timestamptz not null default now(),
-    constraint analysis_outputs_result_object_check check (jsonb_typeof(result) = 'object')
+    constraint analysis_outputs_result_object_check check (jsonb_typeof(result) = 'object'),
+    constraint analysis_outputs_document_object_check check (jsonb_typeof(document) = 'object')
 );
 
 create table if not exists knowledge.repository_analysis_requests (

@@ -18,6 +18,7 @@ use ratatoskr_knowledge::{
 };
 
 use crate::admin::no_store;
+use crate::api_analyses::{analysis, analysis_document};
 use crate::{HybridSearchRetriever, Metrics};
 
 const CHANNEL_DIGEST_RESULT_RESPONSE_BYTES: usize = 65_536;
@@ -27,8 +28,8 @@ pub const CHANNEL_DIGEST_RESULT_ROUTE: &str = "/internal/channel-digest-results/
 
 /// Shared state behind every API route.
 #[derive(Debug, Clone)]
-struct ApiState {
-    database: Database,
+pub(crate) struct ApiState {
+    pub(crate) database: Database,
     metrics: Arc<Metrics>,
     retriever: Option<Arc<HybridSearchRetriever>>,
     result_reader_secret: Option<ResultReaderSecret>,
@@ -54,6 +55,11 @@ pub fn api_router(
     let router = Router::new()
         .route("/v1/capabilities", get(capabilities))
         .route("/internal/search", get(search))
+        .route("/internal/analyses/{analysis_id}", get(analysis))
+        .route(
+            "/internal/analyses/{analysis_id}/document",
+            get(analysis_document),
+        )
         .route("/internal/user-content/command", post(user_content_command))
         .route("/internal/user-content/collection", get(collection_items));
     let router = if state.result_reader_secret.is_some() {
@@ -452,7 +458,7 @@ async fn collection_items(
     }
 }
 
-fn bad_request(code: &'static str) -> Response {
+pub(crate) fn bad_request(code: &'static str) -> Response {
     json_response(
         StatusCode::BAD_REQUEST,
         &serde_json::json!({ "error": code }),
@@ -466,7 +472,7 @@ fn search_failed() -> Response {
     )
 }
 
-fn json_response(status: StatusCode, value: &serde_json::Value) -> Response {
+pub(crate) fn json_response(status: StatusCode, value: &serde_json::Value) -> Response {
     (
         status,
         [(

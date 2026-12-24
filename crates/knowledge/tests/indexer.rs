@@ -106,8 +106,8 @@ async fn seed_source(
     .await?;
     let output_id = uuid::Uuid::now_v7();
     sqlx::query(
-        "insert into knowledge.analysis_outputs (output_id, run_id, result, raw_response)
-         values ($1, $2, '{}', '{}')",
+        "insert into knowledge.analysis_outputs (output_id, run_id, result, raw_response, document)
+         values ($1, $2, '{}', '{}', '{}')",
     )
     .bind(output_id)
     .bind(run_id)
@@ -619,8 +619,8 @@ async fn seed_tenant_source(
     .await?;
     let output_id = uuid::Uuid::now_v7();
     sqlx::query(
-        "insert into knowledge.analysis_outputs (output_id, run_id, result, raw_response)
-         values ($1, $2, '{}', '{}')",
+        "insert into knowledge.analysis_outputs (output_id, run_id, result, raw_response, document)
+         values ($1, $2, '{}', '{}', '{}')",
     )
     .bind(output_id)
     .bind(run_id)
