@@ -40,6 +40,8 @@ Edge calls these operations for the signed-in owner.
 | `add_collection_item` | `collection_id`, `target`, `position` (optional) | `{item: {position, target}}` |
 | `move_collection_item` | `collection_id`, `target`, `destination` | |
 | `remove_collection_item` | `collection_id`, `target` | |
+| `set_read_state` | `output_id`, `read_state` (`read` or `unread`) | `{read_state}` |
+| `set_favorite` | `output_id`, `favorite` (a boolean) | `{favorite}` |
 
 `output_id` is the `analysis_id` of search. `target` is `{"Analysis": <analysis_id>}` or
 `{"Source": <source revision>}`.
@@ -73,6 +75,7 @@ The lists take `tenant` (required), `limit` (1 to 100, default 25) and `offset` 
 - `set_read_state` replaces only `read_state`. It keeps the favorite flag and touches no tag, collection,
   highlight, feedback or evidence. It creates the row with the default favorite value when there is none. The
   same call again returns the same state.
+- `set_favorite` replaces only `favorite` in the same way, and keeps the read state.
 
 ## Highlights
 
