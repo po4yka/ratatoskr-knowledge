@@ -534,17 +534,20 @@ async fn the_search_text_cap_keeps_the_worst_case_vector_under_the_postgres_limi
     // the vector per input byte.
     let cap = ratatoskr_knowledge::search::SEARCH_TEXT_MAX_BYTES;
     for alphabet in [('a'..='z').collect::<Vec<_>>(), ('а'..='я').collect()] {
+        let words = (2..=4).flat_map(|length| {
+            let alphabet = &alphabet;
+            (0..alphabet.len().pow(length)).map(move |index| {
+                (0..length)
+                    .map(|place| alphabet[index / alphabet.len().pow(place) % alphabet.len()])
+                    .collect::<String>()
+            })
+        });
         let mut text = String::new();
-        'fill: for length in 2..=4 {
-            for index in 0..alphabet.len().pow(length) {
-                text.extend(
-                    (0..length)
-                        .map(|place| alphabet[index / alphabet.len().pow(place) % alphabet.len()]),
-                );
-                text.push(' ');
-                if text.len() >= cap {
-                    break 'fill;
-                }
+        for word in words {
+            text.push_str(&word);
+            text.push(' ');
+            if text.len() >= cap {
+                break;
             }
         }
         text.truncate(text.floor_char_boundary(cap));
