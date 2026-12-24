@@ -45,14 +45,17 @@ async fn entries(fixture: &Fixture, analysis: uuid::Uuid, id: &str) -> TestResul
         let path = format!("/internal/analyses/{analysis}/document?tenant={OWNER}&offset={at}");
         let (status, body) = fixture.get(&path).await?;
         assert_eq!(status, StatusCode::OK, "{body}");
-        let blocks = body["blocks"].as_array().ok_or("no blocks")?;
+        let blocks = body
+            .get("blocks")
+            .and_then(Value::as_array)
+            .ok_or("no blocks")?;
         found.extend(
             blocks
                 .iter()
                 .filter(|entry| entry["block_id"] == id)
                 .cloned(),
         );
-        offset = body["next_offset"].as_u64();
+        offset = body.get("next_offset").and_then(Value::as_u64);
     }
     Ok(found)
 }
