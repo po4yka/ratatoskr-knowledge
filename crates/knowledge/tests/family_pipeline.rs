@@ -524,7 +524,8 @@ async fn a_conversation_of_7_9_million_bytes_is_stored_analysed_and_searchable()
 
 /// The cap on the indexed text is what keeps a long conversation from failing with `PostgreSQL`'s
 /// "string is too long for tsvector" error, so it is measured here against the worst case: the
-/// widest vector per input byte that English text can make is a run of distinct short words.
+/// widest vector per input byte that a text can make is a run of distinct short words. Both alphabets
+/// that the text search configuration stems are measured.
 #[tokio::test]
 async fn the_search_text_cap_keeps_the_worst_case_vector_under_the_postgres_limit()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -532,30 +533,31 @@ async fn the_search_text_cap_keeps_the_worst_case_vector_under_the_postgres_limi
     // Every two-, three- and four-letter word, shortest first: the shorter the words, the wider
     // the vector per input byte.
     let cap = ratatoskr_knowledge::search::SEARCH_TEXT_MAX_BYTES;
-    let mut text = String::new();
-    'fill: for length in 2_u32..=4 {
-        for index in 0..26_u32.pow(length) {
-            let word: String = (0..length)
-                .map(|place| {
-                    char::from(b'a' + u8::try_from(index / 26_u32.pow(place) % 26).unwrap_or(0))
-                })
-                .collect();
-            text.push_str(&word);
-            text.push(' ');
-            if text.len() >= cap {
-                break 'fill;
+    for alphabet in [('a'..='z').collect::<Vec<_>>(), ('а'..='я').collect()] {
+        let mut text = String::new();
+        'fill: for length in 2..=4 {
+            for index in 0..alphabet.len().pow(length) {
+                text.extend(
+                    (0..length)
+                        .map(|place| alphabet[index / alphabet.len().pow(place) % alphabet.len()]),
+                );
+                text.push(' ');
+                if text.len() >= cap {
+                    break 'fill;
+                }
             }
         }
+        text.truncate(text.floor_char_boundary(cap));
+        let size: i32 =
+            sqlx::query_scalar("select pg_column_size(to_tsvector('russian', $1::text))")
+                .bind(&text)
+                .fetch_one(database.database.pool())
+                .await?;
+        assert!(
+            size < 1_000_000,
+            "the vector of the widest capped text is {size} bytes"
+        );
     }
-    text.truncate(ratatoskr_knowledge::search::SEARCH_TEXT_MAX_BYTES);
-    let size: i32 = sqlx::query_scalar("select pg_column_size(to_tsvector('english', $1::text))")
-        .bind(&text)
-        .fetch_one(database.database.pool())
-        .await?;
-    assert!(
-        size < 1_000_000,
-        "the vector of the widest capped text is {size} bytes"
-    );
     database.cleanup().await?;
     Ok(())
 }

@@ -1,5 +1,7 @@
 //! Reader-side ranked retrieval checks over a disposable database.
 
+#[path = "search/languages.rs"]
+mod languages;
 mod search_support;
 
 use ratatoskr_document_contracts::{Document, DocumentAddress, DocumentBlock};
