@@ -52,8 +52,8 @@ async fn acknowledgements(
 async fn ack_rows(harness: &Harness) -> Result<i64, sqlx::Error> {
     harness
         .count(
-            "select count(*) from knowledge.event_outbox
-             where subject = 'knowledge.deletion.acknowledged.v1'",
+            "select count(*) from knowledge.outbox
+             where subject = 'evt.knowledge.deletion.acknowledged.v1'",
         )
         .await
 }
@@ -299,8 +299,8 @@ async fn a_redelivery_inside_the_re_arm_window_produces_nothing() -> TestResult 
         Ok(acknowledgements(&harness).await?.len() == 1
             && harness
                 .count(
-                    "select count(*) from knowledge.event_outbox
-                     where subject = 'knowledge.deletion.acknowledged.v1'
+                    "select count(*) from knowledge.outbox
+                     where subject = 'evt.knowledge.deletion.acknowledged.v1'
                        and published_at is not null",
                 )
                 .await?
@@ -308,8 +308,8 @@ async fn a_redelivery_inside_the_re_arm_window_produces_nothing() -> TestResult 
     })
     .await?;
     let published_at: String = sqlx::query_scalar(
-        "select published_at::text from knowledge.event_outbox
-         where subject = 'knowledge.deletion.acknowledged.v1'",
+        "select published_at::text from knowledge.outbox
+         where subject = 'evt.knowledge.deletion.acknowledged.v1'",
     )
     .fetch_one(harness.database.database.pool())
     .await?;
@@ -329,8 +329,8 @@ async fn a_redelivery_inside_the_re_arm_window_produces_nothing() -> TestResult 
     nothing_more_for(Duration::from_secs(2)).await;
 
     let after: String = sqlx::query_scalar(
-        "select published_at::text from knowledge.event_outbox
-         where subject = 'knowledge.deletion.acknowledged.v1'",
+        "select published_at::text from knowledge.outbox
+         where subject = 'evt.knowledge.deletion.acknowledged.v1'",
     )
     .fetch_one(harness.database.database.pool())
     .await?;

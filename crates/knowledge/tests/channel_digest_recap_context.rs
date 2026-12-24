@@ -144,8 +144,9 @@ async fn run_attempt_case(kind: &str) -> Result<(), Box<dyn std::error::Error>> 
             )
             .await?;
         sqlx::query(
-            "update knowledge.channel_recap_outbox set published_at = now()
-             where recap_run_id = $1",
+            "update knowledge.outbox set published_at = now()
+             where payload #>> '{payload,digest_run_id}' = (
+                 select digest_run_id::text from knowledge.channel_recap_runs where recap_run_id = $1)",
         )
         .bind(run_id)
         .execute(database.database.pool())
@@ -204,8 +205,9 @@ async fn run_attempt_case(kind: &str) -> Result<(), Box<dyn std::error::Error>> 
         _ => {}
     }
     let (state, outbox_count): (String, i64) = sqlx::query_as(
-        "select state, (select count(*) from knowledge.channel_recap_outbox
-                        where recap_run_id = $1)
+        "select state, (select count(*) from knowledge.outbox
+                        where payload #>> '{payload,digest_run_id}' = (
+                 select digest_run_id::text from knowledge.channel_recap_runs where recap_run_id = $1))
          from knowledge.channel_recap_runs where recap_run_id = $1",
     )
     .bind(run_id)
@@ -215,8 +217,9 @@ async fn run_attempt_case(kind: &str) -> Result<(), Box<dyn std::error::Error>> 
         assert_eq!(state, "failed");
         assert_eq!(outbox_count, 1);
         let failure_code: String = sqlx::query_scalar(
-            "select payload ->> 'failure_code' from knowledge.channel_recap_outbox
-             where recap_run_id = $1",
+            "select payload #>> '{payload,failure_code}' from knowledge.outbox
+             where payload #>> '{payload,digest_run_id}' = (
+                 select digest_run_id::text from knowledge.channel_recap_runs where recap_run_id = $1)",
         )
         .bind(run_id)
         .fetch_one(database.database.pool())
@@ -233,13 +236,17 @@ async fn run_attempt_case(kind: &str) -> Result<(), Box<dyn std::error::Error>> 
         assert_eq!(state, "completed");
         assert_eq!(outbox_count, 1);
         let terminal: (String, serde_json::Value) = sqlx::query_as(
-            "select subject, payload from knowledge.channel_recap_outbox
-             where recap_run_id = $1",
+            "select subject, payload -> 'payload' from knowledge.outbox
+             where payload #>> '{payload,digest_run_id}' = (
+                 select digest_run_id::text from knowledge.channel_recap_runs where recap_run_id = $1)",
         )
         .bind(run_id)
         .fetch_one(database.database.pool())
         .await?;
-        assert_eq!(terminal.0, "knowledge.channel_digest_recap.completed.v1");
+        assert_eq!(
+            terminal.0,
+            "evt.knowledge.channel_digest_recap.completed.v1"
+        );
         assert_eq!(terminal.1["owner"], serde_json::json!(request.owner));
         assert_eq!(
             terminal.1["digest_run_id"],

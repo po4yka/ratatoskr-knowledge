@@ -251,7 +251,8 @@ impl Harness {
         .fetch_one(self.db().pool())
         .await?;
         let outbox: i64 = sqlx::query_scalar(
-            "select count(*) from knowledge.channel_recap_outbox where recap_run_id = $1",
+            "select count(*) from knowledge.outbox where payload #>> '{payload,digest_run_id}' = (
+                 select digest_run_id::text from knowledge.channel_recap_runs where recap_run_id = $1)",
         )
         .bind(self.seeded.run_id)
         .fetch_one(self.db().pool())
@@ -385,8 +386,9 @@ async fn kill_in_model_requested_on_the_second_attempt_settles_provider_unavaila
     assert_eq!(healthy.call_count()?, 0, "no third provider call is made");
     assert_eq!(harness.run_state().await?.0, "failed");
     let failure: String = sqlx::query_scalar(
-        "select payload ->> 'failure_code' from knowledge.channel_recap_outbox
-         where recap_run_id = $1",
+        "select payload #>> '{payload,failure_code}' from knowledge.outbox
+         where payload #>> '{payload,digest_run_id}' = (
+                 select digest_run_id::text from knowledge.channel_recap_runs where recap_run_id = $1)",
     )
     .bind(harness.seeded.run_id)
     .fetch_one(harness.db().pool())

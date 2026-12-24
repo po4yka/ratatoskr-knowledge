@@ -31,7 +31,7 @@ fn tombstone_subject(tombstone: &AiArchiveTombstone) -> Result<EntityRef, EventO
             external_artifact_id,
         } => format!("ai_artifact:{external_artifact_id}"),
     };
-    EntityRef::parse(&reference).map_err(|_| EventOutboxError::InvalidRow)
+    EntityRef::parse(&reference).map_err(|_| EventOutboxError::InvalidFact)
 }
 
 /// The acknowledgement of an AI-archive tombstone: applied, or refused because its subject
@@ -42,7 +42,7 @@ pub(crate) fn archive_acknowledgement(
 ) -> Result<DeletionAcknowledgement, EventOutboxError> {
     let tombstone = envelope
         .payload_as::<AiArchiveTombstone>()
-        .map_err(|_| EventOutboxError::InvalidRow)?;
+        .map_err(|_| EventOutboxError::InvalidFact)?;
     let cause = EventCause::of(envelope);
     let subject = tombstone_subject(&tombstone)?;
     Ok(if refused {
@@ -72,7 +72,7 @@ pub(crate) fn social_acknowledgement(
         DeletionAckFamily::Social,
         removed.owner,
         EntityRef::parse(&format!("social_source:{}", removed.social_source_id))
-            .map_err(|_| EventOutboxError::InvalidRow)?,
+            .map_err(|_| EventOutboxError::InvalidFact)?,
     ))
 }
 
@@ -88,7 +88,7 @@ impl<P: LlmProvider> IngestContext<P> {
         let queued = match acknowledgement {
             Ok(acknowledgement) => {
                 EventOutbox::new(&self.database)
-                    .acknowledge_deletion(acknowledgement, self.redelivery.ack_rearm_after)
+                    .acknowledge_deletion(acknowledgement, self.ack_rearm_after)
                     .await
             }
             Err(error) => Err(error),

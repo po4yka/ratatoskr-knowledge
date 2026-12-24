@@ -76,8 +76,8 @@ The keys a deployment states because the flow is not enabled by default are in
 `scripted` is accepted only with an anonymous loopback `nats://` broker),
 `RATATOSKR__CHANNEL_RECAP__BUS_CREDENTIALS_FILE` and the digest-source and result-reader secrets.
 `services/knowledge/tests/deployment_profile.rs` loads the example through the production
-configuration loader, so it cannot drift from the code. The recap worker's `FETCH_BATCH` defaults to
-one and its redelivery is bounded (`min(2 s * 2^(delivered-1), 60 s)`).
+configuration loader, so it cannot drift from the code. The redelivery of the recap worker is bounded
+(`min(2 s * 2^(delivered-1), 60 s)`).
 
 The route test uses an in-process router and disposable database; the boot test starts the real
 binary twice and verifies enabled/disabled routing plus bounded `SIGTERM` drain. No gate command
@@ -185,14 +185,12 @@ RATATOSKR__INGEST__GITHUB_README_SERVICE_SECRET=<the GitHub internal reader secr
 ```
 
 The two ack-wait keys only state the values Edge fixes on the durables (120 and 30 seconds,
-XR-021 CONTRACTS.md S04): the loader refuses any other value, because `verify_consumer` would
+XR-021 CONTRACTS.md S04): the loader refuses any other value, because the consumer would
 refuse the durable and the worker would never consume.
 
-`RATATOSKR__INGEST__FETCH_BATCH` defaults to 1. A worker handles one delivery at a time while the broker
-starts each message's ack-wait clock when it delivers it, so a batch above 1 prefetches messages whose
-120 s can run out behind a slow analysis; the expired deliveries come back with a higher delivery count
-and can use up the repository family's five-delivery budget early (that budget covers plain transient faults only; a rejected credential, an empty balance and a spend-budget refusal are waited out without one). Raise it only when the batch size times the
-worst-case handler time (provider timeout times attempts) stays below the ack wait.
+The ingest and recap workers share one connection: with both enabled, their `BUS_ENDPOINT` and
+`BUS_CREDENTIALS_FILE` values must be equal, or the loader refuses the configuration. Each worker
+takes one message at a time and reports progress while it works on it.
 
 A redelivered analysis continues the same run instead of failing on a state that has already advanced
 (XR-021 CONTRACTS.md S02 rule 7). Each delivery makes at most two provider calls, one retry or one repair,

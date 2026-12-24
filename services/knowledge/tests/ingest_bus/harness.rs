@@ -8,20 +8,20 @@ use async_nats::jetstream::consumer::{AckPolicy, DeliverPolicy, PullConsumer, pu
 use futures_util::StreamExt as _;
 use ratatoskr_event_envelope::EventEnvelope;
 use ratatoskr_knowledge::test_support::{TemporaryBlobRoot, TestDatabase};
-use ratatoskr_knowledge::{BlobStore, Config, LlmProvider};
+use ratatoskr_knowledge::{BlobStore, Config, DELETION_ACK_REARM_AFTER, LlmProvider, RateLimiter};
 use ratatoskr_knowledge_service::{
-    EVENTS_STREAM, IngestFamily, Lifecycle, Metrics, Redelivery, RedeliverySchedule,
-    spawn_ingest_workers_with_schedule,
+    BusWorkers, EVENTS_STREAM, IngestFamily, Lifecycle, Metrics, REDELIVERY, WorkersHandle,
 };
-use tokio::sync::watch;
+use ratatoskr_service_runtime::Backoff;
+use tokio_util::sync::CancellationToken;
 
 use crate::ingest_support::{
     PLATFORM_ACK_WAIT, TestResult, config, eventually, provision, provision_with_ack_wait,
 };
 
 /// A redelivery schedule that fits eight deliveries of one message inside the polling deadline.
-pub(crate) const FAST_REDELIVERY: RedeliverySchedule =
-    RedeliverySchedule::new(Duration::from_millis(20), Duration::from_millis(100));
+pub(crate) const FAST_REDELIVERY: Backoff =
+    Backoff::new(Duration::from_millis(20), Duration::from_millis(100));
 
 /// One broker, one test at a time: the stream and the durables are shared by name.
 pub(crate) static BROKER: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
@@ -39,8 +39,8 @@ pub(crate) struct Harness {
     ack_wait: Duration,
     /// The operator counters the ingest worker records on.
     pub(crate) metrics: Arc<Metrics>,
-    schedule: RedeliverySchedule,
-    ack_rearm_after: Option<Duration>,
+    schedule: Backoff,
+    ack_rearm_after: Duration,
 }
 
 impl Harness {
@@ -87,32 +87,27 @@ impl Harness {
             url,
             ack_wait,
             metrics: Arc::new(Metrics::new()),
-            schedule: RedeliverySchedule::STANDARD,
-            ack_rearm_after: None,
+            schedule: REDELIVERY,
+            ack_rearm_after: DELETION_ACK_REARM_AFTER,
         })
     }
 
     /// Redelivers on `schedule` instead of the production one, so a test can see eight deliveries
     /// of one message inside its deadline.
-    pub(crate) const fn with_schedule(mut self, schedule: RedeliverySchedule) -> Self {
+    pub(crate) const fn with_schedule(mut self, schedule: Backoff) -> Self {
         self.schedule = schedule;
         self
     }
 
     /// Produces a published deletion acknowledgement again after `window` instead of a minute.
     pub(crate) const fn with_ack_rearm_after(mut self, window: Duration) -> Self {
-        self.ack_rearm_after = Some(window);
+        self.ack_rearm_after = window;
         self
     }
 
     /// The broker context the harness provisioned and publishes through.
     pub(crate) fn context(&self) -> &jetstream::Context {
         &self.context
-    }
-
-    /// The blob store the ingest worker writes through.
-    pub(crate) fn blobs(&self) -> BlobStore {
-        self.blobs.clone()
     }
 
     /// The directory the worker's blob store writes under.
@@ -136,35 +131,35 @@ impl Harness {
         config: Config,
         provider: Arc<P>,
     ) -> Worker {
-        self.spawn_with_lifecycle(config, provider, Lifecycle::starting_with_ingest())
+        self.spawn_with_lifecycle(config, provider, Lifecycle::starting_with_workers())
     }
 
-    /// Spawns the ingest worker into a lifecycle the test shares with another worker.
+    /// Spawns the ingest worker into a lifecycle the test reads.
+    #[allow(
+        clippy::expect_used,
+        reason = "a test configuration that builds no worker is a broken test"
+    )]
     pub(crate) fn spawn_with_lifecycle<P: LlmProvider + 'static>(
         &self,
         config: Config,
         provider: Arc<P>,
         lifecycle: Lifecycle,
     ) -> Worker {
-        let (drain, receiver) = watch::channel(false);
-        let handle = spawn_ingest_workers_with_schedule(
+        let mut workers = BusWorkers::new(
             config,
             self.database.database.clone(),
             self.blobs.clone(),
             lifecycle,
-            receiver,
-            provider,
-            self.redelivery(),
+            Arc::new(RateLimiter::new(Duration::ZERO)),
+            Arc::clone(&self.metrics),
         );
-        Worker { drain, handle }
-    }
-
-    fn redelivery(&self) -> Redelivery {
-        let redelivery = Redelivery::new(Arc::clone(&self.metrics), self.schedule);
-        match self.ack_rearm_after {
-            Some(window) => redelivery.with_ack_rearm_after(window),
-            None => redelivery,
-        }
+        workers.redelivery = self.schedule;
+        workers.ack_rearm_after = self.ack_rearm_after;
+        let shutdown = CancellationToken::new();
+        let handle = workers
+            .start_with_provider(shutdown.clone(), provider)
+            .expect("the test configuration builds every worker");
+        Worker { shutdown, handle }
     }
 
     pub(crate) async fn publish(
@@ -268,8 +263,8 @@ impl Harness {
 }
 
 pub(crate) struct Worker {
-    drain: watch::Sender<bool>,
-    handle: tokio::task::JoinHandle<()>,
+    shutdown: CancellationToken,
+    handle: WorkersHandle,
 }
 
 impl Worker {
@@ -281,8 +276,8 @@ impl Worker {
     }
 
     pub(crate) async fn stop(self) -> TestResult {
-        let _ignored = self.drain.send(true);
-        tokio::time::timeout(Duration::from_secs(10), self.handle).await??;
+        self.shutdown.cancel();
+        tokio::time::timeout(Duration::from_secs(15), self.handle).await???;
         Ok(())
     }
 }

@@ -4,14 +4,13 @@ use std::path::PathBuf;
 
 use serde::Serialize;
 
-use crate::config::{ConfigError, parse_positive, url_is_loopback};
+use crate::config::{ConfigError, url_is_loopback};
 use crate::{Config, ProviderSecret};
 
 const ENABLED: &str = "RATATOSKR__INGEST__ENABLED";
 const PROVIDER_MODE: &str = "RATATOSKR__INGEST__PROVIDER_MODE";
 const BUS_ENDPOINT: &str = "RATATOSKR__INGEST__BUS_ENDPOINT";
 const BUS_CREDENTIALS_FILE: &str = "RATATOSKR__INGEST__BUS_CREDENTIALS_FILE";
-const FETCH_BATCH: &str = "RATATOSKR__INGEST__FETCH_BATCH";
 const ACK_WAIT_SECONDS: &str = "RATATOSKR__INGEST__ACK_WAIT_SECONDS";
 const README_BASE_URL: &str = "RATATOSKR__INGEST__GITHUB_README_BASE_URL";
 const README_SECRET: &str = "RATATOSKR__INGEST__GITHUB_README_SERVICE_SECRET";
@@ -47,10 +46,6 @@ pub struct IngestConfig {
     /// Optional absolute `NKey` seed file; loopback fixture profiles may use anonymous NATS.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub bus_credentials_file: Option<PathBuf>,
-    /// Maximum messages pulled per batch. Messages are handled one at a time and the broker starts
-    /// each message's ack-wait clock when it is delivered, so keep this times the worst-case handler
-    /// time below `ack_wait_seconds`; the default of one never prefetches.
-    pub fetch_batch: u32,
     /// Exact durable acknowledgement deadline: always [`INGEST_ACK_WAIT_SECONDS`] when loaded from
     /// the environment.
     pub ack_wait_seconds: u64,
@@ -68,7 +63,6 @@ impl Default for IngestConfig {
             provider_mode: IngestProviderMode::OpenRouter,
             bus_endpoint: "nats://127.0.0.1:4222".to_owned(),
             bus_credentials_file: None,
-            fetch_batch: 1,
             ack_wait_seconds: INGEST_ACK_WAIT_SECONDS,
             github_readme_base_url: "http://127.0.0.1:8092/".to_owned(),
             github_readme_service_secret: None,
@@ -100,7 +94,6 @@ pub(crate) fn apply_ingest_entry(
         }
         BUS_ENDPOINT => value.clone_into(&mut ingest.bus_endpoint),
         BUS_CREDENTIALS_FILE => ingest.bus_credentials_file = Some(PathBuf::from(value)),
-        FETCH_BATCH => ingest.fetch_batch = parse_positive(key, value)?,
         ACK_WAIT_SECONDS => {
             ingest.ack_wait_seconds = value
                 .parse::<u64>()
@@ -178,8 +171,22 @@ pub(crate) fn validate_ingest(config: &Config) -> Result<(), ConfigError> {
             "must be a readable absolute file for remote TLS NATS",
         ));
     }
-    if !(1..=256).contains(&ingest.fetch_batch) {
-        return Err(ConfigError::new(FETCH_BATCH, "must be between 1 and 256"));
+    let recap = &config.channel_recap;
+    if recap.enabled {
+        let rule =
+            "must equal the RATATOSKR__INGEST key, because both workers share one connection";
+        if recap.bus_endpoint != ingest.bus_endpoint {
+            return Err(ConfigError::new(
+                "RATATOSKR__CHANNEL_RECAP__BUS_ENDPOINT",
+                rule,
+            ));
+        }
+        if recap.bus_credentials_file != ingest.bus_credentials_file {
+            return Err(ConfigError::new(
+                "RATATOSKR__CHANNEL_RECAP__BUS_CREDENTIALS_FILE",
+                rule,
+            ));
+        }
     }
     match ingest.provider_mode {
         IngestProviderMode::Fixture if !url_is_loopback(&bus) => {

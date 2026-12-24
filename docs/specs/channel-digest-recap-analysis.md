@@ -99,8 +99,10 @@ read the result. `ratatoskr-channel-digests` sends the request, owns the manifes
 
 - A message that failed transiently is redelivered after `min(2 s * 2^(delivered-1), 60 s)` and counted in
   `knowledge_channel_recap_redeliveries_total`.
-- The fetch batch is one by default. Progress is acknowledged every third of the ack wait, so a slow handler causes no
-  second delivery.
+- The worker takes one message at a time and reports progress while it works on it, so a slow handler causes no second
+  delivery.
+- While the digest source does not answer its readiness route, a command goes back to the durable before a run starts.
+  The gauge `knowledge_channel_recap_source_up` shows the state of the source. Readiness does not depend on it.
 - The provider mode defaults to `openrouter`. Enabling the recap without a key is refused with a message that names
   `RATATOSKR__PROVIDER__OPENROUTER__API_KEY`.
 - The mode `scripted` is accepted only with a loopback `nats://` endpoint and no credentials file, and it logs a warning at

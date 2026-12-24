@@ -4,7 +4,6 @@
 
 use std::future::IntoFuture as _;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use ratatoskr_knowledge::{
@@ -14,10 +13,11 @@ use ratatoskr_knowledge::{
     collect_pending_blobs, init_telemetry,
 };
 use ratatoskr_knowledge_service::{
-    HybridSearchRetriever, Lifecycle, Listener, Metrics, admin_router, api_router,
-    inference_limiter, spawn_channel_recap_worker, spawn_ingest_workers,
+    BusWorkers, HybridSearchRetriever, Lifecycle, Listener, Metrics, admin_router, api_router,
+    inference_limiter,
 };
-use tokio::sync::watch;
+use ratatoskr_service_runtime::{Readiness, Supervisor};
+use tokio_util::sync::CancellationToken;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -33,48 +33,27 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     init_telemetry()?;
     let (blobs, database) = open_storage(&config).await?;
 
-    let lifecycle = if config.channel_recap.enabled {
-        Lifecycle::starting_with_channel_recap()
+    let has_workers = config.channel_recap.enabled || config.ingest.enabled;
+    let lifecycle = if has_workers {
+        Lifecycle::starting_with_workers()
     } else {
         Lifecycle::starting()
     };
-    if config.ingest.enabled {
-        lifecycle.require_ingest();
-    }
     let metrics = Arc::new(Metrics::new());
-    let (drain_tx, drain_rx) = watch::channel(false);
-    let worker_failed = Arc::new(AtomicBool::new(false));
-    let limiter = inference_limiter(&config)?;
-    let recap_worker = config.channel_recap.enabled.then(|| {
-        watch_worker(
-            spawn_channel_recap_worker(
-                config.clone(),
-                database.clone(),
-                blobs.clone(),
-                lifecycle.clone(),
-                drain_rx.clone(),
-                Arc::clone(&limiter),
-                Arc::clone(&metrics),
-            ),
-            &drain_tx,
-            &worker_failed,
-        )
-    });
-    let ingest_worker = config.ingest.enabled.then(|| {
-        watch_worker(
-            spawn_ingest_workers(
-                config.clone(),
-                database.clone(),
-                blobs.clone(),
-                lifecycle.clone(),
-                drain_rx.clone(),
-                limiter,
-                Arc::clone(&metrics),
-            ),
-            &drain_tx,
-            &worker_failed,
-        )
-    });
+    let shutdown = CancellationToken::new();
+    let workers = if has_workers {
+        let workers = BusWorkers::new(
+            config.clone(),
+            database.clone(),
+            blobs,
+            lifecycle.clone(),
+            inference_limiter(&config)?,
+            Arc::clone(&metrics),
+        );
+        Some(workers.start(shutdown.clone())?)
+    } else {
+        None
+    };
 
     // One shared control stack backs both background indexing and hybrid
     // search; without an embeddings credential both stay offline.
@@ -88,15 +67,20 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         ))),
         None => None,
     };
-    spawn_indexing_worker(
-        build_indexing_worker(&config, &database, stack.as_ref())?,
-        Duration::from_millis(config.limits.embeddings_poll_interval_ms),
-        drain_rx.clone(),
-        Arc::clone(&metrics),
-    );
+    // Search answers by text without the indexer, so its state is no part of readiness.
+    let mut background = Supervisor::new(Readiness::new(), shutdown.clone());
+    if let Some(stack) = &stack {
+        spawn_indexing_worker(
+            &mut background,
+            build_indexer(&config, &database, stack)?,
+            Duration::from_millis(config.limits.embeddings_poll_interval_ms),
+            &metrics,
+        );
+    }
 
     let listeners = bind_listeners(&config, &lifecycle).await?;
     lifecycle.mark_ready();
+    let shutdown_timeout = Duration::from_millis(config.limits.shutdown_timeout_ms);
     let serve_result = serve_listeners(
         listeners,
         Planes {
@@ -106,23 +90,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             retriever,
             result_reader_secret: config.channel_recap.result_reader_service_secret.clone(),
         },
-        drain_tx.clone(),
-        drain_rx,
-        Duration::from_millis(config.limits.shutdown_timeout_ms),
+        &shutdown,
+        shutdown_timeout,
     )
     .await;
-    let _ignored = drain_tx.send(true);
-    for worker in [recap_worker, ingest_worker].into_iter().flatten() {
-        tokio::time::timeout(
-            Duration::from_millis(config.limits.shutdown_timeout_ms),
-            worker,
-        )
-        .await??;
+    shutdown.cancel();
+    background.drain(shutdown_timeout).await?;
+    if let Some(workers) = workers {
+        workers.await??;
     }
     serve_result?;
-    if worker_failed.load(Ordering::Acquire) {
-        return Err("a bus worker ended before an orderly shutdown".into());
-    }
     database.close().await;
     Ok(())
 }
@@ -146,26 +123,6 @@ async fn open_storage(
         tracing::info!(recovered_blobs = recovered.len(), "collected queued blobs");
     }
     Ok((blobs, database))
-}
-
-/// Turns a worker that ends before an orderly shutdown into a process failure.
-///
-/// A worker that returns while the process is not draining has stopped doing its job; the process
-/// begins drain, so readiness fails and the listener stops, and then exits non-zero.
-fn watch_worker(
-    worker: tokio::task::JoinHandle<()>,
-    drain: &watch::Sender<bool>,
-    failed: &Arc<AtomicBool>,
-) -> tokio::task::JoinHandle<()> {
-    let drain = drain.clone();
-    let failed = Arc::clone(failed);
-    tokio::spawn(async move {
-        let _ended = worker.await;
-        if !*drain.borrow() {
-            failed.store(true, Ordering::Release);
-            let _ignored = drain.send(true);
-        }
-    })
 }
 
 /// One-shot `delete-source` job: strict config, scoped deletion, receipt.
@@ -497,25 +454,18 @@ fn build_embeddings_stack(
     }))
 }
 
-/// Background indexing composition; absent credentials disable it entirely.
-enum IndexingWorker {
-    Disabled,
-    Enabled(Box<Indexer<ControlledEmbeddings<HttpEmbeddings>>>),
-}
+type EmbeddingIndexer = Indexer<ControlledEmbeddings<HttpEmbeddings>>;
 
-fn build_indexing_worker(
+fn build_indexer(
     config: &Config,
     database: &Database,
-    stack: Option<&EmbeddingStack>,
-) -> Result<IndexingWorker, Box<dyn std::error::Error>> {
-    let Some(stack) = stack else {
-        return Ok(IndexingWorker::Disabled);
-    };
+    stack: &EmbeddingStack,
+) -> Result<EmbeddingIndexer, Box<dyn std::error::Error>> {
     let policy = ChunkPolicy::new(
         config.limits.chunk_target_characters,
         config.limits.chunk_overlap_characters,
     )?;
-    Ok(IndexingWorker::Enabled(Box::new(Indexer::new(
+    Ok(Indexer::new(
         database,
         stack.controlled_embeddings()?,
         policy,
@@ -526,32 +476,36 @@ fn build_indexing_worker(
             max_failure_attempts: i32::try_from(config.limits.embeddings_max_failure_attempts)
                 .unwrap_or(i32::MAX),
         },
-    ))))
+    ))
 }
-/// Spawns the single drain-aware indexing poll task.
+
+/// Supervises the single indexing poll task.
 ///
-/// The first pass runs immediately at startup; quiet passes then repeat on
-/// the poll interval. The task observes the same drain signal as the HTTP
-/// server, so shutdown stays inside the configured bound.
+/// The first pass runs at startup; quiet passes then repeat on the poll interval. A shutdown drops
+/// a pass where it stands: each source commits on its own, and a cancelled call is counted.
 fn spawn_indexing_worker(
-    worker: IndexingWorker,
+    background: &mut Supervisor,
+    indexer: EmbeddingIndexer,
     poll_interval: Duration,
-    mut drain: watch::Receiver<bool>,
-    metrics: Arc<Metrics>,
+    metrics: &Arc<Metrics>,
 ) {
-    tokio::spawn(async move {
-        let mut interval = tokio::time::interval(poll_interval);
-        interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-        interval.tick().await;
-        loop {
-            if *drain.borrow_and_update() {
-                break;
-            }
-            run_indexing_pass(&worker, &metrics).await;
-            tokio::select! {
-                _ = interval.tick() => {}
-                _ = drain.changed() => break,
-            }
+    let indexer = Arc::new(indexer);
+    let metrics = Arc::clone(metrics);
+    background.spawn("embedding_indexer", move |attempt| {
+        let indexer = Arc::clone(&indexer);
+        let metrics = Arc::clone(&metrics);
+        async move {
+            attempt.component.ready();
+            let mut interval = tokio::time::interval(poll_interval);
+            interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            let work = async {
+                loop {
+                    interval.tick().await;
+                    run_indexing_pass(&indexer, &metrics).await;
+                }
+            };
+            attempt.shutdown.run_until_cancelled(work).await;
+            Ok(())
         }
     });
 }
@@ -560,10 +514,7 @@ fn spawn_indexing_worker(
 ///
 /// The next pass then waits for the poll interval, so a provider that is down or a spent budget
 /// does not make the loop spin.
-async fn run_indexing_pass(worker: &IndexingWorker, metrics: &Metrics) {
-    let IndexingWorker::Enabled(indexer) = worker else {
-        return;
-    };
+async fn run_indexing_pass(indexer: &EmbeddingIndexer, metrics: &Metrics) {
     loop {
         match indexer.process_pending().await {
             Ok(outcome) => {
@@ -606,13 +557,12 @@ struct Planes {
     result_reader_secret: Option<ResultReaderSecret>,
 }
 
-/// Serves both listeners until a signal or a worker failure begins drain, then waits for both to
+/// Serves both listeners until a signal begins the shutdown, then waits for both to
 /// finish within the shutdown bound.
 async fn serve_listeners(
     listeners: Listeners,
     planes: Planes,
-    drain_tx: watch::Sender<bool>,
-    drain_rx: watch::Receiver<bool>,
+    shutdown: &CancellationToken,
     shutdown_timeout: Duration,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let Planes {
@@ -626,13 +576,13 @@ async fn serve_listeners(
         listeners.operator,
         admin_router(lifecycle.clone(), Arc::clone(&metrics)),
     )
-    .with_graceful_shutdown(drained(drain_rx.clone()))
+    .with_graceful_shutdown(shutdown.clone().cancelled_owned())
     .into_future();
     let api = axum::serve(
         listeners.api,
         api_router(database, metrics, retriever, result_reader_secret),
     )
-    .with_graceful_shutdown(drained(drain_rx))
+    .with_graceful_shutdown(shutdown.clone().cancelled_owned())
     .into_future();
     let servers = async { tokio::try_join!(operator, api) };
     tokio::pin!(servers);
@@ -643,16 +593,11 @@ async fn serve_listeners(
         result = shutdown_signal() => {
             result?;
             lifecycle.begin_drain();
-            let _ignored = drain_tx.send(true);
+            shutdown.cancel();
             tokio::time::timeout(shutdown_timeout, &mut servers).await??;
         }
     }
     Ok(())
-}
-
-/// Resolves once drain begins.
-async fn drained(mut drain: watch::Receiver<bool>) {
-    let _ignored = drain.changed().await;
 }
 
 #[cfg(unix)]

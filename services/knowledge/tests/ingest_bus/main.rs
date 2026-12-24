@@ -20,5 +20,6 @@ mod redelivery;
 mod repository;
 mod repository_wait;
 mod resume;
+mod runtime;
 mod tenant;
 mod tombstone;

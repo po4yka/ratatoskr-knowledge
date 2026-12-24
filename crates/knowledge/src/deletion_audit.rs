@@ -22,7 +22,7 @@ pub(crate) async fn insert_audit_row(
              analysis_user_states_deleted, highlights_deleted, analysis_feedback_deleted,
              source_analysis_inbox_deleted, source_analysis_heads_deleted,
              ai_archive_object_inbox_deleted, repository_analysis_requests_deleted,
-             ai_archive_tombstones_deleted, social_tombstones_deleted, event_outbox_deleted,
+             ai_archive_tombstones_deleted, social_tombstones_deleted, outbox_deleted,
              channel_recap_rows_deleted, notes_files_deleted, notes_disconnections_deleted,
              blob_digests_removed
          ) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16,
@@ -56,7 +56,7 @@ pub(crate) async fn insert_audit_row(
     .bind(i32_count(counts.repository_analysis_requests)?)
     .bind(i32_count(counts.ai_archive_tombstones)?)
     .bind(i32_count(counts.social_tombstones)?)
-    .bind(i32_count(counts.event_outbox)?)
+    .bind(i32_count(counts.outbox)?)
     .bind(i32_count(counts.channel_recap_rows)?)
     .bind(i32_count(counts.notes_files)?)
     .bind(i32_count(counts.notes_disconnections)?)

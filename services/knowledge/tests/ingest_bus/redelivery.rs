@@ -355,7 +355,7 @@ async fn a_provider_outage_longer_than_five_deliveries_does_not_lose_a_capture()
             .await?,
         2
     );
-    assert_eq!(harness.rows_in(&["event_outbox"]).await?, 1);
+    assert_eq!(harness.rows_in(&["outbox"]).await?, 1);
     assert_counted(&harness).await?;
     worker.stop().await?;
     harness.database.cleanup().await?;
@@ -399,7 +399,7 @@ async fn a_spend_budget_refusal_longer_than_five_deliveries_does_not_lose_a_capt
             .await?,
         2
     );
-    assert_eq!(harness.rows_in(&["event_outbox"]).await?, 1);
+    assert_eq!(harness.rows_in(&["outbox"]).await?, 1);
     assert_counted(&harness).await?;
     worker.stop().await?;
     harness.database.cleanup().await?;
@@ -416,7 +416,7 @@ async fn a_provider_outage_then_a_database_outage_does_not_lose_a_capture() -> T
     let mut script: Vec<_> = (0..6).map(|_| Err(ProviderError::Transient)).collect();
     script.push(Ok(response(SOCIAL_ANALYSIS)));
     let worker = harness.spawn(Arc::new(ScriptedProvider::new(script)));
-    refuse_writes(&harness, "event_outbox").await?;
+    refuse_writes(&harness, "outbox").await?;
     publish_capture(&harness).await?;
 
     redelivered_until(
@@ -430,8 +430,8 @@ async fn a_provider_outage_then_a_database_outage_does_not_lose_a_capture() -> T
         1,
         "the provider recovered and the capture was analysed"
     );
-    assert_eq!(harness.rows_in(&["event_outbox"]).await?, 0);
-    allow_writes(&harness, "event_outbox").await?;
+    assert_eq!(harness.rows_in(&["outbox"]).await?, 0);
+    allow_writes(&harness, "outbox").await?;
     eventually("the completion fact is published once", || async {
         Ok(harness.facts_on(COMPLETED_SUBJECT).await?.len() == 1)
     })
@@ -443,7 +443,7 @@ async fn a_provider_outage_then_a_database_outage_does_not_lose_a_capture() -> T
             .await?,
         2
     );
-    assert_eq!(harness.rows_in(&["event_outbox"]).await?, 1);
+    assert_eq!(harness.rows_in(&["outbox"]).await?, 1);
     assert_counted(&harness).await?;
     worker.stop().await?;
     harness.database.cleanup().await?;

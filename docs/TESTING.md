@@ -45,7 +45,10 @@ terminated at the first delivery; the repository family still settles its failed
 a redelivery after the re-arm window produces a lost acknowledgement again and one inside it does not,
 that a foreign-subject tombstone is acknowledged as refused and terminated, that an unattributable
 message is terminated without an acknowledgement, and that a subject Knowledge never held is applied.
-`ingest_outage.rs` proves that readiness follows the broker.
+`runtime.rs`: a fact that the broker cannot take does not hold back the next one. `recap_source.rs`: no
+recap run starts while the digest source is down, and readiness does not depend on it.
+`ingest_outage.rs` proves that readiness follows the broker, and that a fact which waited while the
+service started without its broker is published when the broker comes.
 
 `authorized.rs` boots a broker that enforces exactly the Knowledge stanza of
 `deploy/nats/identity.conf` and runs the real recap and ingest workers under that identity. It feeds

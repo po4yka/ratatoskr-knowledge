@@ -34,7 +34,6 @@ async fn owned_schema_applies_twice_without_cross_schema_objects()
             "channel_recap_attempts",
             "channel_recap_inbox",
             "channel_recap_manifests",
-            "channel_recap_outbox",
             "channel_recap_results",
             "channel_recap_runs",
             "collection_items",
@@ -42,10 +41,10 @@ async fn owned_schema_applies_twice_without_cross_schema_objects()
             "deletion_records",
             "embedding_chunks",
             "embedding_failures",
-            "event_outbox",
             "highlights",
             "notes_disconnections",
             "notes_files",
+            "outbox",
             "provider_usage",
             "repository_analysis_requests",
             "search_documents",
@@ -340,21 +339,15 @@ fn database_error_code(error: &sqlx::Error) -> Option<String> {
 
 async fn insert_outbox_row(
     pool: &sqlx::PgPool,
+    message_id: uuid::Uuid,
     subject: &str,
-    dedupe_key: &str,
 ) -> Result<sqlx::postgres::PgQueryResult, sqlx::Error> {
     sqlx::query(
-        "insert into knowledge.event_outbox
-             (outbox_id, subject, tenant_ref, aggregate_id, correlation_id, causation_id,
-              payload, dedupe_key)
-         values ($1, $2, 'user:018f0000-0000-7000-8000-000000000005',
-                 'social_source:018f0000-0000-7000-8000-000000000201',
-                 'event:018f0000-0000-7000-8000-000000000901',
-                 'event:018f0000-0000-7000-8000-000000000901', '{}'::jsonb, $3)",
+        "insert into knowledge.outbox (message_id, subject, payload)
+         values ($1, $2, '{}'::jsonb)",
     )
-    .bind(uuid::Uuid::now_v7())
+    .bind(message_id)
     .bind(subject)
-    .bind(dedupe_key)
     .execute(pool)
     .await
 }
@@ -367,25 +360,28 @@ async fn outbox_and_social_tombstone_tables_exist_with_their_constraints()
     let database = TestDatabase::create().await?;
     let pool = database.database.pool();
 
-    insert_outbox_row(pool, "knowledge.analysis.completed.v1", "social:t:s:aa").await?;
     for subject in [
-        "knowledge.ai_archive_analysis.completed.v1",
-        "knowledge.repository_analysis.completed.v1",
-        "knowledge.repository_analysis.failed.v1",
+        "evt.knowledge.analysis.completed.v1",
+        "evt.knowledge.ai_archive_analysis.completed.v1",
+        "evt.knowledge.repository_analysis.completed.v1",
+        "evt.knowledge.repository_analysis.failed.v1",
+        "evt.knowledge.deletion.acknowledged.v1",
+        "evt.knowledge.channel_digest_recap.completed.v1",
+        "evt.knowledge.channel_digest_recap.failed.v1",
     ] {
-        insert_outbox_row(pool, subject, &format!("accepted:{subject}")).await?;
+        insert_outbox_row(pool, uuid::Uuid::now_v7(), subject).await?;
     }
-    let bad_subject = insert_outbox_row(pool, "knowledge.unrelated.completed.v1", "bad-subject")
-        .await
-        .expect_err("a subject outside the four completion facts is refused");
+    let bad_subject = insert_outbox_row(
+        pool,
+        uuid::Uuid::now_v7(),
+        "evt.knowledge.unrelated.completed.v1",
+    )
+    .await
+    .expect_err("a subject that Knowledge does not publish is refused");
     assert_eq!(database_error_code(&bad_subject).as_deref(), Some("23514"));
-    let duplicate = insert_outbox_row(pool, "knowledge.analysis.completed.v1", "social:t:s:aa")
-        .await
-        .expect_err("a repeated dedupe key is refused");
-    assert_eq!(database_error_code(&duplicate).as_deref(), Some("23505"));
     let unpublished_index: Option<String> = sqlx::query_scalar(
         "select indexdef from pg_indexes
-         where schemaname = 'knowledge' and tablename = 'event_outbox'
+         where schemaname = 'knowledge' and tablename = 'outbox'
            and indexdef ilike '%published_at is null%'",
     )
     .fetch_optional(pool)
@@ -533,7 +529,7 @@ async fn interrupted_recap_attempts_and_deletion_counts_exist()
     for expected in [
         "ai_archive_object_inbox_deleted",
         "ai_archive_tombstones_deleted",
-        "event_outbox_deleted",
+        "outbox_deleted",
         "repository_analysis_requests_deleted",
         "social_tombstones_deleted",
         "source_analysis_heads_deleted",

@@ -359,7 +359,7 @@ async fn missing_blob_is_transient() -> TestResult {
         logs.text()
     );
     assert_eq!(
-        logs.lines_containing("ingest delivery rejected"),
+        logs.lines_containing("a message was rejected"),
         0,
         "a missing blob is never terminal"
     );

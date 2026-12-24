@@ -1,12 +1,14 @@
 //! Transactional outbox of Knowledge's completion facts (XR-021 CONTRACTS.md S09).
 //!
 //! A fact is inserted in the same transaction as the state change that produced it, so a crash
-//! after the change cannot lose the fact, and published afterwards by the ingest worker. The
-//! unique dedupe key makes enqueueing a redelivery idempotent.
+//! after the change cannot lose the fact. The relay of `ratatoskr-service-runtime` publishes it
+//! afterwards. The message id is derived from the natural identity of the fact, so queueing the
+//! fact of a redelivery again changes nothing.
 
 use ratatoskr_event_envelope::{EnvelopeSchemaVersion, EventEnvelope};
 use ratatoskr_identifiers::{EntityRef, TenantRef, WireTimestamp};
-use sqlx::{Postgres, Row as _, Transaction};
+use ratatoskr_service_runtime::{Outbox, OutboxMessage, SchemaName, SchemaNameError};
+use sqlx::{Postgres, Transaction};
 use uuid::Uuid;
 
 use crate::{Database, PersistenceError};
@@ -37,10 +39,10 @@ impl EventCause {
     ///
     /// # Errors
     ///
-    /// Returns [`EventOutboxError::InvalidRow`] if the reference cannot be formed.
+    /// Returns [`EventOutboxError::InvalidFact`] if the reference cannot be formed.
     pub fn causation_ref(&self) -> Result<EntityRef, EventOutboxError> {
         EntityRef::parse(&format!("event:{}", self.event_id))
-            .map_err(|_| EventOutboxError::InvalidRow)
+            .map_err(|_| EventOutboxError::InvalidFact)
     }
 }
 
@@ -58,10 +60,14 @@ pub enum OutboxSubject {
     /// `knowledge.deletion.acknowledged.v1`: a deletion fact was applied or refused (XR-021
     /// CONTRACTS.md R5-11).
     DeletionAcknowledged,
+    /// `knowledge.channel_digest_recap.completed.v1`: a channel recap was stored.
+    ChannelDigestRecapCompleted,
+    /// `knowledge.channel_digest_recap.failed.v1`: a channel recap failed for good.
+    ChannelDigestRecapFailed,
 }
 
 impl OutboxSubject {
-    /// The event type, which is also the stored subject.
+    /// The event type. The subject on the bus is `evt.` and this type.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -70,28 +76,16 @@ impl OutboxSubject {
             Self::RepositoryAnalysisCompleted => "knowledge.repository_analysis.completed.v1",
             Self::RepositoryAnalysisFailed => "knowledge.repository_analysis.failed.v1",
             Self::DeletionAcknowledged => "knowledge.deletion.acknowledged.v1",
+            Self::ChannelDigestRecapCompleted => "knowledge.channel_digest_recap.completed.v1",
+            Self::ChannelDigestRecapFailed => "knowledge.channel_digest_recap.failed.v1",
         }
-    }
-
-    /// The subject spelled `value`, if it is one Knowledge publishes.
-    #[must_use]
-    pub fn parse(value: &str) -> Option<Self> {
-        [
-            Self::AnalysisCompleted,
-            Self::AiArchiveAnalysisCompleted,
-            Self::RepositoryAnalysisCompleted,
-            Self::RepositoryAnalysisFailed,
-            Self::DeletionAcknowledged,
-        ]
-        .into_iter()
-        .find(|subject| subject.as_str() == value)
     }
 }
 
 /// What queueing a fact that may already exist did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EnqueueOutcome {
-    /// The dedupe key was new and the fact was inserted.
+    /// The fact was new and was inserted.
     Inserted,
     /// The fact had been published long enough ago to be published again.
     Rearmed,
@@ -118,42 +112,24 @@ pub struct OutboxFact {
     pub dedupe_key: String,
 }
 
-/// One committed, not yet published fact.
-#[derive(Debug, Clone)]
-pub struct OutboxRow {
-    /// Identity of the fact, which is also its envelope's event id.
-    pub outbox_id: Uuid,
-    /// Which fact this is.
-    pub subject: OutboxSubject,
-    /// The owner of the data the fact concerns.
-    pub tenant: TenantRef,
-    /// The entity the fact is about.
-    pub aggregate_id: EntityRef,
-    /// Correlation carried from the inbound event.
-    pub correlation_id: EntityRef,
-    /// The inbound event that caused the fact.
-    pub causation_id: Option<EntityRef>,
-    /// The typed payload as a JSON object.
-    pub payload: serde_json::Value,
-    /// When the fact was committed.
-    pub created_at: WireTimestamp,
-}
+/// The namespace of the message ids that [`OutboxFact::message_id`] derives. It never changes: a
+/// new value would give every fact that is queued again a new identity.
+const MESSAGE_ID_NAMESPACE: Uuid = Uuid::from_u128(0x6b1f_0c52_8a4e_5d37_9c61_2f70_d3b8_4ea5);
 
-impl OutboxRow {
-    /// The envelope this fact is published as.
-    ///
-    /// The envelope's event id is the outbox id, so a republish after a crash between the
-    /// broker's acknowledgement and the `published_at` update carries the same `Nats-Msg-Id` and
-    /// the broker drops it.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`EventOutboxError::InvalidRow`] when the stored row does not form an envelope.
-    pub fn envelope(&self) -> Result<EventEnvelope, EventOutboxError> {
+impl OutboxFact {
+    /// The identity of the fact on the bus, derived from [`Self::dedupe_key`]. It is the id of the
+    /// envelope, the `Nats-Msg-Id` and the key of the outbox row.
+    #[must_use]
+    pub fn message_id(&self) -> Uuid {
+        Uuid::new_v5(&MESSAGE_ID_NAMESPACE, self.dedupe_key.as_bytes())
+    }
+
+    /// The message that carries the fact, with the current time as `occurred_at`.
+    fn message(&self) -> Result<OutboxMessage, EventOutboxError> {
         let mut value = serde_json::json!({
-            "event_id": self.outbox_id,
+            "event_id": self.message_id(),
             "event_type": self.subject.as_str(),
-            "occurred_at": self.created_at,
+            "occurred_at": WireTimestamp::now(),
             "producer": "ratatoskr-knowledge",
             "aggregate_id": self.aggregate_id,
             "correlation_id": self.correlation_id,
@@ -164,8 +140,19 @@ impl OutboxRow {
         if let (Some(causation), Some(object)) = (&self.causation_id, value.as_object_mut()) {
             object.insert("causation_id".to_owned(), serde_json::json!(causation));
         }
-        serde_json::from_value(value).map_err(|_| EventOutboxError::InvalidRow)
+        let envelope: EventEnvelope =
+            serde_json::from_value(value).map_err(|_| EventOutboxError::InvalidFact)?;
+        OutboxMessage::event(&envelope).map_err(|_| EventOutboxError::InvalidFact)
     }
+}
+
+/// The outbox table in the schema that this service owns.
+///
+/// # Errors
+///
+/// Never in practice: the schema name is a constant that the grammar accepts.
+pub fn knowledge_outbox() -> Result<Outbox, SchemaNameError> {
+    SchemaName::parse("knowledge").map(Outbox::new)
 }
 
 /// Safe outbox failure.
@@ -175,9 +162,9 @@ pub enum EventOutboxError {
     /// Knowledge-owned storage could not be read or written.
     #[error(transparent)]
     Persistence(#[from] PersistenceError),
-    /// A stored row or a fact to store is not representable.
-    #[error("an outbox row is invalid")]
-    InvalidRow,
+    /// The fact does not form a valid envelope.
+    #[error("an outbox fact is invalid")]
+    InvalidFact,
 }
 
 impl EventOutboxError {
@@ -185,7 +172,7 @@ impl EventOutboxError {
     #[must_use]
     pub const fn is_permanent(&self) -> bool {
         match self {
-            Self::InvalidRow => true,
+            Self::InvalidFact => true,
             Self::Persistence(error) => error.is_permanent(),
         }
     }
@@ -206,86 +193,59 @@ impl<'a> EventOutbox<'a> {
 
     /// Inserts `fact` inside the caller's transaction.
     ///
-    /// Returns whether a row was inserted; a fact whose dedupe key is already present is dropped.
+    /// Returns whether a row was inserted; a fact that is already queued or published is dropped.
     ///
     /// # Errors
     ///
-    /// Returns [`EventOutboxError`] when the fact is not an object or the insert fails.
+    /// Returns [`EventOutboxError`] when the fact is not valid or the insert fails.
     pub async fn enqueue_in(
         transaction: &mut Transaction<'_, Postgres>,
         fact: &OutboxFact,
     ) -> Result<bool, EventOutboxError> {
-        if !fact.payload.is_object() {
-            return Err(EventOutboxError::InvalidRow);
-        }
-        let inserted: Option<Uuid> = sqlx::query_scalar(
-            "insert into knowledge.event_outbox
-                 (outbox_id, subject, tenant_ref, aggregate_id, correlation_id, causation_id,
-                  payload, dedupe_key)
-             values ($1, $2, $3, $4, $5, $6, $7, $8)
-             on conflict (dedupe_key) do nothing
-             returning outbox_id",
-        )
-        .bind(Uuid::now_v7())
-        .bind(fact.subject.as_str())
-        .bind(fact.tenant.to_string())
-        .bind(fact.aggregate_id.to_wire())
-        .bind(fact.correlation_id.to_wire())
-        .bind(fact.causation_id.as_ref().map(EntityRef::to_wire))
-        .bind(&fact.payload)
-        .bind(&fact.dedupe_key)
-        .fetch_optional(&mut **transaction)
-        .await
-        .map_err(PersistenceError::Query)?;
-        Ok(inserted.is_some())
+        let message = fact.message()?;
+        let outbox = knowledge_outbox().map_err(|_| EventOutboxError::InvalidFact)?;
+        Ok(outbox
+            .enqueue(transaction, &message)
+            .await
+            .map_err(PersistenceError::Query)?)
     }
 
     /// Inserts `fact`, or produces it again when it was published more than `rearm_after` ago.
     ///
-    /// A fact whose dedupe key is new is inserted. A repeat of a fact that was published longer
-    /// ago than `rearm_after` is set back to unpublished, so the publisher sends it again (the
-    /// row has the same id, hence the same `Nats-Msg-Id`); a repeat of one that is unpublished or
-    /// was published more recently changes nothing.
+    /// A new fact is inserted. A repeat of a fact that was published longer ago than
+    /// `rearm_after` is set back to unpublished, so the relay sends the stored message again under
+    /// the same `Nats-Msg-Id`; a repeat of one that is unpublished or was published more recently
+    /// changes nothing.
     ///
     /// # Errors
     ///
-    /// Returns [`EventOutboxError`] when the fact is not an object or the write fails.
+    /// Returns [`EventOutboxError`] when the fact is not valid or the write fails.
     pub async fn enqueue_rearm_in(
         transaction: &mut Transaction<'_, Postgres>,
         fact: &OutboxFact,
         rearm_after: std::time::Duration,
     ) -> Result<EnqueueOutcome, EventOutboxError> {
-        if !fact.payload.is_object() {
-            return Err(EventOutboxError::InvalidRow);
+        if Self::enqueue_in(transaction, fact).await? {
+            return Ok(EnqueueOutcome::Inserted);
         }
-        // `xmax = 0` is true for a row this statement inserted and false for one it updated; a
-        // repeat that does not meet the `where` returns no row at all.
-        let written: Option<bool> = sqlx::query_scalar(
-            "insert into knowledge.event_outbox
-                 (outbox_id, subject, tenant_ref, aggregate_id, correlation_id, causation_id,
-                  payload, dedupe_key)
-             values ($1, $2, $3, $4, $5, $6, $7, $8)
-             on conflict (dedupe_key) do update set published_at = null
-                 where knowledge.event_outbox.published_at
-                       < now() - make_interval(secs => $9::double precision)
-             returning (xmax = 0)",
+        // `enqueued_at` starts again too: the relay measures from it how long a failing message
+        // has been waiting.
+        let rearmed = sqlx::query(
+            "update knowledge.outbox
+             set published_at = null, stream_sequence = null, attempt_count = 0,
+                 enqueued_at = clock_timestamp(), next_attempt_at = clock_timestamp()
+             where message_id = $1
+               and published_at < clock_timestamp() - make_interval(secs => $2::double precision)",
         )
-        .bind(Uuid::now_v7())
-        .bind(fact.subject.as_str())
-        .bind(fact.tenant.to_string())
-        .bind(fact.aggregate_id.to_wire())
-        .bind(fact.correlation_id.to_wire())
-        .bind(fact.causation_id.as_ref().map(EntityRef::to_wire))
-        .bind(&fact.payload)
-        .bind(&fact.dedupe_key)
+        .bind(fact.message_id())
         .bind(rearm_after.as_secs_f64())
-        .fetch_optional(&mut **transaction)
+        .execute(&mut **transaction)
         .await
         .map_err(PersistenceError::Query)?;
-        Ok(match written {
-            Some(true) => EnqueueOutcome::Inserted,
-            Some(false) => EnqueueOutcome::Rearmed,
-            None => EnqueueOutcome::Unchanged,
+        Ok(if rearmed.rows_affected() == 1 {
+            EnqueueOutcome::Rearmed
+        } else {
+            EnqueueOutcome::Unchanged
         })
     }
 
@@ -312,107 +272,11 @@ impl<'a> EventOutbox<'a> {
     ///
     /// # Errors
     ///
-    /// Returns [`EventOutboxError`] when the fact is not an object or the insert fails.
+    /// Returns [`EventOutboxError`] when the fact is not valid or the insert fails.
     pub async fn enqueue(&self, fact: &OutboxFact) -> Result<bool, EventOutboxError> {
-        let mut transaction = self
-            .database
-            .pool()
-            .begin()
-            .await
-            .map_err(PersistenceError::Query)?;
+        let mut transaction = self.begin().await?;
         let inserted = Self::enqueue_in(&mut transaction, fact).await?;
-        transaction
-            .commit()
-            .await
-            .map_err(PersistenceError::Query)?;
+        self.commit(transaction).await?;
         Ok(inserted)
     }
-
-    /// Reads up to `limit` unpublished facts, oldest first.
-    ///
-    /// Publishing is idempotent on the broker by message id, so concurrent publishers need no
-    /// row claim. There is no per-row failure state: [`Self::enqueue_in`] is the only writer and
-    /// the table constrains the rest, so every stored row decodes and a batch fails only when
-    /// the database or the broker does, which holds back every row alike.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`EventOutboxError`] when the rows cannot be read or decoded.
-    pub async fn claim_unpublished(&self, limit: i64) -> Result<Vec<OutboxRow>, EventOutboxError> {
-        let rows = sqlx::query(
-            "select outbox_id, subject, tenant_ref, aggregate_id, correlation_id, causation_id,
-                    payload, to_char(created_at at time zone 'UTC',
-                                     'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') as created_text
-             from knowledge.event_outbox
-             where published_at is null
-             order by created_at, outbox_id
-             limit $1",
-        )
-        .bind(limit)
-        .fetch_all(self.database.pool())
-        .await
-        .map_err(PersistenceError::Query)?;
-        rows.iter().map(decode_row).collect()
-    }
-
-    /// Records that the broker acknowledged the fact.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`EventOutboxError`] when the update fails.
-    pub async fn mark_published(&self, outbox_id: Uuid) -> Result<(), EventOutboxError> {
-        sqlx::query(
-            "update knowledge.event_outbox set published_at = now()
-             where outbox_id = $1 and published_at is null",
-        )
-        .bind(outbox_id)
-        .execute(self.database.pool())
-        .await
-        .map_err(PersistenceError::Query)?;
-        Ok(())
-    }
-}
-
-fn decode_row(row: &sqlx::postgres::PgRow) -> Result<OutboxRow, EventOutboxError> {
-    let get = |name: &str| -> Result<String, EventOutboxError> {
-        row.try_get(name)
-            .map_err(|error| EventOutboxError::Persistence(PersistenceError::Query(error)))
-    };
-    let causation: Option<String> = row
-        .try_get("causation_id")
-        .map_err(|error| EventOutboxError::Persistence(PersistenceError::Query(error)))?;
-    Ok(OutboxRow {
-        outbox_id: row
-            .try_get("outbox_id")
-            .map_err(|error| EventOutboxError::Persistence(PersistenceError::Query(error)))?,
-        subject: OutboxSubject::parse(&get("subject")?).ok_or(EventOutboxError::InvalidRow)?,
-        tenant: get("tenant_ref")?
-            .parse()
-            .map_err(|_| EventOutboxError::InvalidRow)?,
-        aggregate_id: EntityRef::parse(&get("aggregate_id")?)
-            .map_err(|_| EventOutboxError::InvalidRow)?,
-        correlation_id: EntityRef::parse(&get("correlation_id")?)
-            .map_err(|_| EventOutboxError::InvalidRow)?,
-        causation_id: causation
-            .map(|value| EntityRef::parse(&value))
-            .transpose()
-            .map_err(|_| EventOutboxError::InvalidRow)?,
-        payload: row
-            .try_get("payload")
-            .map_err(|error| EventOutboxError::Persistence(PersistenceError::Query(error)))?,
-        created_at: canonical_instant(&get("created_text")?)?,
-    })
-}
-
-/// Parses a fixed-width UTC rendering into the one canonical wire spelling.
-fn canonical_instant(text: &str) -> Result<WireTimestamp, EventOutboxError> {
-    let body = text.strip_suffix('Z').ok_or(EventOutboxError::InvalidRow)?;
-    let (whole, fraction) = body.split_once('.').unwrap_or((body, ""));
-    let fraction = fraction.trim_end_matches('0');
-    let canonical = if fraction.is_empty() {
-        format!("{whole}Z")
-    } else {
-        format!("{whole}.{fraction}Z")
-    };
-    WireTimestamp::parse(&canonical).map_err(|_| EventOutboxError::InvalidRow)
 }

@@ -10,13 +10,13 @@ use async_nats::jetstream::{
     consumer::{AckPolicy, DeliverPolicy, PullConsumer, pull},
 };
 use ratatoskr_knowledge::test_support::{TemporaryBlobRoot, TestDatabase};
-use ratatoskr_knowledge::{BlobStore, Config, ProviderResponse, ProviderUsage, ScriptedProvider};
-use ratatoskr_knowledge_service::{
-    EVENTS_STREAM, Lifecycle, Metrics, Redelivery, RedeliverySchedule,
-    spawn_ingest_workers_with_schedule,
+use ratatoskr_knowledge::{
+    BlobStore, Config, ProviderResponse, ProviderUsage, RateLimiter, ScriptedProvider,
 };
+use ratatoskr_knowledge_service::{BusWorkers, EVENTS_STREAM, Lifecycle, Metrics, WorkersHandle};
+use ratatoskr_service_runtime::Backoff;
 use sha2::{Digest as _, Sha256};
-use tokio::sync::watch;
+use tokio_util::sync::CancellationToken;
 
 use crate::ingest_support::{
     PLATFORM_ACK_WAIT, TestResult, config, eventually, provision_with_ack_wait,
@@ -33,8 +33,8 @@ pub(crate) const NOTE_TEXT: &str = "# Garden\n\nThe garden plan starts in spring
 pub(crate) const EXCERPT: &str = "The garden plan starts in spring.";
 
 /// A redelivery schedule short enough that a negative acknowledgement comes back inside a test.
-const FAST_REDELIVERY: RedeliverySchedule =
-    RedeliverySchedule::new(Duration::from_millis(20), Duration::from_millis(100));
+const FAST_REDELIVERY: Backoff =
+    Backoff::new(Duration::from_millis(20), Duration::from_millis(100));
 
 /// One broker, one test at a time: the stream and the durables are shared by name.
 pub(crate) static BROKER: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
@@ -56,14 +56,14 @@ pub(crate) struct Setup {
 
 /// A running ingest worker.
 pub(crate) struct Worker {
-    drain: watch::Sender<bool>,
-    handle: tokio::task::JoinHandle<()>,
+    shutdown: CancellationToken,
+    handle: WorkersHandle,
 }
 
 impl Worker {
     pub(crate) async fn stop(self) -> TestResult {
-        let _ignored = self.drain.send(true);
-        tokio::time::timeout(Duration::from_secs(10), self.handle).await??;
+        self.shutdown.cancel();
+        tokio::time::timeout(Duration::from_secs(15), self.handle).await???;
         Ok(())
     }
 }
@@ -111,18 +111,25 @@ impl Setup {
         config
     }
 
+    #[allow(
+        clippy::expect_used,
+        reason = "a test configuration that builds no worker is a broken test"
+    )]
     pub(crate) fn spawn_with(&self, config: Config, provider: Arc<ScriptedProvider>) -> Worker {
-        let (drain, receiver) = watch::channel(false);
-        let handle = spawn_ingest_workers_with_schedule(
+        let mut workers = BusWorkers::new(
             config,
             self.database.database.clone(),
             self.blobs.clone(),
-            Lifecycle::starting_with_ingest(),
-            receiver,
-            provider,
-            Redelivery::new(Arc::clone(&self.metrics), FAST_REDELIVERY),
+            Lifecycle::starting_with_workers(),
+            Arc::new(RateLimiter::new(Duration::ZERO)),
+            Arc::clone(&self.metrics),
         );
-        Worker { drain, handle }
+        workers.redelivery = FAST_REDELIVERY;
+        let shutdown = CancellationToken::new();
+        let handle = workers
+            .start_with_provider(shutdown.clone(), provider)
+            .expect("the test configuration builds every worker");
+        Worker { shutdown, handle }
     }
 
     pub(crate) fn spawn(&self, provider: Arc<ScriptedProvider>) -> Worker {

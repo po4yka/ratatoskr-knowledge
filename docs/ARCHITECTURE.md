@@ -555,7 +555,7 @@ The social-source facts follow the published `social-source-contracts` capabilit
 
 ### 16.3. Events emitted
 
-Live, published by the worker's outbox publishers with `Nats-Msg-Id` equal to the event id:
+Live, published by the outbox relay with `Nats-Msg-Id` equal to the event id:
 
 ```text
 evt.knowledge.analysis.completed.v1
@@ -732,9 +732,9 @@ default `127.0.0.1:9081`) serves `/live`, `/ready`, `/metrics` and `/version`, a
 domain API to) serves the capability document, search, user-content and result routes. Configuration
 refuses an API address that is not loopback or equals the operator address. `check-config` validates
 strict environment settings without binding. Readiness becomes successful after storage and the
-current schema are ready, both listeners are bound and, when recap is enabled, after both recap
-dependencies are verified. `SIGINT` and `SIGTERM` start drain; the
-process joins the recap supervisor and server shutdown within its configured bound.
+current schema are ready, both listeners are bound and, when a bus worker is enabled, while the relay
+and every enabled consumer are connected and verified. `SIGINT` and `SIGTERM` start drain; the
+process joins the workers and the server shutdown within its configured bound.
 
 An optional dedicated result-reader secret installs
 `GET /internal/channel-digest-results/{analysis_id}` on the API listener. It does not

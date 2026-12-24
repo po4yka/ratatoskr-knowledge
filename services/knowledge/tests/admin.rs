@@ -32,48 +32,26 @@ async fn readiness_follows_storage_startup_and_drain() -> Result<(), Box<dyn std
     Ok(())
 }
 
+/// A process with bus workers is ready only while each of them is.
 #[tokio::test]
-async fn channel_recap_readiness_requires_consumer_and_source_and_fails_on_drain()
--> Result<(), Box<dyn std::error::Error>> {
-    let lifecycle = Lifecycle::starting_with_channel_recap();
+async fn readiness_follows_every_bus_worker_and_the_drain() -> Result<(), Box<dyn std::error::Error>>
+{
+    let lifecycle = Lifecycle::starting_with_workers();
     let app = admin_router(lifecycle.clone(), Arc::new(Metrics::new()));
 
     bind_and_mark_ready(&lifecycle);
     assert_response(&app, "/ready", StatusCode::SERVICE_UNAVAILABLE).await?;
-    lifecycle.set_channel_recap_ready(true);
-    assert_response(&app, "/ready", StatusCode::OK).await?;
-    lifecycle.set_channel_recap_ready(false);
+    let recap = lifecycle.workers().component("recap");
+    let ingest = lifecycle.workers().component("ingest");
+    recap.ready();
     assert_response(&app, "/ready", StatusCode::SERVICE_UNAVAILABLE).await?;
-    lifecycle.set_channel_recap_ready(true);
+    ingest.ready();
+    assert_response(&app, "/ready", StatusCode::OK).await?;
+    recap.down("the durable is missing");
+    assert_response(&app, "/ready", StatusCode::SERVICE_UNAVAILABLE).await?;
+    recap.ready();
     lifecycle.begin_drain();
     assert_response(&app, "/ready", StatusCode::SERVICE_UNAVAILABLE).await?;
-    Ok(())
-}
-
-#[tokio::test]
-async fn ready_requires_ingest_when_enabled() -> Result<(), Box<dyn std::error::Error>> {
-    let lifecycle = Lifecycle::starting_with_ingest();
-    let app = admin_router(lifecycle.clone(), Arc::new(Metrics::new()));
-
-    bind_and_mark_ready(&lifecycle);
-    assert_response(&app, "/ready", StatusCode::SERVICE_UNAVAILABLE).await?;
-    lifecycle.set_ingest_ready(true);
-    assert_response(&app, "/ready", StatusCode::OK).await?;
-    lifecycle.set_ingest_ready(false);
-    assert_response(&app, "/ready", StatusCode::SERVICE_UNAVAILABLE).await?;
-    lifecycle.set_ingest_ready(true);
-    lifecycle.begin_drain();
-    assert_response(&app, "/ready", StatusCode::SERVICE_UNAVAILABLE).await?;
-
-    // Recap and ingest are both required when both are configured.
-    let both = Lifecycle::starting_with_channel_recap();
-    both.require_ingest();
-    let both_app = admin_router(both.clone(), Arc::new(Metrics::new()));
-    bind_and_mark_ready(&both);
-    both.set_channel_recap_ready(true);
-    assert_response(&both_app, "/ready", StatusCode::SERVICE_UNAVAILABLE).await?;
-    both.set_ingest_ready(true);
-    assert_response(&both_app, "/ready", StatusCode::OK).await?;
     Ok(())
 }
 

@@ -14,6 +14,7 @@ mod budget;
 mod channel_digest_recap;
 mod channel_digest_recap_context;
 mod channel_digest_recap_evaluation;
+mod channel_digest_recap_fact;
 mod channel_digest_recap_pipeline;
 mod channel_digest_recap_prompt;
 mod channel_digest_recap_result;
@@ -143,7 +144,8 @@ pub use evaluation::{
     run_committed_evaluation, run_offline, score_case, score_response_sets,
 };
 pub use event_outbox::{
-    EnqueueOutcome, EventCause, EventOutbox, EventOutboxError, OutboxFact, OutboxRow, OutboxSubject,
+    EnqueueOutcome, EventCause, EventOutbox, EventOutboxError, OutboxFact, OutboxSubject,
+    knowledge_outbox,
 };
 pub use family_analysis::{
     ArchiveAnalysis, ArchiveDecision, ArchiveProjectAnalysis, FamilyValidationError,

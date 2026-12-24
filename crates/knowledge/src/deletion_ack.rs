@@ -79,7 +79,7 @@ impl DeletionAcknowledgement {
     ///
     /// # Errors
     ///
-    /// Returns [`EventOutboxError::InvalidRow`] when the payload violates the contract.
+    /// Returns [`EventOutboxError::InvalidFact`] when the payload violates the contract.
     pub fn into_fact(self) -> Result<OutboxFact, EventOutboxError> {
         let payload = KnowledgeDeletionAcknowledged {
             acknowledged_event_id: EventId(self.acknowledged.event_id),
@@ -93,14 +93,14 @@ impl DeletionAcknowledgement {
         };
         payload
             .validate()
-            .map_err(|_| EventOutboxError::InvalidRow)?;
+            .map_err(|_| EventOutboxError::InvalidFact)?;
         Ok(OutboxFact {
             subject: OutboxSubject::DeletionAcknowledged,
             tenant: self.owner,
             aggregate_id: self.subject,
             correlation_id: self.acknowledged.correlation_id.clone(),
             causation_id: Some(self.acknowledged.causation_ref()?),
-            payload: serde_json::to_value(&payload).map_err(|_| EventOutboxError::InvalidRow)?,
+            payload: serde_json::to_value(&payload).map_err(|_| EventOutboxError::InvalidFact)?,
             dedupe_key: format!("deletion_ack:{}", self.acknowledged.event_id),
         })
     }

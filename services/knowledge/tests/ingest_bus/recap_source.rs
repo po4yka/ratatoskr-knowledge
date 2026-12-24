@@ -3,7 +3,7 @@
 //! The recap worker's bus connection and durable are readiness conditions because a missing
 //! durable is Knowledge's own misconfiguration. The channel-digests API is not: ingest and search
 //! answer without it, so its absence is the gauge `knowledge_channel_recap_source_up` and nothing
-//! more, and the recap command stays on the durable until the source answers.
+//! more, and the recap command returns to the durable, without a run, until the source answers.
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -13,11 +13,8 @@ use async_nats::jetstream::consumer::{AckPolicy, DeliverPolicy, pull};
 use async_nats::jetstream::{self, stream};
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
-use ratatoskr_knowledge::{ChannelRecapProviderMode, Config, DigestSourceSecret, RateLimiter};
-use ratatoskr_knowledge_service::{
-    Lifecycle, Listener, Metrics, admin_router, spawn_channel_recap_worker,
-};
-use tokio::sync::watch;
+use ratatoskr_knowledge::{ChannelRecapProviderMode, Config, DigestSourceSecret};
+use ratatoskr_knowledge_service::{Lifecycle, Listener, Metrics, admin_router};
 use tower::ServiceExt as _;
 
 use crate::fixtures::{
@@ -66,14 +63,12 @@ fn unreachable_address() -> Result<SocketAddr, std::io::Error> {
     std::net::TcpListener::bind("127.0.0.1:0")?.local_addr()
 }
 
-/// The ingest worker and the recap worker of one process, with its operator router.
+/// The bus workers of one process, with its operator router.
 struct Process {
     lifecycle: Lifecycle,
     metrics: Arc<Metrics>,
     app: axum::Router,
-    ingest: Worker,
-    drain: watch::Sender<bool>,
-    recap: tokio::task::JoinHandle<()>,
+    workers: Worker,
 }
 
 impl Process {
@@ -86,34 +81,20 @@ impl Process {
         config.channel_recap.digest_source_base_url = format!("http://{digest_source}/");
         config.channel_recap.digest_source_service_secret =
             Some(DigestSourceSecret::new("digest-secret".to_owned()));
-        let lifecycle = Lifecycle::starting_with_channel_recap();
-        lifecycle.require_ingest();
+        let lifecycle = Lifecycle::starting_with_workers();
         lifecycle.mark_listener_bound(Listener::Operator);
         lifecycle.mark_listener_bound(Listener::Api);
         lifecycle.mark_ready();
-        let metrics = Arc::new(Metrics::new());
-        let (drain, receiver) = watch::channel(false);
-        let recap = spawn_channel_recap_worker(
-            config.clone(),
-            harness.database.database.clone(),
-            harness.blobs(),
-            lifecycle.clone(),
-            receiver,
-            Arc::new(RateLimiter::new(Duration::ZERO)),
-            Arc::clone(&metrics),
-        );
-        let ingest = harness.spawn_with_lifecycle(
+        let workers = harness.spawn_with_lifecycle(
             config,
             routed(&[("article_prompt_v1", ARTICLE_ANALYSIS)]),
             lifecycle.clone(),
         );
         Self {
-            app: admin_router(lifecycle.clone(), Arc::clone(&metrics)),
+            app: admin_router(lifecycle.clone(), Arc::clone(&harness.metrics)),
             lifecycle,
-            metrics,
-            ingest,
-            drain,
-            recap,
+            metrics: Arc::clone(&harness.metrics),
+            workers,
         }
     }
 
@@ -134,9 +115,7 @@ impl Process {
     }
 
     async fn stop(self) -> TestResult {
-        let _ignored = self.drain.send(true);
-        tokio::time::timeout(Duration::from_secs(10), self.recap).await??;
-        self.ingest.stop().await
+        self.workers.stop().await
     }
 }
 
@@ -193,12 +172,19 @@ async fn knowledge_is_ready_while_the_digest_source_is_down() -> TestResult {
         Ok(harness.search_documents().await? == 1)
     })
     .await?;
-    // The worker must not pull while the source is down, however long it waits.
-    tokio::time::sleep(Duration::from_secs(4)).await;
+    // A run gives up after its second failed read of the manifest, so none may start now.
+    eventually(
+        "the recap command went back to the durable twice",
+        || async { Ok(recap_durable(&harness).await?.2 >= 2) },
+    )
+    .await?;
+    let runs = "select count(*) from knowledge.channel_recap_runs";
+    assert_eq!(harness.count(runs).await?, 0, "no run starts");
+    let (unacknowledged, waiting, _) = recap_durable(&harness).await?;
     assert_eq!(
-        recap_durable(&harness).await?,
-        (0, 1, 0),
-        "the recap command is still on the durable, never delivered"
+        unacknowledged + usize::try_from(waiting)?,
+        1,
+        "the bus still holds the recap command"
     );
     assert_eq!(process.ready_status().await?, StatusCode::OK);
     assert_eq!(process.source_up(), Some(0));
@@ -227,7 +213,6 @@ async fn the_recap_resumes_when_the_source_appears() -> TestResult {
         Ok(process.source_up() == Some(0))
     })
     .await?;
-    assert_eq!(recap_durable(&harness).await?.2, 0, "nothing delivered yet");
 
     let source = HttpStub::start_at(
         address,
@@ -242,7 +227,8 @@ async fn the_recap_resumes_when_the_source_appears() -> TestResult {
     })
     .await?;
     eventually("the queued command is processed", || async {
-        Ok(recap_durable(&harness).await? == (0, 0, 1))
+        let (unacknowledged, waiting, delivered) = recap_durable(&harness).await?;
+        Ok(unacknowledged == 0 && waiting == 0 && delivered >= 1)
     })
     .await?;
     assert_eq!(source.hits(&command.manifest_path), 1);

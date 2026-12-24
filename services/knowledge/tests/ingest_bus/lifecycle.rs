@@ -1,16 +1,16 @@
 //! The ingest worker against a real `JetStream`: four durable consumers, their dispositions, and
-//! the completion publisher (XR-021 CONTRACTS.md S02, S04 and S09).
+//! the relay of completion facts (XR-021 CONTRACTS.md S02, S04 and S09).
 //!
 //! The durable and stream names are compiled constants of the service, so these tests share one
 //! disposable broker and run one at a time.
 
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use ratatoskr_ai_archive_contracts::AiArchiveProvenance;
 use ratatoskr_knowledge::test_support::archive::conversation_from_json;
 use ratatoskr_knowledge::{ScriptedProvider, SourceInbox};
-use ratatoskr_knowledge_service::{IngestFamily, PUBLISH_READINESS_GRACE, PublishHealth};
+use ratatoskr_knowledge_service::IngestFamily;
 use ratatoskr_social_contracts::{SocialSourceAnalysisCompleted, SocialSourceSnapshot};
 
 use crate::fixtures::{
@@ -136,8 +136,8 @@ async fn ai_archive_conversation_is_indexed_and_tombstone_removes_it() -> TestRe
     assert_eq!(
         harness
             .count(
-                "select count(*) from knowledge.event_outbox
-                 where subject = 'knowledge.ai_archive_analysis.completed.v1'"
+                "select count(*) from knowledge.outbox
+                 where subject = 'evt.knowledge.ai_archive_analysis.completed.v1'"
             )
             .await?,
         1
@@ -412,7 +412,7 @@ async fn completion_facts_reach_the_event_stream_once() -> TestResult {
 
     eventually("the completion fact is published", || async {
         Ok(harness
-            .count("select count(*) from knowledge.event_outbox where published_at is not null")
+            .count("select count(*) from knowledge.outbox where published_at is not null")
             .await?
             == 1)
     })
@@ -451,7 +451,7 @@ async fn completion_facts_reach_the_event_stream_once() -> TestResult {
     worker.stop().await?;
 
     // Crash between the PubAck and the published_at update, then restart.
-    sqlx::query("update knowledge.event_outbox set published_at = null")
+    sqlx::query("update knowledge.outbox set published_at = null")
         .execute(harness.database.database.pool())
         .await?;
     let restarted = harness.spawn(routed(&[]));
@@ -459,7 +459,7 @@ async fn completion_facts_reach_the_event_stream_once() -> TestResult {
         "the restarted worker marks the fact published again",
         || async {
             Ok(harness
-                .count("select count(*) from knowledge.event_outbox where published_at is not null")
+                .count("select count(*) from knowledge.outbox where published_at is not null")
                 .await?
                 == 1)
         },
@@ -476,24 +476,4 @@ async fn completion_facts_reach_the_event_stream_once() -> TestResult {
     restarted.stop().await?;
     harness.database.cleanup().await?;
     Ok(())
-}
-
-#[test]
-fn publisher_failure_only_matters_after_the_grace_period() {
-    let start = Instant::now();
-    let mut health = PublishHealth::default();
-    assert!(health.healthy(start, PUBLISH_READINESS_GRACE));
-    health.record(false, start);
-    assert!(health.healthy(start + PUBLISH_READINESS_GRACE, PUBLISH_READINESS_GRACE));
-    assert!(!health.healthy(
-        start + PUBLISH_READINESS_GRACE + Duration::from_secs(1),
-        PUBLISH_READINESS_GRACE
-    ));
-    health.record(false, start + Duration::from_secs(40));
-    assert!(
-        !health.healthy(start + Duration::from_secs(41), PUBLISH_READINESS_GRACE),
-        "a repeated failure does not restart the clock"
-    );
-    health.record(true, start + Duration::from_secs(42));
-    assert!(health.healthy(start + Duration::from_secs(43), PUBLISH_READINESS_GRACE));
 }
