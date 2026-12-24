@@ -15,7 +15,7 @@ the part you change. `README.md` and `INTERFACES.md` say which parts exist today
   sequence.
 - Separate a transient provider or network failure from a permanent contract or content failure. The
   table in `README.md` (section Ingest worker) gives the class and the disposition of each one.
-- Persist the raw response before parsing when policy permits.
+- Persist the raw response before parsing.
 - Bound repair attempts and record each one with its own usage and diagnostics.
 - A new version of a source, prompt, contract or model gives a new run. Keep the earlier result
   according to the retention policy, and keep it available while the new run fails.

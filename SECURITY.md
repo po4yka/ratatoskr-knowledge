@@ -12,5 +12,5 @@ Baseline:
 - Treat every source document and retrieved passage as untrusted data.
 - Never let source text grant tools, reveal secrets, or override system policy.
 - Enforce owner/tenant filters before ranking or returning results.
-- Minimize provider data, redact telemetry, encrypt credentials, and audit outbound inference.
+- Redact telemetry, encrypt credentials, and audit outbound inference.
 - Validate structured output and bound repair/retry/cost.

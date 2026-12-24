@@ -8,7 +8,7 @@
   context builder.
 - [x] 4. Add the scripted provider, strict validation, durable attempts, bounded retry and repair,
   protected raw output, atomic persistence, and replay.
-- [x] 5. Add one real provider adapter behind privacy, timeout, rate, cancellation, and budget
+- [x] 5. Add one real provider adapter behind timeout, rate, cancellation, and budget
   controls.
 - [x] 6. Implement PostgreSQL FTS and authorization-aware search documents.
 - [x] 7. Add pgvector embeddings, chunk and model versioning, and hybrid ranking.
