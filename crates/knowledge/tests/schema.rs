@@ -74,6 +74,7 @@ async fn owned_schema_applies_twice_without_cross_schema_objects()
     .await?;
     for expected in [
         "analysis_attempts_reason_check",
+        "analysis_outputs_document_object_check",
         "analysis_outputs_result_object_check",
         "analysis_runs_state_check",
         "source_refs_digest_algorithm_check",

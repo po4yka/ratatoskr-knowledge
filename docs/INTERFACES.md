@@ -15,6 +15,9 @@ routes the Knowledge domain API to) exposes only:
 
 - `GET /v1/capabilities`;
 - `GET /internal/search?tenant=<tenant>&q=<query>&read_state=read|unread&limit=<n>&offset=<n>`;
+- `GET /internal/analyses/{analysis_id}?tenant=<tenant>`, one accepted analysis with its citations;
+- `GET /internal/analyses/{analysis_id}/document?tenant=<tenant>&offset=<n>`, the exact document of that
+  analysis in pages ([analysis read](specs/analysis-read.md));
 - `POST /internal/user-content/command`, including the narrow `set_read_state` operation;
 - `GET /internal/user-content/collection`.
 - `GET /internal/channel-digest-results/{analysis_id}` when the dedicated result-reader secret is
@@ -103,6 +106,8 @@ read-through boundary for the channel-digest service, not a public analysis API.
   removes the ones no row references; deletion never enumerates the blob root.
 - `ChannelRecapRunStore::read_completed_result` joins a terminal recap run to its owned result by
   opaque result identity, revalidates digest and type, and returns only the typed projection.
+
+`read_analysis` and `read_analysis_document` are the tenant-scoped reads behind the two analysis routes.
 
 There are no public analysis routes. The optional recap worker opens and verifies but never creates
 the fixed JetStream durable; Platform/source services remain owners of public APIs and channel data.

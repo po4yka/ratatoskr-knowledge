@@ -54,8 +54,8 @@ async fn newest_accepted_output_carries_effective_read_state()
         .await?;
         sqlx::query(
             "insert into knowledge.analysis_outputs (
-                 output_id, run_id, result, raw_response, accepted
-             ) values ($1, $2, '{}'::jsonb, '{}'::jsonb, true)",
+                 output_id, run_id, result, raw_response, document, accepted
+             ) values ($1, $2, '{}'::jsonb, '{}'::jsonb, '{}'::jsonb, true)",
         )
         .bind(output_id)
         .bind(run_id)
@@ -456,8 +456,8 @@ async fn insert_fixture_run_output(
     .await?;
     let output_id = uuid::Uuid::now_v7();
     sqlx::query(
-        "insert into knowledge.analysis_outputs (output_id, run_id, result, raw_response)
-         values ($1, $2, '{}', '{}')",
+        "insert into knowledge.analysis_outputs (output_id, run_id, result, raw_response, document)
+         values ($1, $2, '{}', '{}', '{}')",
     )
     .bind(output_id)
     .bind(run_id)

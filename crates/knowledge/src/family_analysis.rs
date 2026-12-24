@@ -155,13 +155,7 @@ pub fn archive_context(conversation: &AiConversation) -> String {
         result.push_str("message_id: ");
         result.push_str(message.external_message_id.as_str());
         result.push_str("\nrole: ");
-        result.push_str(match message.author_role {
-            AiAuthorRole::User => "user",
-            AiAuthorRole::Assistant => "assistant",
-            AiAuthorRole::System => "system",
-            AiAuthorRole::Tool => "tool",
-            _ => "unknown",
-        });
+        result.push_str(role_name(message.author_role));
         result.push('\n');
         for part in &message.parts {
             match part {
@@ -182,11 +176,22 @@ pub fn archive_context(conversation: &AiConversation) -> String {
     result
 }
 
+/// The name of an author role in the model context and in the analyzed document.
+pub(crate) const fn role_name(role: AiAuthorRole) -> &'static str {
+    match role {
+        AiAuthorRole::User => "user",
+        AiAuthorRole::Assistant => "assistant",
+        AiAuthorRole::System => "system",
+        AiAuthorRole::Tool => "tool",
+        _ => "unknown",
+    }
+}
+
 /// The longest `lead` of a conversation's search document, in characters.
 const ARCHIVE_LEAD_CHARACTERS: usize = 280;
 
 /// The plain text of one message: its text and markdown parts joined by newlines.
-fn message_text(message: &AiMessage) -> String {
+pub(crate) fn message_text(message: &AiMessage) -> String {
     message
         .parts
         .iter()

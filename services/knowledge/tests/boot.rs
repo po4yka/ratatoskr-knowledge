@@ -334,8 +334,8 @@ async fn seed_run_with_responses(
     .await?;
 
     let (output_id,): (sqlx::types::Uuid,) = sqlx::query_as(
-        "insert into knowledge.analysis_outputs (output_id, run_id, result, raw_response)
-         values (gen_random_uuid(), $1, '{}', $2) returning output_id",
+        "insert into knowledge.analysis_outputs (output_id, run_id, result, raw_response, document)
+         values (gen_random_uuid(), $1, '{}', $2, '{}') returning output_id",
     )
     .bind(run_id)
     .bind(reference)
