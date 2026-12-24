@@ -14,7 +14,7 @@ use ratatoskr_knowledge::{
 };
 use ratatoskr_notes_contracts::{FileChangeKind, FileChanged, VaultConnected, VaultDisconnected};
 
-use crate::ingest::IngestContext;
+use crate::ingest::{IngestContext, IngestFamily};
 use crate::ingest_handlers::{Outcome, analysis_failure, decode, inbox_failure};
 
 const NOTES_PRODUCERS: &[&str] = &["ratatoskr-notes"];
@@ -59,7 +59,14 @@ impl<P: LlmProvider> IngestContext<P> {
             _ => return Outcome::Reject("change_kind"),
         }
         match inbox.accept_change(&guard).await {
-            Ok(NoteAdmission::Current) => {}
+            Ok(NoteAdmission::Current) => {
+                let replaced = self
+                    .replace_waiting(IngestFamily::NotesFiles, &envelope)
+                    .await;
+                if let Err(outcome) = replaced {
+                    return outcome;
+                }
+            }
             // A stale change of a removed connection may have removed what a missed removal
             // left, so its queued blobs are erased too.
             Ok(NoteAdmission::Stale) => return self.erase_removed_blobs().await,

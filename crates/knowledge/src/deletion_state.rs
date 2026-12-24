@@ -23,6 +23,7 @@ pub(crate) struct InboxStateCounts {
     pub(crate) notes_disconnections: u64,
     pub(crate) capture_operations: u64,
     pub(crate) budget_notices: u64,
+    pub(crate) deferred_deliveries: u64,
 }
 
 async fn delete_one(
@@ -119,6 +120,8 @@ async fn delete_tenant_state(
     let capture_operations =
         delete_tenant_rows(transaction, "capture_operations", tenant_ref).await?;
     let budget_notices = delete_tenant_rows(transaction, "budget_notices", tenant_ref).await?;
+    let deferred_deliveries =
+        delete_tenant_rows(transaction, "deferred_deliveries", tenant_ref).await?;
     Ok(InboxStateCounts {
         source_analysis_inbox,
         source_analysis_heads,
@@ -131,6 +134,7 @@ async fn delete_tenant_state(
         notes_disconnections,
         capture_operations,
         budget_notices,
+        deferred_deliveries,
     })
 }
 
@@ -176,13 +180,31 @@ async fn delete_source_state(
         source_document_id,
     )
     .await?;
+    let deferred_deliveries =
+        delete_deferred_source(transaction, tenant_ref, source_document_id).await?;
     Ok(InboxStateCounts {
         source_analysis_inbox,
         source_analysis_heads,
         ai_archive_object_inbox,
         repository_analysis_requests,
+        deferred_deliveries,
         ..InboxStateCounts::default()
     })
+}
+
+/// The deliveries of one source that wait for a budget or an operator.
+pub(crate) async fn delete_deferred_source(
+    transaction: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    tenant_ref: &str,
+    source_id: &str,
+) -> Result<u64, DeletionError> {
+    delete_two(
+        transaction,
+        "delete from knowledge.deferred_deliveries where tenant_ref = $1 and source_id = $2",
+        tenant_ref,
+        source_id,
+    )
+    .await
 }
 
 /// The deliveries keyed by one archive; the tombstones and their dedup receipts stay.
@@ -227,10 +249,18 @@ async fn delete_archive_state(
         ai_archive_id,
     )
     .await?;
+    let deferred_deliveries = delete_two(
+        transaction,
+        "delete from knowledge.deferred_deliveries where tenant_ref = $1 and archive_id = $2",
+        tenant_ref,
+        ai_archive_id,
+    )
+    .await?;
     Ok(InboxStateCounts {
         source_analysis_inbox,
         source_analysis_heads,
         ai_archive_object_inbox,
+        deferred_deliveries,
         ..InboxStateCounts::default()
     })
 }
@@ -255,7 +285,8 @@ pub(crate) async fn inbox_state_survivors(
                  + (select count(*) from knowledge.notes_files where tenant_ref = $1)
                  + (select count(*) from knowledge.notes_disconnections where tenant_ref = $1)
                  + (select count(*) from knowledge.capture_operations where tenant_ref = $1)
-                 + (select count(*) from knowledge.budget_notices where tenant_ref = $1)",
+                 + (select count(*) from knowledge.budget_notices where tenant_ref = $1)
+                 + (select count(*) from knowledge.deferred_deliveries where tenant_ref = $1)",
             )
             .bind(tenant_ref)
             .fetch_one(pool)
@@ -277,7 +308,9 @@ pub(crate) async fn inbox_state_survivors(
                  + (select count(*) from knowledge.ai_archive_object_inbox
                     where tenant_ref = $1 and object_id = $2)
                  + (select count(*) from knowledge.repository_analysis_requests
-                    where tenant_ref = $1 and repository_id::text = $2)"
+                    where tenant_ref = $1 and repository_id::text = $2)
+                 + (select count(*) from knowledge.deferred_deliveries
+                    where tenant_ref = $1 and source_id = $2)"
             )))
             .bind(tenant_ref)
             .bind(source_document_id)
@@ -295,6 +328,8 @@ pub(crate) async fn inbox_state_survivors(
                     where tenant_ref = $1 and archive_id = $2
                       and subject <> '{TOMBSTONE_SUBJECT}')
                  + (select count(*) from knowledge.ai_archive_object_inbox
+                    where tenant_ref = $1 and archive_id = $2)
+                 + (select count(*) from knowledge.deferred_deliveries
                     where tenant_ref = $1 and archive_id = $2)"
             )))
             .bind(tenant_ref)

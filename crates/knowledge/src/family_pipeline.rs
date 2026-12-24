@@ -24,7 +24,7 @@ use crate::repository_analysis::repository_digest;
 use crate::run_driver::{DriveFailure, Rejected, RunDriver};
 use crate::search::{SearchDocumentProjection, show_output};
 use crate::{
-    AnalysisIdentity, BlobError, BlobStore, Database, EventCause, EventOutboxError,
+    AnalysisIdentity, BlobError, BlobStore, Database, DeferReason, EventCause, EventOutboxError,
     FamilyValidationError, GenerationRequest, LlmProvider, NoteAnalysis, NoteRevision,
     PersistenceError, ProviderError, RepositoryAnalysis, RepositoryAnalysisAdmission,
     RepositoryAnalysisConsumer, RepositoryAnalysisError, SocialAnalysis, SourceInbox,
@@ -118,11 +118,13 @@ impl FamilyPipelineError {
         }
     }
 
-    /// Whether only an operator can make a later delivery succeed: the provider refused the call
-    /// for a reason such as a rejected credential or an empty balance.
+    /// What the analysis waits for when the provider refused it without a near end.
     #[must_use]
-    pub const fn needs_operator(&self) -> bool {
-        matches!(self, Self::Provider(error) if error.needs_operator())
+    pub const fn defer_reason(&self) -> Option<DeferReason> {
+        match self {
+            Self::Provider(error) => error.defer_reason(),
+            _ => None,
+        }
     }
 }
 

@@ -160,6 +160,7 @@ create table if not exists knowledge.deletion_records (
     notes_disconnections_deleted integer not null default 0,
     capture_operations_deleted integer not null default 0,
     budget_notices_deleted integer not null default 0,
+    deferred_deliveries_deleted integer not null default 0,
     blob_digests_removed integer not null,
     completed_at timestamptz not null default now(),
     constraint deletion_records_scope_check check (scope in ('tenant', 'source', 'archive'))
@@ -840,6 +841,34 @@ create table if not exists knowledge.budget_notices (
     constraint budget_notices_measure_check check (measure in ('token', 'cost')),
     constraint budget_notices_window_check check (budget_window in ('daily', 'monthly'))
 );
+
+-- An ingest delivery that waits for a spend budget or an operator. Its message is acknowledged, so
+-- this row is the only thing that brings the analysis back. The envelope can hold the full text of
+-- the source. `failing` is the time that the delivery failed for another reason.
+create table if not exists knowledge.deferred_deliveries (
+    event_id        uuid        primary key,
+    family          text        not null,
+    tenant_ref      text        not null,
+    source_id       text        not null,
+    archive_id      text,
+    envelope        bytea       not null,
+    reason          text        not null,
+    attempts        integer     not null default 0,
+    failing         interval    not null default interval '0',
+    waiting_since   timestamptz not null default now(),
+    attempted_at    timestamptz not null default now(),
+    next_attempt_at timestamptz not null,
+    constraint deferred_deliveries_family_check check (family in (
+        'documents', 'notes_files', 'repository', 'ai_archive', 'social'
+    )),
+    constraint deferred_deliveries_reason_check check (reason in ('budget', 'operator', 'failure'))
+);
+
+create index if not exists deferred_deliveries_due_idx
+    on knowledge.deferred_deliveries (next_attempt_at);
+
+create index if not exists deferred_deliveries_source_idx
+    on knowledge.deferred_deliveries (tenant_ref, source_id);
 
 create index if not exists outbox_unpublished_idx on knowledge.outbox (position)
     where published_at is null and undeliverable_at is null;

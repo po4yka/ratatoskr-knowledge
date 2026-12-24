@@ -1,10 +1,10 @@
 //! The repository family waits out a provider that only an operator or the spend window can fix,
 //! and keeps its five-delivery budget for plain transient faults (XR-021 CONTRACTS.md R6-01).
 //!
-//! The provider refuses the call for eight deliveries, past the budget of five, and then answers.
+//! The provider refuses eight calls, past the delivery budget of five, and then answers.
 //! The request must stay pending the whole time: no `failed` fact is ever published, the run's
-//! calls are not spent, the redeliveries are counted and logged without content, and one completed
-//! fact ends the wait.
+//! calls are not spent, the message is acknowledged after the first refusal, and one completed fact
+//! ends the wait.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -17,9 +17,7 @@ use crate::fixtures::{HttpStub, README, REPOSITORY_ANALYSIS_PRESENT, response, r
 use crate::harness::{BROKER, Harness};
 use crate::ingest_support::{TestResult, eventually};
 use crate::log_capture::{Captured, capture};
-use crate::redelivery::{
-    DELIVERIES_PAST_THE_OLD_BUDGET, assert_counted, quiet, redelivered_until, rejecting_provider,
-};
+use crate::redelivery::{DELIVERIES_PAST_THE_OLD_BUDGET, assert_waited, rejecting_provider};
 use crate::repository::{only_fact, publish_request, readme_path, request_state};
 
 const COMPLETED_SUBJECT: &str = "evt.knowledge.repository_analysis.completed.v1";
@@ -37,11 +35,9 @@ async fn completes_without_a_failed_fact(harness: &Harness) -> TestResult {
 }
 
 /// Runs one repository request against `provider` until it completes, then checks everything the
-/// wait must leave behind except the provider's own request count. `class` is the class every
-/// redelivery from the second on is logged under.
+/// wait must leave behind except the provider's own request count.
 async fn waits_out<P: LlmProvider + 'static>(
     provider: Arc<P>,
-    class: &str,
 ) -> Result<(Harness, Captured), Box<dyn std::error::Error>> {
     let (logs, _guard) = capture();
     let harness = Harness::start_fast().await?;
@@ -50,13 +46,8 @@ async fn waits_out<P: LlmProvider + 'static>(
     let worker = harness.spawn_with(config, provider);
 
     completes_without_a_failed_fact(&harness).await?;
-    redelivered_until(
-        &harness,
-        IngestFamily::Repository,
-        DELIVERIES_PAST_THE_OLD_BUDGET + 1,
-    )
-    .await?;
-    quiet(&harness, IngestFamily::Repository).await?;
+    harness.settled(IngestFamily::Repository, 1).await?;
+    harness.waiting(0).await?;
     assert_eq!(harness.facts_on(FAILED_SUBJECT).await?.len(), 0);
     assert_eq!(harness.facts_on(COMPLETED_SUBJECT).await?.len(), 1);
     assert_eq!(request_state(&harness).await?, "completed");
@@ -72,8 +63,10 @@ async fn waits_out<P: LlmProvider + 'static>(
         1,
         "only the accepted answer is a spent call"
     );
-    assert_counted(&harness).await?;
-    assert_logged_without_content(&logs, class);
+    assert_waited(&logs, IngestFamily::Repository);
+    assert_eq!(logs.lines_containing("sk-or-v1-LEAKME"), 0, "no credential");
+    assert_eq!(logs.lines_containing("A Rust library"), 0, "no content");
+    assert_eq!(logs.lines_containing("Quokkas"), 0, "no README");
     worker.stop().await?;
     Ok((harness, logs))
 }
@@ -87,33 +80,7 @@ async fn spent_attempts(harness: &Harness) -> Result<i64, sqlx::Error> {
         .await
 }
 
-fn assert_logged_without_content(logs: &Captured, class: &str) {
-    let warnings: Vec<String> = logs
-        .text()
-        .lines()
-        .filter(|line| line.contains("will be redelivered"))
-        .map(str::to_owned)
-        .collect();
-    for delivered in 2..=DELIVERIES_PAST_THE_OLD_BUDGET {
-        assert!(
-            warnings.iter().any(|line| {
-                line.contains("family=\"repository\"")
-                    && line.contains(&format!("class=\"{class}\""))
-                    && line.contains(&format!("delivered={delivered}"))
-            }),
-            "delivery {delivered} is logged with its family and class {class}: {warnings:?}"
-        );
-    }
-    assert!(
-        !warnings.iter().any(|line| line.contains("delivered=1")),
-        "the first failure is not a redelivery"
-    );
-    assert_eq!(logs.lines_containing("sk-or-v1-LEAKME"), 0, "no credential");
-    assert_eq!(logs.lines_containing("A Rust library"), 0, "no content");
-    assert_eq!(logs.lines_containing("Quokkas"), 0, "no README");
-}
-
-/// A real adapter that is refused with 401 on eight deliveries: the credential is an operator
+/// A real adapter that is refused with 401 on eight calls: the credential is an operator
 /// matter, so the request waits and completes once it works.
 #[tokio::test]
 async fn a_rejected_credential_does_not_lose_a_repository_request() -> TestResult {
@@ -124,7 +91,7 @@ async fn a_rejected_credential_does_not_lose_a_repository_request() -> TestResul
         REPOSITORY_ANALYSIS_PRESENT,
     )
     .await?;
-    let (harness, _logs) = waits_out(provider, "provider_operator_action").await?;
+    let (harness, _logs) = waits_out(provider).await?;
     assert_eq!(
         transport.request_count()?,
         9,
@@ -135,7 +102,7 @@ async fn a_rejected_credential_does_not_lose_a_repository_request() -> TestResul
 }
 
 /// The adapter's classification is not what makes the wait: a provider that reports an operator
-/// failure on eight deliveries is waited out the same way.
+/// failure on eight calls is waited out the same way.
 #[tokio::test]
 async fn an_operator_action_failure_does_not_lose_a_repository_request() -> TestResult {
     let _serial = BROKER.lock().await;
@@ -143,29 +110,7 @@ async fn an_operator_action_failure_does_not_lose_a_repository_request() -> Test
         .map(|_| Err(ProviderError::OperatorAction))
         .collect();
     script.push(Ok(response(REPOSITORY_ANALYSIS_PRESENT)));
-    let (harness, _logs) = waits_out(
-        Arc::new(ScriptedProvider::new(script)),
-        "provider_operator_action",
-    )
-    .await?;
-    harness.database.cleanup().await?;
-    Ok(())
-}
-
-/// A spend ceiling that refuses the call on eight deliveries and then lifts: the request is
-/// redelivered, never settled, and completes after the rollover.
-#[tokio::test]
-async fn a_spend_budget_refusal_does_not_lose_a_repository_request() -> TestResult {
-    let _serial = BROKER.lock().await;
-    let mut script: Vec<_> = (0..DELIVERIES_PAST_THE_OLD_BUDGET)
-        .map(|_| Err(ProviderError::BudgetExhausted))
-        .collect();
-    script.push(Ok(response(REPOSITORY_ANALYSIS_PRESENT)));
-    let (harness, _logs) = waits_out(
-        Arc::new(ScriptedProvider::new(script)),
-        "repository_analysis",
-    )
-    .await?;
+    let (harness, _logs) = waits_out(Arc::new(ScriptedProvider::new(script))).await?;
     harness.database.cleanup().await?;
     Ok(())
 }

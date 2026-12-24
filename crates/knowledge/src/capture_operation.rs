@@ -220,16 +220,31 @@ impl<'a> CaptureOperations<'a> {
              on conflict (tenant_ref, operation_id) do update
                  set cancel_requested_at = coalesce(o.cancel_requested_at, now())
                  where o.reported_status is null
+                    or (o.reported_status = $3 and o.ready_raised_at is null)
              returning run_id",
         )
         .bind(operation.tenant.to_string())
         .bind(operation.operation_id.0)
+        .bind(CaptureEnd::Deferred.status())
         .fetch_optional(self.database.pool())
         .await
         .map_err(PersistenceError::Query)?;
         let Some((Some(run_id),)) = recorded else {
             return Ok(());
         };
+        // An analysis that waits is due now: its handler sees the cancel, makes no call and ends.
+        // Another capture of the same document is refused once more and waits on.
+        sqlx::query(
+            "update knowledge.deferred_deliveries d set next_attempt_at = now()
+             from knowledge.analysis_runs r
+             join knowledge.source_refs s on s.source_ref_id = r.source_ref_id
+             where r.run_id = $1 and d.family = 'documents'
+               and d.tenant_ref = s.tenant_ref and d.source_id = s.source_document_id",
+        )
+        .bind(run_id)
+        .execute(self.database.pool())
+        .await
+        .map_err(PersistenceError::Query)?;
         // The executor of a run holds this lock, and looks for a cancel after it lets go.
         let Some(lock) = RunLock::acquire(self.database, run_id).await? else {
             return Ok(());

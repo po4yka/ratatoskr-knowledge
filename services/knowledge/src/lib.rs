@@ -10,6 +10,7 @@ mod api_library;
 mod bus;
 mod cancels;
 mod channel_recap;
+mod deferral;
 mod inbox_cleanup;
 mod ingest;
 mod ingest_deletion;

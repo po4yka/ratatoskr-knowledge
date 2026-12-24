@@ -88,6 +88,7 @@ read the result. `ratatoskr-channel-digests` sends the request, owns the manifes
 - Each call has the provider deadline and an output token bound, and passes the shared request limiter and
   [budget ledger](real-model-providers.md). The worker handles one message at a time.
 - An operator-fixable refusal and a used spend budget are not waited out here: the run fails as unavailable.
+  [Deferred deliveries](deferred-deliveries.md) gives the reason.
 - A per-run advisory lock covers the execution. A redelivered run continues from its stored state, and a stored response is
   never requested again. After a stop during the first call exactly one more call is made. After a stop during the second
   call the run fails as unavailable.

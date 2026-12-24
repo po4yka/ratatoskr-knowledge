@@ -4,7 +4,7 @@ use std::fmt::Write as _;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 
-use ratatoskr_knowledge::RankingPath;
+use ratatoskr_knowledge::{DeferredStats, RankingPath};
 
 /// Label-free counters shared by the indexing worker and the operator plane.
 ///
@@ -23,6 +23,8 @@ pub struct Metrics {
     channel_recap_source_up: AtomicBool,
     /// Empty until the outbox was read once.
     outbox_undeliverable: OnceLock<AtomicI64>,
+    /// How many deliveries wait, and the seconds of the oldest. Empty until they were read once.
+    deferred: OnceLock<(AtomicI64, AtomicI64)>,
 }
 
 impl Metrics {
@@ -72,6 +74,13 @@ impl Metrics {
         self.outbox_undeliverable
             .get_or_init(AtomicI64::default)
             .store(facts, Ordering::Relaxed);
+    }
+
+    /// Records how many deliveries wait for a budget or an operator, and how long the oldest does.
+    pub fn set_deferred(&self, stats: DeferredStats) {
+        let (waiting, oldest) = self.deferred.get_or_init(Default::default);
+        waiting.store(stats.waiting, Ordering::Relaxed);
+        oldest.store(stats.oldest_seconds, Ordering::Relaxed);
     }
 
     /// Records which ranking path served one search request.
@@ -140,6 +149,15 @@ impl Metrics {
                 "# TYPE ratatoskr_knowledge_outbox_undeliverable gauge\nratatoskr_knowledge_outbox_undeliverable {}",
                 facts.load(Ordering::Relaxed)
             );
+        }
+        if let Some((waiting, oldest)) = self.deferred.get() {
+            for (name, value) in [
+                ("ratatoskr_knowledge_deferred_deliveries", waiting),
+                ("ratatoskr_knowledge_deferred_oldest_seconds", oldest),
+            ] {
+                let value = value.load(Ordering::Relaxed);
+                let _ = writeln!(text, "# TYPE {name} gauge\n{name} {value}");
+            }
         }
         text
     }

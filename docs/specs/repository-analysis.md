@@ -38,7 +38,8 @@ answers with exactly one terminal fact. The Catalog and GitHub services see the 
 ## Spend
 
 A repository call is checked against the shared [budget ledger](real-model-providers.md) before it is made.
-When earlier work of any family used the budget, the provider is not called and the request stays pending.
+When earlier work of any family used the budget, the provider is not called and the request stays pending
+and [waits in the database](deferred-deliveries.md).
 
 ## Terminal fact
 

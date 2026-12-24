@@ -155,6 +155,8 @@ impl Harness {
         );
         workers.redelivery = self.schedule;
         workers.ack_rearm_after = self.ack_rearm_after;
+        workers.deferred_retry = FAST_REDELIVERY;
+        workers.deferred_poll = Duration::from_millis(20);
         let shutdown = CancellationToken::new();
         let handle = workers
             .start_with_provider(shutdown.clone(), provider)
@@ -186,6 +188,25 @@ impl Harness {
     pub(crate) async fn search_documents(&self) -> Result<i64, sqlx::Error> {
         self.count("select count(*) from knowledge.search_documents")
             .await
+    }
+
+    /// Waits until `count` deliveries wait in the database.
+    pub(crate) async fn waiting(&self, count: i64) -> TestResult {
+        eventually("the deliveries wait in the database", || async {
+            Ok(self.rows_in(&["deferred_deliveries"]).await? == count)
+        })
+        .await
+    }
+
+    /// Lets the next budget window start for every delivery that waits for it.
+    pub(crate) async fn open_budget_window(&self) -> TestResult {
+        sqlx::query(
+            "update knowledge.deferred_deliveries set next_attempt_at = now()
+             where reason = 'budget'",
+        )
+        .execute(self.database.database.pool())
+        .await?;
+        Ok(())
     }
 
     /// The number of rows across `tables`, each a `knowledge` table name.

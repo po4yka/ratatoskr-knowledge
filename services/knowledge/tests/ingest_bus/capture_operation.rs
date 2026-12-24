@@ -339,11 +339,13 @@ async fn a_long_wait_ends_the_capture_and_the_analysis_still_comes() -> TestResu
         Ok(response(ARTICLE_ANALYSIS)),
     ]));
     publish_document(&harness, EVENT_A, Some(FIRST)).await?;
+    harness.waiting(1).await?;
+    harness.open_budget_window().await?;
     eventually("the document is searchable", || async {
         Ok(harness.search_documents().await? == 1)
     })
     .await?;
-    harness.settled(IngestFamily::Documents, 3).await?;
+    harness.settled(IngestFamily::Documents, 1).await?;
     let found = reported(&harness, 1).await?;
     assert_eq!(found[0].status, OperationStatus::PartiallySucceeded);
     assert_eq!(outcome(&found[0]), warned("knowledge.analysis.deferred"));
@@ -371,8 +373,36 @@ async fn a_long_wait_ends_the_capture_and_the_analysis_still_comes() -> TestResu
         .execute(harness.database.database.pool())
         .await?;
     publish_document(&harness, EVENT_B, Some(FIRST)).await?;
-    harness.settled(IngestFamily::Documents, 4).await?;
+    harness.settled(IngestFamily::Documents, 2).await?;
     assert_eq!(harness.rows_in(&["outbox"]).await?, 0);
+    worker.stop().await?;
+    harness.database.cleanup().await?;
+    Ok(())
+}
+
+/// The wait ended the operation, so nothing more is reported. The analysis that nobody wants any
+/// more is not made, and the text of the document does not stay in the row.
+#[tokio::test]
+async fn a_cancel_ends_an_analysis_that_waits() -> TestResult {
+    let _serial = BROKER.lock().await;
+    let harness = Harness::start_fast().await?;
+    let provider = scripted([
+        Err(ProviderError::BudgetExhausted),
+        Ok(response(ARTICLE_ANALYSIS)),
+    ]);
+    let worker = harness.spawn(Arc::clone(&provider));
+    publish_document(&harness, EVENT_A, Some(FIRST)).await?;
+    harness.waiting(1).await?;
+    reported(&harness, 1).await?;
+
+    cancel(&harness, FIRST, OWNER).await?;
+
+    harness.waiting(0).await?;
+    assert_eq!(provider.call_count()?, 1);
+    assert_eq!(harness.search_documents().await?, 0);
+    let found = reported(&harness, 1).await?;
+    assert_eq!(outcome(&found[0]), warned("knowledge.analysis.deferred"));
+    assert_eq!(harness.facts_on(NOTIFICATIONS).await?.len(), 0);
     worker.stop().await?;
     harness.database.cleanup().await?;
     Ok(())
