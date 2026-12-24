@@ -96,6 +96,20 @@ Tests: `services/knowledge/tests/ingest_bus/capture_operation.rs`.
 - A failure during a removal that can recover is redelivered without a limit. A repeat of an applied tombstone
   first finishes the pending blob erasure and is then acknowledged.
 
+## How long a delivery is kept
+
+- Each claimed delivery of the social and AI archive families has a row with its event id. An hourly pass deletes a row
+  8 days after it was accepted, one day more than the streams keep a message. A message that comes back later is
+  ordered by its time against the head of its source, so an older one is not analysed.
+- The current head of a source stays, because its analysis reads the stored snapshot. A deletion removes it. Only the
+  head is analysed, and a delivery that another one replaced is settled without an analysis, so no analysis that waits
+  for a budget or an operator needs a deleted row.
+- The receipt of an archive tombstone stays, because the producer repeats the tombstone until it sees the
+  acknowledgement. A later tombstone of the same subject or archive keeps it too.
+- The receipt of a channel recap command stays with its run. Both hold no content, and they stop a second recap.
+
+Test: `crates/knowledge/tests/inbox_retention.rs`.
+
 ## Deletion acknowledgement
 
 - Knowledge publishes one `knowledge.deletion.acknowledged.v1` for each deletion fact that it applied or refused.

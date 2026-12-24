@@ -173,8 +173,6 @@ impl<'a> SourceInbox<'a> {
                 .map_err(PersistenceError::Query)?;
             return Ok(SourceInboxAdmission::Duplicate);
         }
-        self.remove_source_state(&mut transaction, "social", &tenant_ref, &source_id)
-            .await?;
         execute_deletion(
             &mut transaction,
             &DeletionScope::Source {
@@ -411,8 +409,6 @@ impl<'a> SourceInbox<'a> {
                 .map_err(PersistenceError::Query)?;
             return Ok(SourceInboxAdmission::Duplicate);
         }
-        self.remove_tombstoned_inbox_sources(&mut transaction, tombstone)
-            .await?;
         if !insert_receipt(&mut transaction, &delivery).await? {
             transaction
                 .commit()
@@ -429,103 +425,48 @@ impl<'a> SourceInbox<'a> {
         Ok(SourceInboxAdmission::AcceptedCurrent)
     }
 
-    async fn remove_tombstoned_inbox_sources(
+    /// Deletes up to `limit` deliveries that were claimed more than `age` ago and that nothing needs
+    /// any more, and returns how many.
+    ///
+    /// The head of a source stays, because its analysis reads the stored snapshot. The receipt of a
+    /// tombstone stays, because its producer repeats it until it sees the acknowledgement. `age`
+    /// must exceed the 7 days for which the streams keep a message.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PersistenceError`] when the delete fails.
+    pub async fn delete_old(
         &self,
-        transaction: &mut sqlx::Transaction<'_, sqlx::Postgres>,
-        tombstone: &AiArchiveTombstone,
-    ) -> Result<(), SourceInboxError> {
-        let tenant_ref = tombstone.owner.to_string();
-        match &tombstone.subject {
-            AiArchiveTombstoneSubject::Archive => {
-                let archive_id = tombstone.ai_archive_id.to_string();
-                sqlx::query(
-                    "delete from knowledge.source_analysis_heads
-                     where family = 'ai_archive' and tenant_ref = $1 and exists (
-                         select 1 from knowledge.source_analysis_inbox inbox
-                         where inbox.event_id = knowledge.source_analysis_heads.inbox_event_id
-                           and inbox.archive_id = $2
-                     )",
-                )
-                .bind(&tenant_ref)
-                .bind(&archive_id)
-                .execute(&mut **transaction)
+        age: std::time::Duration,
+        limit: u32,
+    ) -> Result<u64, PersistenceError> {
+        let mut deleted = 0;
+        for statement in [
+            "with old as materialized (
+                 select i.event_id from knowledge.source_analysis_inbox i
+                 where i.accepted_at < now() - make_interval(secs => $1::double precision)
+                   and i.subject <> 'ai_archive.subject.tombstoned.v1'
+                   and not exists (select 1 from knowledge.source_analysis_heads h
+                                   where h.inbox_event_id = i.event_id)
+                 limit $2 for update skip locked)
+             delete from knowledge.source_analysis_inbox gone using old
+             where gone.event_id = old.event_id",
+            "with old as materialized (
+                 select event_id from knowledge.ai_archive_object_inbox
+                 where accepted_at < now() - make_interval(secs => $1::double precision)
+                 limit $2 for update skip locked)
+             delete from knowledge.ai_archive_object_inbox gone using old
+             where gone.event_id = old.event_id",
+        ] {
+            deleted += sqlx::query(statement)
+                .bind(age.as_secs_f64())
+                .bind(i64::from(limit))
+                .execute(self.database.pool())
                 .await
-                .map_err(PersistenceError::Query)?;
-                sqlx::query(
-                    "delete from knowledge.source_analysis_inbox
-                     where family = 'ai_archive' and tenant_ref = $1 and archive_id = $2",
-                )
-                .bind(&tenant_ref)
-                .bind(archive_id)
-                .execute(&mut **transaction)
-                .await
-                .map_err(PersistenceError::Query)?;
-            }
-            AiArchiveTombstoneSubject::Conversation { ai_conversation_id } => {
-                self.remove_tombstoned_source(
-                    transaction,
-                    &tenant_ref,
-                    &ai_conversation_id.to_string(),
-                )
-                .await?;
-            }
-            AiArchiveTombstoneSubject::Project { ai_project_id } => {
-                self.remove_tombstoned_source(transaction, &tenant_ref, &ai_project_id.to_string())
-                    .await?;
-            }
-            AiArchiveTombstoneSubject::Artifact {
-                external_artifact_id,
-            } => {
-                self.remove_tombstoned_source(
-                    transaction,
-                    &tenant_ref,
-                    &external_artifact_id.to_string(),
-                )
-                .await?;
-            }
+                .map_err(PersistenceError::Query)?
+                .rows_affected();
         }
-        Ok(())
-    }
-
-    async fn remove_tombstoned_source(
-        &self,
-        transaction: &mut sqlx::Transaction<'_, sqlx::Postgres>,
-        tenant_ref: &str,
-        source_id: &str,
-    ) -> Result<(), SourceInboxError> {
-        self.remove_source_state(transaction, "ai_archive", tenant_ref, source_id)
-            .await
-    }
-
-    /// Deletes the head and the stored deliveries of one source of one family.
-    async fn remove_source_state(
-        &self,
-        transaction: &mut sqlx::Transaction<'_, sqlx::Postgres>,
-        family: &str,
-        tenant_ref: &str,
-        source_id: &str,
-    ) -> Result<(), SourceInboxError> {
-        sqlx::query(
-            "delete from knowledge.source_analysis_heads
-             where family = $1 and tenant_ref = $2 and source_id = $3",
-        )
-        .bind(family)
-        .bind(tenant_ref)
-        .bind(source_id)
-        .execute(&mut **transaction)
-        .await
-        .map_err(PersistenceError::Query)?;
-        sqlx::query(
-            "delete from knowledge.source_analysis_inbox
-             where family = $1 and tenant_ref = $2 and source_id = $3",
-        )
-        .bind(family)
-        .bind(tenant_ref)
-        .bind(source_id)
-        .execute(&mut **transaction)
-        .await
-        .map_err(PersistenceError::Query)?;
-        Ok(())
+        Ok(deleted)
     }
 
     /// Loads one social snapshot after durable inbox admission.
