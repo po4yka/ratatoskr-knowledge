@@ -9,10 +9,10 @@ use uuid::Uuid;
 use crate::analyzed_document::{AnalyzedBlock, AnalyzedDocument};
 use crate::family_analysis::validate_schema;
 use crate::{
-    ArchiveAnalysis, ArchiveProjectAnalysis, ArticleAnalysis, Database, NoteAnalysis,
-    RepositoryAnalysis, SocialAnalysis, archive_analysis_schema, archive_project_analysis_schema,
-    article_analysis_schema, note_analysis_schema, repository_analysis_schema,
-    social_analysis_schema,
+    AnalysisTag, ArchiveAnalysis, ArchiveProjectAnalysis, ArticleAnalysis, Database, NoteAnalysis,
+    ReadState, RepositoryAnalysis, SocialAnalysis, archive_analysis_schema,
+    archive_project_analysis_schema, article_analysis_schema, note_analysis_schema,
+    repository_analysis_schema, social_analysis_schema,
 };
 
 /// The largest serialized page of a document, in bytes.
@@ -60,12 +60,21 @@ pub struct AnalysisView {
     pub document_id: String,
     /// The title of that document at the time of the analysis.
     pub title: Option<String>,
+    /// The web address of the document, when it has one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source_url: Option<String>,
     /// When the analysis was accepted, in UTC.
     pub analyzed_at: String,
     /// The validated result of the family.
     pub result: Value,
     /// Every citation of the result, in result order.
     pub citations: Vec<Citation>,
+    /// The tags of the owner on this analysis, by name.
+    pub tags: Vec<AnalysisTag>,
+    /// The read state of the owner.
+    pub read_state: ReadState,
+    /// Whether the owner marked the analysis as a favorite.
+    pub favorite: bool,
 }
 
 /// One statement of the result and one block that supports it.
@@ -121,7 +130,15 @@ pub async fn read_analysis(
                 a.provider, a.model, s.owner_context, s.source_document_id,
                 to_char(o.created_at at time zone 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"')
                     as analyzed_at,
-                o.result, o.document
+                o.result, o.document,
+                coalesce(u.read_state = 'read', false) as is_read,
+                coalesce(u.favorite, false) as favorite,
+                (select coalesce(jsonb_agg(
+                            jsonb_build_object('tag_id', t.tag_id, 'name', t.display_name)
+                            order by t.normalized_name, t.tag_id), '[]'::jsonb)
+                 from knowledge.analysis_taggings g
+                 join knowledge.tags t on t.tag_id = g.tag_id and t.tenant_ref = g.tenant_ref
+                 where g.output_id = o.output_id and g.tenant_ref = s.tenant_ref) as tags
          from knowledge.analysis_outputs o
          join knowledge.analysis_runs r on r.run_id = o.run_id
          join knowledge.source_refs s on s.source_ref_id = r.source_ref_id
@@ -130,6 +147,8 @@ pub async fn read_analysis(
              where run_id = o.run_id and outcome = 'accepted'
              order by ordinal desc limit 1
          ) a on true
+         left join knowledge.analysis_user_states u
+           on u.output_id = o.output_id and u.tenant_ref = s.tenant_ref
          where o.output_id = $1 and o.accepted and s.tenant_ref = $2",
     )
     .bind(analysis_id)
@@ -146,6 +165,16 @@ pub async fn read_analysis(
     let json = |column: &str| -> Result<Value, AnalysisReadError> {
         row.try_get(column).map_err(AnalysisReadError::Persistence)
     };
+    let flag = |column: &str| -> Result<bool, AnalysisReadError> {
+        row.try_get(column).map_err(AnalysisReadError::Persistence)
+    };
+    let read_state = if flag("is_read")? {
+        ReadState::Read
+    } else {
+        ReadState::Unread
+    };
+    let favorite = flag("favorite")?;
+    let tags = serde_json::from_value(json("tags")?).map_err(|_| AnalysisReadError::Integrity)?;
     let contract_version = text("contract_version")?;
     let result = json("result")?;
     let document = decode_document(json("document")?)?;
@@ -161,9 +190,13 @@ pub async fn read_analysis(
         owner_context: text("owner_context")?,
         document_id: text("source_document_id")?,
         title: document.title,
+        source_url: document.source_url,
         analyzed_at: text("analyzed_at")?,
         result,
         citations,
+        tags,
+        read_state,
+        favorite,
     })
 }
 

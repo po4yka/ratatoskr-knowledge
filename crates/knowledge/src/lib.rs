@@ -206,9 +206,11 @@ pub use source_inbox::{
 };
 pub use telemetry::{TelemetryError, ValidationClass, init_telemetry, record_validation_failure};
 pub use user_content::{
-    AnalysisState, CollectionItem, CollectionTarget, FeedbackCategory, HighlightAnchor,
-    HighlightStyle, ReadState, TagName, UserContentError, add_collection_item, create_collection,
-    create_highlight, create_tag, list_collection_items, merge_tags, move_collection_item,
-    record_feedback, set_analysis_state, set_read_state, tag_analysis, tag_name,
-    validate_highlight_anchor,
+    AnalysisState, AnalysisTag, CollectionEntry, CollectionItem, CollectionSummary,
+    CollectionTarget, FeedbackCategory, HighlightAnchor, HighlightStyle, ReadState, TagName,
+    TagSummary, UserContentError, UserContentList, UserContentPage, add_collection_item,
+    create_collection, create_highlight, create_tag, delete_collection, delete_tag,
+    list_collection_items, list_collections, list_tags, merge_tags, move_collection_item,
+    record_feedback, remove_collection_item, rename_collection, rename_tag, set_analysis_state,
+    set_read_state, tag_analysis, tag_name, untag_analysis, validate_highlight_anchor,
 };

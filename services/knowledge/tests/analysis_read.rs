@@ -24,6 +24,8 @@ use sha2::{Digest as _, Sha256};
 use tower::ServiceExt as _;
 use uuid::Uuid;
 
+#[path = "analysis_read/library.rs"]
+mod library;
 #[path = "analysis_read/structured.rs"]
 mod structured;
 

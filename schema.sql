@@ -541,10 +541,14 @@ create index if not exists analysis_taggings_tenant_output_idx
 create table if not exists knowledge.collections (
     collection_id uuid primary key,
     tenant_ref text not null,
+    normalized_name text not null,
     name text not null,
     created_at timestamptz not null default now(),
     updated_at timestamptz not null default now(),
-    constraint collections_name_check check (char_length(name) between 1 and 256)
+    constraint collections_normalized_name_check
+        check (char_length(normalized_name) between 1 and 256),
+    constraint collections_name_check check (char_length(name) between 1 and 256),
+    constraint collections_tenant_normalized_name_key unique (tenant_ref, normalized_name)
 );
 
 create index if not exists collections_tenant_updated_idx

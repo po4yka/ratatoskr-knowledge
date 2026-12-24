@@ -6,6 +6,7 @@
 mod admin;
 mod api;
 mod api_analyses;
+mod api_library;
 mod bus;
 mod channel_recap;
 mod ingest;

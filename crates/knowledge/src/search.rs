@@ -2,6 +2,8 @@
 
 mod sql;
 mod supersession;
+#[cfg(test)]
+mod tests;
 mod text_bound;
 
 use ratatoskr_document_contracts::{Document, DocumentBlock};
@@ -245,6 +247,7 @@ pub struct SearchQuery {
     tenant_ref: String,
     raw_query: String,
     read_state: Option<ReadStateFilter>,
+    tag_id: Option<uuid::Uuid>,
     limit: i64,
     offset: i64,
 }
@@ -269,6 +272,7 @@ impl SearchQuery {
             tenant_ref: tenant_ref.into(),
             raw_query: raw_query.into(),
             read_state: None,
+            tag_id: None,
             limit,
             offset,
         })
@@ -303,6 +307,19 @@ impl SearchQuery {
     pub const fn with_read_state(mut self, filter: ReadStateFilter) -> Self {
         self.read_state = Some(filter);
         self
+    }
+
+    /// Restricts the page to the analyses that have the tag. A tag of another tenant matches none.
+    #[must_use]
+    pub const fn with_tag(mut self, tag_id: uuid::Uuid) -> Self {
+        self.tag_id = Some(tag_id);
+        self
+    }
+
+    /// Optional tag restriction.
+    #[must_use]
+    pub const fn tag_id(&self) -> Option<uuid::Uuid> {
+        self.tag_id
     }
 
     /// Optional effective-state restriction.
@@ -437,6 +454,7 @@ where
             .bind(RRF_K)
             .bind(query.limit() + 1)
             .bind(query.offset())
+            .bind(query.tag_id())
             .fetch_all(executor)
             .await
             .map_err(SearchError::Unavailable)?;
@@ -588,6 +606,10 @@ where
           and us.output_id = s.latest_output_id
          where s.tenant_ref = $1
            and ($2::text is null or coalesce(us.read_state, 'unread') = $2)
+           and ($5::uuid is null or exists (
+                 select 1 from knowledge.analysis_taggings g
+                 where g.tag_id = $5 and g.tenant_ref = s.tenant_ref
+                   and g.output_id = s.latest_output_id))
          order by s.updated_at desc, s.search_document_id desc
          limit $3 offset $4",
     )
@@ -595,6 +617,7 @@ where
     .bind(query.read_state().map(ReadStateFilter::as_str))
     .bind(query.limit() + 1)
     .bind(query.offset())
+    .bind(query.tag_id())
     .fetch_all(executor)
     .await
     .map_err(SearchError::Unavailable)?;
@@ -651,6 +674,10 @@ where
           and us.output_id = s.latest_output_id
          where s.tenant_ref = $1
            and ($3::text is null or coalesce(us.read_state, 'unread') = $3)
+           and ($6::uuid is null or exists (
+                 select 1 from knowledge.analysis_taggings g
+                 where g.tag_id = $6 and g.tenant_ref = s.tenant_ref
+                   and g.output_id = s.latest_output_id))
            and s.search_vector @@ websearch_to_tsquery('russian', $2)
          order by ts_rank_cd(s.search_vector, websearch_to_tsquery('russian', $2)) desc,
                   s.updated_at desc,
@@ -662,6 +689,7 @@ where
         .bind(query.read_state().map(ReadStateFilter::as_str))
         .bind(query.limit() + 1)
         .bind(query.offset())
+        .bind(query.tag_id())
         .fetch_all(executor)
         .await
         .map_err(SearchError::Unavailable)?;
@@ -690,155 +718,4 @@ where
             .collect(),
         has_more,
     })
-}
-
-#[cfg(test)]
-mod tests {
-    use ratatoskr_document_contracts::{Document, DocumentAddress, DocumentBlock};
-    use ratatoskr_identifiers::{BlockId, ContentDigest, DigestAlgorithm, DigestHex, DocumentId};
-
-    use super::{SearchText, extract_search_text};
-
-    fn fixture_document(
-        title: Option<&str>,
-        blocks: Vec<DocumentBlock>,
-    ) -> Result<Document, Box<dyn std::error::Error>> {
-        Ok(Document {
-            document_id: DocumentId::new_v7(),
-            source_address: DocumentAddress::parse("document:search-extract")?,
-            content_digest: ContentDigest {
-                algorithm: DigestAlgorithm::Sha256,
-                hex: DigestHex::parse(&"a".repeat(64))?,
-            },
-            title: title.map(str::to_owned),
-            language: None,
-            blocks,
-            provenance: Vec::new(),
-        })
-    }
-
-    fn heading(text: &str) -> DocumentBlock {
-        DocumentBlock::Heading {
-            block_id: BlockId::new_v7(),
-            level: 1,
-            text: text.to_owned(),
-        }
-    }
-
-    fn paragraph(text: &str) -> DocumentBlock {
-        DocumentBlock::Paragraph {
-            block_id: BlockId::new_v7(),
-            text: text.to_owned(),
-        }
-    }
-
-    #[test]
-    fn title_comes_from_the_document_title_field() -> Result<(), Box<dyn std::error::Error>> {
-        let document = fixture_document(
-            Some("Doc Title"),
-            vec![
-                heading("First Heading"),
-                paragraph("Lead."),
-                paragraph("Rest."),
-            ],
-        )?;
-
-        let text = extract_search_text(&document);
-
-        assert_eq!(
-            text,
-            SearchText {
-                title: "Doc Title".to_owned(),
-                lead: "Lead.".to_owned(),
-                body: "Rest.".to_owned(),
-            }
-        );
-        Ok(())
-    }
-
-    #[test]
-    fn title_falls_back_to_the_first_heading_block() -> Result<(), Box<dyn std::error::Error>> {
-        let document = fixture_document(
-            None,
-            vec![
-                heading("Fallback Heading"),
-                paragraph("Lead."),
-                paragraph("Body."),
-            ],
-        )?;
-
-        let text = extract_search_text(&document);
-
-        assert_eq!(
-            text,
-            SearchText {
-                title: "Fallback Heading".to_owned(),
-                lead: "Lead.".to_owned(),
-                body: "Body.".to_owned(),
-            }
-        );
-        Ok(())
-    }
-
-    #[test]
-    fn title_is_empty_without_a_title_field_or_any_heading()
-    -> Result<(), Box<dyn std::error::Error>> {
-        let document = fixture_document(None, vec![paragraph("Only paragraph.")])?;
-
-        let text = extract_search_text(&document);
-
-        assert_eq!(
-            text,
-            SearchText {
-                title: String::new(),
-                lead: "Only paragraph.".to_owned(),
-                body: String::new(),
-            }
-        );
-        Ok(())
-    }
-
-    #[test]
-    fn lead_is_the_first_paragraph_and_body_keeps_later_blocks()
-    -> Result<(), Box<dyn std::error::Error>> {
-        let document = fixture_document(
-            Some("Doc Title"),
-            vec![
-                paragraph("First."),
-                heading("Section One"),
-                paragraph("Second."),
-                heading("Section Two"),
-                paragraph("Third."),
-            ],
-        )?;
-
-        let text = extract_search_text(&document);
-
-        assert_eq!(
-            text,
-            SearchText {
-                title: "Doc Title".to_owned(),
-                lead: "First.".to_owned(),
-                body: "Second.\n\nSection Two\n\nThird.".to_owned(),
-            }
-        );
-        Ok(())
-    }
-
-    #[test]
-    fn an_empty_document_yields_an_empty_triple() -> Result<(), Box<dyn std::error::Error>> {
-        let document = fixture_document(None, Vec::new())?;
-
-        let text = extract_search_text(&document);
-
-        assert_eq!(
-            text,
-            SearchText {
-                title: String::new(),
-                lead: String::new(),
-                body: String::new(),
-            }
-        );
-        Ok(())
-    }
 }

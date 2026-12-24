@@ -35,7 +35,7 @@ async fn source_and_tenant_deletion_remove_dependent_user_content_with_receipts(
     .execute(database.database.pool())
     .await?;
     sqlx::query(
-        "insert into knowledge.collections (collection_id,tenant_ref,name) values ($1,$2,'Saved')",
+        "insert into knowledge.collections (collection_id,tenant_ref,name,normalized_name) values ($1,$2,'Saved','saved')",
     )
     .bind(collection_id)
     .bind(tenant)

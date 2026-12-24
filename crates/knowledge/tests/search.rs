@@ -3,6 +3,8 @@
 #[path = "search/languages.rs"]
 mod languages;
 mod search_support;
+#[path = "search/tags.rs"]
+mod tags;
 
 use ratatoskr_document_contracts::{Document, DocumentAddress, DocumentBlock};
 use ratatoskr_identifiers::{

@@ -1,9 +1,20 @@
 //! Tenant-scoped user-authored organisation and interpretation state.
 
+mod library;
+
+pub use library::{
+    AnalysisTag, CollectionEntry, CollectionSummary, TagSummary, UserContentList, UserContentPage,
+    delete_collection, delete_tag, list_collection_items, list_collections, list_tags,
+    remove_collection_item, rename_collection, rename_tag, untag_analysis,
+};
+
 use ratatoskr_document_contracts::{Document, DocumentBlock};
 use ratatoskr_identifiers::{BlockId, DigestAlgorithm};
 use sqlx::PgPool;
 use uuid::Uuid;
+
+/// The most tags of one analysis, so that the read of an analysis stays bounded.
+const MAX_ANALYSIS_TAGS: i64 = 100;
 
 /// A validated tag name and its canonical comparison key.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -128,11 +139,7 @@ pub enum UserContentError {
 /// # Errors
 /// Returns [`UserContentError::Invalid`] for an empty or oversized name.
 pub fn tag_name(value: &str) -> Result<TagName, UserContentError> {
-    let display = bounded(value, 128)?;
-    let normalized = display.to_lowercase();
-    if normalized.chars().count() > 128 {
-        return Err(UserContentError::Invalid);
-    }
+    let (display, normalized) = named(value, 128)?;
     Ok(TagName {
         display,
         normalized,
@@ -158,13 +165,27 @@ pub async fn create_tag(
 /// Tags one tenant-owned accepted output.
 ///
 /// # Errors
-/// Returns a scoped absence for a foreign or unaccepted target.
+/// Returns a scoped absence for a foreign or unaccepted target, and a conflict when the analysis
+/// has the most tags already.
 pub async fn tag_analysis(
     pool: &PgPool,
     tenant: &str,
     tag: Uuid,
     output: Uuid,
 ) -> Result<(), UserContentError> {
+    let others: i64 = sqlx::query_scalar(
+        "select count(*) from knowledge.analysis_taggings
+         where tenant_ref=$1 and output_id=$2 and tag_id<>$3",
+    )
+    .bind(tenant)
+    .bind(output)
+    .bind(tag)
+    .fetch_one(pool)
+    .await
+    .map_err(UserContentError::Database)?;
+    if others >= MAX_ANALYSIS_TAGS {
+        return Err(UserContentError::Conflict);
+    }
     let result = sqlx::query("insert into knowledge.analysis_taggings (tag_id, output_id, tenant_ref)
         select t.tag_id,$3,$1 from knowledge.tags t where t.tag_id=$2 and t.tenant_ref=$1 and exists (
           select 1 from knowledge.analysis_outputs o join knowledge.analysis_runs r on r.run_id=o.run_id join knowledge.source_refs s on s.source_ref_id=r.source_ref_id
@@ -215,23 +236,25 @@ pub async fn merge_tags(
 /// Creates an empty tenant-local collection.
 ///
 /// # Errors
-/// Returns invalid for an empty or oversized name.
+/// Returns invalid for an empty or oversized name, and a conflict for a name that the tenant uses.
 pub async fn create_collection(
     pool: &PgPool,
     tenant: &str,
     name: &str,
 ) -> Result<Uuid, UserContentError> {
     let id = Uuid::now_v7();
-    let name = bounded(name, 256)?;
+    let (name, normalized) = named(name, 256)?;
     sqlx::query(
-        "insert into knowledge.collections (collection_id,tenant_ref,name) values ($1,$2,$3)",
+        "insert into knowledge.collections (collection_id,tenant_ref,name,normalized_name)
+         values ($1,$2,$3,$4)",
     )
     .bind(id)
     .bind(tenant)
     .bind(name)
+    .bind(normalized)
     .execute(pool)
     .await
-    .map_err(UserContentError::Database)?;
+    .map_err(conflict_or_database)?;
     Ok(id)
 }
 
@@ -249,7 +272,6 @@ pub async fn add_collection_item(
     let mut tx = pool.begin().await.map_err(UserContentError::Database)?;
     lock_collection(&mut tx, tenant, collection).await?;
     ensure_target(&mut tx, tenant, target).await?;
-    defer_positions(&mut tx).await?;
     let count: u32 = count_items(&mut tx, collection).await?;
     let position = position.unwrap_or(count);
     if position > count {
@@ -275,7 +297,6 @@ pub async fn move_collection_item(
 ) -> Result<(), UserContentError> {
     let mut tx = pool.begin().await.map_err(UserContentError::Database)?;
     lock_collection(&mut tx, tenant, collection).await?;
-    defer_positions(&mut tx).await?;
     let current = item_position(&mut tx, collection, target).await?;
     let count = count_items(&mut tx, collection).await?;
     let last = count.checked_sub(1).ok_or(UserContentError::NotFound)?;
@@ -289,41 +310,6 @@ pub async fn move_collection_item(
         touch(&mut tx, collection).await?;
     }
     tx.commit().await.map_err(UserContentError::Database)
-}
-
-/// Lists a collection in durable explicit order.
-///
-/// # Errors
-/// Returns a scoped absence for a foreign collection.
-pub async fn list_collection_items(
-    pool: &PgPool,
-    tenant: &str,
-    collection: Uuid,
-) -> Result<Vec<CollectionItem>, UserContentError> {
-    let exists: Option<i32> = sqlx::query_scalar(
-        "select 1 from knowledge.collections where collection_id=$1 and tenant_ref=$2",
-    )
-    .bind(collection)
-    .bind(tenant)
-    .fetch_optional(pool)
-    .await
-    .map_err(UserContentError::Database)?;
-    if exists.is_none() {
-        return Err(UserContentError::NotFound);
-    }
-    let rows:Vec<(i32,Option<Uuid>,Option<Uuid>)>=sqlx::query_as("select position,output_id,source_ref_id from knowledge.collection_items where collection_id=$1 and tenant_ref=$2 order by position").bind(collection).bind(tenant).fetch_all(pool).await.map_err(UserContentError::Database)?;
-    rows.into_iter()
-        .map(|(position, output, source)| {
-            Ok(CollectionItem {
-                position: u32::try_from(position).map_err(|_| UserContentError::DatabaseValue)?,
-                target: match (output, source) {
-                    (Some(id), None) => CollectionTarget::Analysis(id),
-                    (None, Some(id)) => CollectionTarget::Source(id),
-                    _ => return Err(UserContentError::DatabaseValue),
-                },
-            })
-        })
-        .collect()
 }
 
 /// Sets one accepted analysis's complete read/favorite state idempotently.
@@ -486,10 +472,26 @@ pub async fn create_highlight(
 
 fn bounded(value: &str, max: usize) -> Result<String, UserContentError> {
     let value = value.trim();
-    if value.is_empty() || value.chars().count() > max {
+    if value.is_empty() || value.chars().count() > max || value.contains('\0') {
         Err(UserContentError::Invalid)
     } else {
         Ok(value.to_owned())
+    }
+}
+/// A name as it is shown, and the form that decides whether two names are the same.
+fn named(value: &str, max: usize) -> Result<(String, String), UserContentError> {
+    let display = bounded(value, max)?;
+    let normalized = display.to_lowercase();
+    if normalized.chars().count() > max {
+        return Err(UserContentError::Invalid);
+    }
+    Ok((display, normalized))
+}
+fn conflict_or_database(error: sqlx::Error) -> UserContentError {
+    if unique(&error) {
+        UserContentError::Conflict
+    } else {
+        UserContentError::Database(error)
     }
 }
 fn as_i32(value: u32) -> Result<i32, UserContentError> {
@@ -534,6 +536,7 @@ fn feedback_name(value: FeedbackCategory) -> &'static str {
     }
 }
 
+/// Locks the collection for a change of its items, and closes the gaps that deleted analyses left.
 async fn lock_collection(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     tenant: &str,
@@ -547,15 +550,27 @@ async fn lock_collection(
     .fetch_optional(&mut **tx)
     .await
     .map_err(UserContentError::Database)?;
-    row.ok_or(UserContentError::NotFound).map(|_| ())
-}
-async fn defer_positions(
-    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
-) -> Result<(), UserContentError> {
+    row.ok_or(UserContentError::NotFound)?;
     sqlx::query("set constraints collection_items_collection_position_key deferred")
         .execute(&mut **tx)
         .await
         .map_err(UserContentError::Database)?;
+    close_gaps(tx, collection).await
+}
+async fn close_gaps(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    collection: Uuid,
+) -> Result<(), UserContentError> {
+    sqlx::query(
+        "update knowledge.collection_items i set position = d.dense
+         from (select position, row_number() over (order by position) - 1 as dense
+               from knowledge.collection_items where collection_id = $1) d
+         where i.collection_id = $1 and i.position = d.position and d.dense <> d.position",
+    )
+    .bind(collection)
+    .execute(&mut **tx)
+    .await
+    .map_err(UserContentError::Database)?;
     Ok(())
 }
 async fn count_items(
