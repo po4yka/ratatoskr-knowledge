@@ -428,7 +428,8 @@ impl<'a> SourceInbox<'a> {
     /// Deletes up to `limit` deliveries that were claimed more than `age` ago and that nothing needs
     /// any more, and returns how many.
     ///
-    /// The head of a source stays, because its analysis reads the stored snapshot. The receipt of a
+    /// The head of a source stays, because its analysis reads the stored snapshot. A delivery that
+    /// waits in the database stays, because its handler has to know it again. The receipt of a
     /// tombstone stays, because its producer repeats it until it sees the acknowledgement. `age`
     /// must exceed the 7 days for which the streams keep a message.
     ///
@@ -448,6 +449,8 @@ impl<'a> SourceInbox<'a> {
                    and i.subject <> 'ai_archive.subject.tombstoned.v1'
                    and not exists (select 1 from knowledge.source_analysis_heads h
                                    where h.inbox_event_id = i.event_id)
+                   and not exists (select 1 from knowledge.deferred_deliveries w
+                                   where w.event_id = i.event_id)
                  limit $2 for update skip locked)
              delete from knowledge.source_analysis_inbox gone using old
              where gone.event_id = old.event_id",
@@ -480,6 +483,31 @@ impl<'a> SourceInbox<'a> {
         event_id: uuid::Uuid,
     ) -> Result<SocialSourceSnapshot, SourceInboxError> {
         self.snapshot(event_id, "social").await
+    }
+
+    /// The delivery that holds the current revision of the post of `snapshot`, with that revision.
+    /// There is none when the post was removed.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SourceInboxError`] when the head cannot be read or decoded.
+    pub(crate) async fn social_head(
+        &self,
+        snapshot: &SocialSourceSnapshot,
+    ) -> Result<Option<(uuid::Uuid, SocialSourceSnapshot)>, SourceInboxError> {
+        let head: Option<(uuid::Uuid, serde_json::Value)> = sqlx::query_as(
+            "select i.event_id, i.snapshot from knowledge.source_analysis_heads h
+             join knowledge.source_analysis_inbox i on i.event_id = h.inbox_event_id
+             where h.family = 'social' and h.tenant_ref = $1 and h.source_id = $2",
+        )
+        .bind(snapshot.owner.to_string())
+        .bind(snapshot.social_source_id.to_string())
+        .fetch_optional(self.database.pool())
+        .await
+        .map_err(PersistenceError::Query)?;
+        head.map(|(event_id, current)| Ok((event_id, serde_json::from_value(current)?)))
+            .transpose()
+            .map_err(SourceInboxError::Encode)
     }
 
     /// Loads one archive conversation after durable inbox admission.

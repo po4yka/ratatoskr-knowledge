@@ -1,13 +1,15 @@
-//! The operation of a capture, which lasts until the analysis of its document ends.
+//! The operation of a capture, which lasts until the analysis of its document or post ends.
 //!
-//! The extractor hands an operation over with `operation_id` in `content.document.extracted.v1`.
-//! From then on Knowledge ends it: one row for each operation holds the run it waits for, a cancel
-//! that was asked for and the one status that was reported. The row and the report commit together.
+//! The extractor hands an operation over with `operation_id` in `content.document.extracted.v1`, and
+//! a social service in `social.source.captured.v1` or `social.source.updated.v1`. From then on
+//! Knowledge ends it: one row for each operation holds the run it waits for, a cancel that was asked
+//! for and the one status that was reported. The row and the report commit together.
 //!
 //! A cancel stops the delivery of its own operation and not the run. Another capture of the same
-//! document has its own delivery, which drives the run on.
+//! document or post has its own delivery, which drives the run on.
 
-use ratatoskr_event_envelope::{CommandEnvelope, EventEnvelope};
+use ratatoskr_document_contracts::ContentDocumentExtracted;
+use ratatoskr_event_envelope::{CommandEnvelope, EventEnvelope, EventPayload as _};
 use ratatoskr_identifiers::{EntityRef, OperationId, TenantRef};
 use ratatoskr_operation_contracts::OperationReported;
 use uuid::Uuid;
@@ -30,10 +32,12 @@ pub struct CaptureOperation {
 pub struct ReportCause {
     correlation_id: EntityRef,
     causation_id: EntityRef,
+    /// What a person captured, for the text of a warning.
+    captured: &'static str,
 }
 
 impl ReportCause {
-    /// The document event that is being processed.
+    /// The document or social event that is being processed.
     ///
     /// # Errors
     ///
@@ -42,6 +46,11 @@ impl ReportCause {
         Self::new(
             &envelope.correlation_id,
             &format!("event:{}", envelope.event_id.0),
+            if envelope.event_type.to_wire() == ContentDocumentExtracted::EVENT_TYPE {
+                "document"
+            } else {
+                "post"
+            },
         )
     }
 
@@ -54,25 +63,35 @@ impl ReportCause {
         Self::new(
             &envelope.correlation_id,
             &format!("command:{}", envelope.command_id.0),
+            "source",
         )
     }
 
-    fn new(correlation_id: &EntityRef, causation: &str) -> Result<Self, EventOutboxError> {
+    fn new(
+        correlation_id: &EntityRef,
+        causation: &str,
+        captured: &'static str,
+    ) -> Result<Self, EventOutboxError> {
         Ok(Self {
             correlation_id: correlation_id.clone(),
             causation_id: EntityRef::parse(causation).map_err(|_| EventOutboxError::InvalidFact)?,
+            captured,
         })
     }
 }
 
-/// Why the analysis of a document will not come, as far as a person can tell the causes apart.
+/// Why the analysis of a capture will not come, as far as a person can tell the causes apart.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AnalysisFailure {
     /// The document has no content.
     DocumentEmpty,
     /// The document does not fit the configured size of the context.
     DocumentTooLarge,
-    /// The provider refused the content of the document.
+    /// The post has no text.
+    PostWithoutText,
+    /// The source was removed before its analysis.
+    SourceRemoved,
+    /// The provider refused the content.
     ProviderRefused,
     /// The answers of the provider were not usable.
     AnswerInvalid,
@@ -86,31 +105,34 @@ impl AnalysisFailure {
         match self {
             Self::DocumentEmpty => "document_empty",
             Self::DocumentTooLarge => "document_too_large",
+            Self::PostWithoutText => "post_without_text",
+            Self::SourceRemoved => "source_removed",
             Self::ProviderRefused => "provider_refused",
             Self::AnswerInvalid => "answer_invalid",
             Self::Other => "failed",
         }
     }
 
-    const fn message(self) -> &'static str {
-        match self {
-            Self::DocumentEmpty => "The document is stored, but it has no content to analyse.",
-            Self::DocumentTooLarge => "The document is stored, but it is too large to analyse.",
-            Self::ProviderRefused => "The document is stored, but the AI provider refused it.",
-            Self::AnswerInvalid => {
-                "The document is stored, but the AI provider gave no usable answer."
-            }
-            Self::Other => "The document is stored, but it could not be analysed.",
-        }
+    fn message(self, captured: &str) -> String {
+        let cause = match self {
+            Self::DocumentEmpty => "it has no content to analyse",
+            Self::DocumentTooLarge => "it is too large to analyse",
+            Self::PostWithoutText => "it has no text to analyse",
+            Self::SourceRemoved => return format!("The {captured} was removed and not analysed."),
+            Self::ProviderRefused => "the AI provider refused it",
+            Self::AnswerInvalid => "the AI provider gave no usable answer",
+            Self::Other => "it could not be analysed",
+        };
+        format!("The {captured} is stored, but {cause}.")
     }
 }
 
 /// How the analysis of a capture ended for its operation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CaptureEnd {
-    /// The document has an accepted analysis.
+    /// The document or post has an accepted analysis.
     Analysed,
-    /// The analysis failed for good; the document stays.
+    /// The analysis failed for good; what was captured stays.
     Failed(AnalysisFailure),
     /// The analysis waits for a budget or an operator, which has no near end. It still comes.
     Deferred,
@@ -127,16 +149,18 @@ impl CaptureEnd {
         }
     }
 
-    fn warnings(self) -> serde_json::Value {
+    fn warnings(self, captured: &str) -> serde_json::Value {
         match self {
             Self::Analysed | Self::Cancelled => serde_json::json!([]),
             Self::Failed(failure) => serde_json::json!([{
                 "code": format!("knowledge.analysis.{}", failure.code()),
-                "message": failure.message()
+                "message": failure.message(captured)
             }]),
             Self::Deferred => serde_json::json!([{
                 "code": "knowledge.analysis.deferred",
-                "message": "The document is stored. Its analysis is deferred and comes later."
+                "message": format!(
+                    "The {captured} is stored. Its analysis is deferred and comes later."
+                )
             }]),
         }
     }
@@ -201,7 +225,7 @@ impl<'a> CaptureOperations<'a> {
 
     /// Records a cancel, and reports it when no call is running for the operation.
     ///
-    /// An operation whose document did not arrive yet is recorded and not reported: it may belong
+    /// An operation whose capture did not arrive yet is recorded and not reported: it may belong
     /// to another service. A cancel after the report changes nothing. While a call runs, the
     /// delivery that made it reports the end.
     ///
@@ -233,15 +257,12 @@ impl<'a> CaptureOperations<'a> {
             return Ok(());
         };
         // An analysis that waits is due now: its handler sees the cancel, makes no call and ends.
-        // Another capture of the same document is refused once more and waits on.
         sqlx::query(
-            "update knowledge.deferred_deliveries d set next_attempt_at = now()
-             from knowledge.analysis_runs r
-             join knowledge.source_refs s on s.source_ref_id = r.source_ref_id
-             where r.run_id = $1 and d.family = 'documents'
-               and d.tenant_ref = s.tenant_ref and d.source_id = s.source_document_id",
+            "update knowledge.deferred_deliveries set next_attempt_at = now()
+             where tenant_ref = $1 and operation_id = $2",
         )
-        .bind(run_id)
+        .bind(operation.tenant.to_string())
+        .bind(operation.operation_id.0)
         .execute(self.database.pool())
         .await
         .map_err(PersistenceError::Query)?;
@@ -329,7 +350,7 @@ impl<'a> CaptureOperations<'a> {
             "operation_id": operation.operation_id,
             "status": end.status(),
             "results": results,
-            "warnings": end.warnings(),
+            "warnings": end.warnings(cause.captured),
         }))
         .map_err(|_| EventOutboxError::InvalidFact)?;
         report

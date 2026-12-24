@@ -34,6 +34,7 @@ async fn wait(
         tenant_ref: tenant,
         source_id: &event_id.to_string(),
         archive_id: None,
+        operation_id: None,
         envelope: b"{}",
     };
     deferred.store(&delivery, reason, RETRY).await?;
@@ -183,6 +184,7 @@ async fn a_second_store_changes_nothing() -> TestResult {
         tenant_ref: "user:a",
         source_id: "source",
         archive_id: None,
+        operation_id: None,
         envelope: b"first",
     };
     deferred
@@ -245,6 +247,7 @@ async fn store_in(
         tenant_ref: tenant,
         source_id,
         archive_id,
+        operation_id: None,
         envelope: b"{}",
     };
     DeferredDeliveries::new(&database.database)

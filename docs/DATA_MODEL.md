@@ -35,7 +35,7 @@ only `knowledge.*` objects:
   the head of each source (the delivery with the greatest `(observed_at, event id)`; superseded
   revisions keep their analyses but leave `search_documents` and `search_projection_inputs` when the
   head revision is analysed); `ai_archive_object_inbox` keeps import, project and artifact receipts.
-  A delivery that is no head and no tombstone is deleted after 8 days;
+  A delivery that is no head, no tombstone and does not wait is deleted after 8 days;
   `ai_archive_tombstones` and `social_tombstones` are the ordering guards that stop a delayed older
   delivery from resurrecting a deleted source;
 - `repository_analysis_requests` keeps one pending request per idempotency digest, with the content digest of its source
@@ -50,7 +50,7 @@ only `knowledge.*` objects:
 - `budget_notices` holds, for each tenant and spend ceiling, the window for which the tenant was told
   last that the ceiling is reached. Only a tenant deletion removes it;
 - `deferred_deliveries` holds the envelope of each ingest delivery that waits for a spend budget or an operator, with
-  its source, the reason and the time of the next attempt. Its message is acknowledged, so the row alone brings the
+  its source, the operation of a waiting user, the reason and the time of the next attempt. Its message is acknowledged, so the row alone brings the
   analysis back. It goes when the handler finished, and with every deletion of its source;
 - `outbox` holds every message that Knowledge publishes, as a complete event envelope: the completion
   and failure facts, the operation reports and the deletion acknowledgements, committed with the state change that produced

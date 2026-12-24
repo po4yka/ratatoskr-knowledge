@@ -11,9 +11,9 @@ use ratatoskr_ai_archive_contracts::{
     AiArtifactUpdated, AiConversationAdded, AiConversationUpdated, AiProjectAdded,
     AiProjectUpdated,
 };
-use ratatoskr_event_envelope::{EventEnvelope, EventPayload};
+use ratatoskr_event_envelope::{EnvelopeError, EventEnvelope, EventPayload};
 use ratatoskr_github_contracts::{AnalysisFailureCode, RepositoryAnalysisRequested};
-use ratatoskr_identifiers::{EntityRef, Extensions, TenantRef, WireTimestamp};
+use ratatoskr_identifiers::{EntityRef, Extensions, OperationId, TenantRef, WireTimestamp};
 use ratatoskr_knowledge::{
     ArchiveEventAdmission, ArchiveEventConsumer, ArchiveEventError, DeferReason, DocumentIntake,
     DocumentIntakeError, EventCause, EventOutbox, EventOutboxError, FamilyPipeline,
@@ -65,6 +65,22 @@ pub(crate) fn decode(
     }
     let tenant = envelope.tenant_id.ok_or(Outcome::Reject("tenant"))?;
     Ok((envelope, tenant))
+}
+
+/// The post of a captured or updated fact with the operation that its capture handed over, or
+/// nothing for another fact.
+pub(crate) fn social_post(
+    envelope: &EventEnvelope,
+) -> Result<Option<(SocialSourceSnapshot, Option<OperationId>)>, EnvelopeError> {
+    match envelope.event_type.to_wire().as_str() {
+        SocialSourceCaptured::EVENT_TYPE => envelope
+            .payload_as::<SocialSourceCaptured>()
+            .map(|payload| Some((payload.source, payload.operation_id))),
+        SocialSourceUpdated::EVENT_TYPE => envelope
+            .payload_as::<SocialSourceUpdated>()
+            .map(|payload| Some((payload.source, payload.operation_id))),
+        _ => Ok(None),
+    }
 }
 
 /// A completion fact could not be queued.
@@ -164,56 +180,29 @@ impl<P: LlmProvider> IngestContext<P> {
             Ok(decoded) => decoded,
             Err(outcome) => return outcome,
         };
-        let subject = envelope.event_type.to_wire();
-        let snapshot = match subject.as_str() {
-            SocialSourceCaptured::EVENT_TYPE => envelope
-                .payload_as::<SocialSourceCaptured>()
-                .map(|payload| payload.source),
-            SocialSourceUpdated::EVENT_TYPE => envelope
-                .payload_as::<SocialSourceUpdated>()
-                .map(|payload| payload.source),
-            SocialSourceRemoved::EVENT_TYPE => return self.social_removed(&envelope, tenant).await,
-            _ => return Outcome::Reject("type"),
-        };
-        let Ok(snapshot) = snapshot else {
-            return Outcome::Reject("payload");
+        if envelope.event_type.to_wire() == SocialSourceRemoved::EVENT_TYPE {
+            return self.social_removed(&envelope, tenant).await;
+        }
+        let (snapshot, operation) = match social_post(&envelope) {
+            Ok(Some(post)) => post,
+            Ok(None) => return Outcome::Reject("type"),
+            Err(_) => return Outcome::Reject("payload"),
         };
         if snapshot.owner != tenant {
             return Outcome::Reject("owner");
         }
-        let inbox = SourceInbox::new(&self.database);
-        let analyse = match inbox
-            .accept_social(envelope.event_id.0, &subject, &snapshot)
-            .await
-        {
-            Ok(SourceInboxAdmission::AcceptedCurrent) => true,
-            Ok(SourceInboxAdmission::Duplicate) => {
-                match inbox.is_current_head(envelope.event_id.0).await {
-                    Ok(head) => head,
-                    Err(error) => return inbox_failure(&error, "social_inbox"),
-                }
-            }
-            Ok(SourceInboxAdmission::AcceptedHistorical | SourceInboxAdmission::Tombstoned) => {
-                false
-            }
-            Err(error) => return inbox_failure(&error, "social_inbox"),
-        };
-        if !analyse {
-            return Outcome::Done;
-        }
-        if let Err(outcome) = self.replace_waiting(IngestFamily::Social, &envelope).await {
-            return outcome;
-        }
-        if let Err(error) = self
+        let analysed = self
             .pipeline()
-            .execute_social_event(&inbox, envelope.event_id.0)
-            .await
-        {
-            return analysis_failure(&error, "social_analysis");
-        }
-        match self.queue_social_completion(&envelope, &snapshot).await {
-            Ok(()) => Outcome::Done,
-            Err(failure) => failure.outcome("social_outbox"),
+            .accept_social(&envelope, &snapshot, operation)
+            .await;
+        match analysed {
+            Ok(Some(current)) => match self.queue_social_completion(&envelope, &current).await {
+                Ok(()) => Outcome::Done,
+                Err(failure) => failure.outcome("social_outbox"),
+            },
+            Ok(None) => Outcome::Done,
+            Err(FamilyPipelineError::Inbox(error)) => inbox_failure(&error, "social_inbox"),
+            Err(error) => analysis_failure(&error, "social_analysis"),
         }
     }
 

@@ -39,9 +39,11 @@ Tests: `services/knowledge/tests/ingest_bus/authorized.rs`.
 
 ## The operation of a capture
 
-- `operation_id` in `content.document.extracted.v1` hands the operation of a capture over. Knowledge then ends it
-  with one `platform.operation.reported.v1`. An event without the field is reported nowhere, and Knowledge never
-  takes an operation from the correlation or the causation.
+- `operation_id` in `content.document.extracted.v1`, `social.source.captured.v1` or `social.source.updated.v1` hands the
+  operation of a capture over. Knowledge then ends it with one `platform.operation.reported.v1`. An event without the
+  field is reported nowhere, and Knowledge never takes an operation from the correlation or the causation.
+- The rules are the same for a document and a post, and the text of a warning names the one that was captured. No report
+  carries a stage.
 
 | What happened | Status | Result or warning |
 |---|---|---|
@@ -54,6 +56,8 @@ Tests: `services/knowledge/tests/ingest_bus/authorized.rs`.
 |---|---|
 | `knowledge.analysis.document_empty` | the document has no block |
 | `knowledge.analysis.document_too_large` | no block fits the context limit |
+| `knowledge.analysis.post_without_text` | the post has no text, or only white space |
+| `knowledge.analysis.source_removed` | the post was removed, and the capture is not newer than the removal |
 | `knowledge.analysis.provider_refused` | the provider refused the call for good |
 | `knowledge.analysis.answer_invalid` | the answer was invalid after its repair, or too large |
 | `knowledge.analysis.failed` | any other permanent failure |
@@ -62,28 +66,36 @@ Tests: `services/knowledge/tests/ingest_bus/authorized.rs`.
 - The id in `analysis:<uuid>` is the one that search returns and the [analysis read](analysis-read.md) takes.
 - A deferred analysis still comes: the delivery [waits in the database](deferred-deliveries.md), and its end is not reported again. The
   user gets one `analysis_ready` notification instead, with the operation and the analysis. The row of the
-  operation records it, so a later delivery raises no second one.
+  operation records it, so a later delivery raises no second one. Several operations that waited for one analysis share
+  one notification, which names the first of them.
 - Any other failure that a later delivery can fix leaves the operation running.
 - A cancel is recorded in `knowledge.capture_operations`. The delivery of the cancelled operation makes no further
   provider call. A call in flight is not aborted: its answer is stored, not used, and the operation ends after it.
 - When no call runs, the cancel is confirmed at once and not at the next delivery.
-- A cancel stops its own operation and not the run. Another capture of the same document continues the run, and
-  uses a stored answer without a second call.
-- A cancel that arrives before the document is recorded and not reported. When the document arrives, it is
-  registered, no call is made, and `cancelled` is reported.
+- A cancel stops its own operation and not the run. Another capture of the same document or post continues the run,
+  and uses a stored answer without a second call.
+- A cancel that arrives before the document or post is recorded and not reported. When it arrives, it is registered, no
+  call is made, and `cancelled` is reported.
 - A cancel of an operation that Knowledge does not know is recorded and not answered, because another service may
   run it. A cancel after the report, or for another owner, changes nothing. The one exception is a deferred analysis:
   the cancel ends its wait, without a second report.
 - The report and the row that says it was made commit together, so a redelivery reports nothing twice.
 
-Tests: `services/knowledge/tests/ingest_bus/capture_operation.rs`.
+- A post that was captured again has one analysis for each content digest. A delivery with an operation always ends it
+  with the current revision of the post, also when a newer capture came first. So the same digest makes no second call,
+  and an operation whose post still waits or runs ends when that analysis does.
+
+Tests: `services/knowledge/tests/ingest_bus/capture_operation.rs`,
+`services/knowledge/tests/ingest_bus/social_operation.rs`.
 
 ## Order of revisions
 
 - For one social or archive source, a delivery becomes the head when its `observed_at` is later, or equal with
-  a greater event id. It is then `AcceptedCurrent` and is analysed. An equal digest is not analysed again.
+  a greater event id. It is then `AcceptedCurrent` and is analysed. An equal digest moves the head too, but it
+  is the same revision and is not analysed again.
 - A strictly older delivery, or an equal one with a smaller event id, is `AcceptedHistorical` and leaves the
-  head unchanged. A repeated event is a duplicate.
+  head unchanged. A repeated event is a duplicate. An older social delivery is not analysed. When it has an operation,
+  or when it is a repeat, for example one that waited in the database, it sees to the analysis of the head instead.
 - A source is searchable as its head only: the content digest and the archive of the head delivery. The analysis of the
   head removes the search entries and projection inputs of the other revisions in the same transaction. A revision that is stored after the head moved does not
   become searchable. The analyses of older revisions stay.
@@ -104,9 +116,8 @@ Tests: `services/knowledge/tests/ingest_bus/capture_operation.rs`.
 - Each claimed delivery of the social and AI archive families has a row with its event id. An hourly pass deletes a row
   8 days after it was accepted, one day more than the streams keep a message. A message that comes back later is
   ordered by its time against the head of its source, so an older one is not analysed.
-- The current head of a source stays, because its analysis reads the stored snapshot. A deletion removes it. Only the
-  head is analysed, and a delivery that another one replaced is settled without an analysis, so no analysis that waits
-  for a budget or an operator needs a deleted row.
+- The current head of a source stays, because its analysis reads the stored snapshot. A deletion removes it. The
+  row of a delivery that waits for a budget or an operator stays until the delivery ends.
 - The receipt of an archive tombstone stays, because the producer repeats the tombstone until it sees the
   acknowledgement. A later tombstone of the same subject or archive keeps it too.
 - The receipt of a channel recap command stays with its run. Both hold no content, and they stop a second recap.

@@ -40,8 +40,8 @@ to fix. [Knowledge ingest](knowledge-ingest.md) describes every other delivery.
 ## Order
 
 - The tenants take turns, one delivery each.
-- Inside a tenant the captured documents come first, then notes, repositories, archive objects and social posts. In
-  each group the one that waits longest comes first.
+- Inside a tenant a document or post whose capture handed its operation over comes first, then the other documents,
+  notes, repositories, archive objects and social posts. In each group the one that waits longest comes first.
 - A delivery that was tried from the table three times without an end goes behind all others, so that one which can
   never succeed does not stop the rest.
 
@@ -49,10 +49,10 @@ to fix. [Knowledge ingest](knowledge-ingest.md) describes every other delivery.
 
 | Family | State |
 |---|---|
-| Captured document | Its operation ended as `partially_succeeded` with the warning `knowledge.analysis.deferred`. The document is not in the search. The user gets `analysis_ready` when the analysis is there |
+| Captured document, or a post with an operation | Its operation ended as `partially_succeeded` with the warning `knowledge.analysis.deferred`. A new source is not in the search. The user gets `analysis_ready` when the analysis is there |
 | Note | The search shows the last analysed revision, or nothing for a new note |
 | Repository | The request is pending at the requester. The search shows the last analysed revision |
-| Archive object, social post | The search shows the last analysed revision, or nothing for a new source |
+| Archive object, other social post | The search shows the last analysed revision, or nothing for a new source |
 
 A used budget also raises one `budget_reached` notification for each owner and window ([Real model
 providers](real-model-providers.md#spend)).
@@ -60,7 +60,8 @@ providers](real-model-providers.md#spend)).
 ## What ends it early
 
 - A newer revision of the same note, archive object or social source removes the older one at once, with its snapshot
-  in the inbox.
+  in the inbox. A post whose capture handed its operation over is not removed, and does not remove another one: each
+  such delivery ends its own operation. They make one call together, because all of them analyse the current revision.
 - A newer request for the same repository removes the older one. The older request gets a `failed` fact with
   `dependency_unavailable`, retryable, in the same transaction, because the requester keeps it open until a fact
   comes.
@@ -77,4 +78,5 @@ providers](real-model-providers.md#spend)).
 - The log names the family and a closed class. An envelope can hold the full text of a source, so nothing of it is in
   the log or in a metric.
 
-Tests: `crates/knowledge/tests/deferred.rs`, `services/knowledge/tests/ingest_bus/waiting.rs`.
+Tests: `crates/knowledge/tests/deferred.rs`, `services/knowledge/tests/ingest_bus/waiting.rs`,
+`services/knowledge/tests/ingest_bus/social_operation.rs`.

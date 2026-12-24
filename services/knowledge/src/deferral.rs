@@ -14,9 +14,10 @@ use ratatoskr_knowledge::{
 };
 use ratatoskr_notes_contracts::FileChanged;
 use ratatoskr_service_runtime::{BoxError, Supervisor};
+use uuid::Uuid;
 
 use crate::ingest::{IngestContext, IngestFamily, TERMINAL_DELIVERY};
-use crate::ingest_handlers::Outcome;
+use crate::ingest_handlers::{Outcome, social_post};
 
 /// The class of a delivery whose waiting state could not be read or written.
 const DEFERRAL: &str = "deferral";
@@ -141,6 +142,8 @@ struct WaitingSource {
     tenant: String,
     source_id: String,
     archive_id: Option<String>,
+    /// The operation that the capture handed over.
+    operation_id: Option<Uuid>,
 }
 
 impl<P: LlmProvider> IngestContext<P> {
@@ -164,6 +167,7 @@ impl<P: LlmProvider> IngestContext<P> {
             tenant_ref: &source.tenant,
             source_id: &source.source_id,
             archive_id: source.archive_id.as_deref(),
+            operation_id: source.operation_id,
             envelope: bytes,
         };
         let stored = DeferredDeliveries::new(&self.database)
@@ -194,11 +198,13 @@ impl<P: LlmProvider> IngestContext<P> {
         let payload = |_| Outcome::Reject("payload");
         let failed = |_: PersistenceError| Outcome::Retry(DEFERRAL);
         let deferred = DeferredDeliveries::new(&self.database);
+        let mut operation = None;
         let (source_id, archive_id) = match family {
             IngestFamily::Documents => {
                 let extracted = envelope
                     .payload_as::<ContentDocumentExtracted>()
                     .map_err(payload)?;
+                operation = extracted.operation_id;
                 let document = &extracted.document;
                 let registered = deferred
                     .document_source(&tenant, document.content_digest.hex.as_str())
@@ -207,13 +213,18 @@ impl<P: LlmProvider> IngestContext<P> {
                 let id = registered.unwrap_or_else(|| document.document_id.to_string());
                 (id, None)
             }
-            IngestFamily::Social | IngestFamily::AiArchive => deferred
-                .inbox_source(envelope.event_id.0)
-                .await
-                .map_err(failed)?
-                // A deletion of the source took the delivery away while it was analysed. The next
-                // delivery is handled as one that comes after the deletion.
-                .ok_or(Outcome::Retry(DEFERRAL))?,
+            IngestFamily::Social | IngestFamily::AiArchive => {
+                operation = social_post(envelope)
+                    .map_err(payload)?
+                    .and_then(|(_, operation)| operation);
+                deferred
+                    .inbox_source(envelope.event_id.0)
+                    .await
+                    .map_err(failed)?
+                    // A deletion of the source took the delivery away while it was analysed. The
+                    // next delivery is handled as one that comes after the deletion.
+                    .ok_or(Outcome::Retry(DEFERRAL))?
+            }
             IngestFamily::Repository => {
                 let request = envelope
                     .payload_as::<RepositoryAnalysisRequested>()
@@ -229,6 +240,7 @@ impl<P: LlmProvider> IngestContext<P> {
             tenant,
             source_id,
             archive_id,
+            operation_id: operation.map(|operation| operation.0),
         })
     }
 
