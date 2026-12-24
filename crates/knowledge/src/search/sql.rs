@@ -9,7 +9,7 @@ pub(crate) const HYBRID_SEARCH_SQL: &str = "with lex as (
      left join knowledge.analysis_user_states us
        on us.tenant_ref = s.tenant_ref
       and us.output_id = s.latest_output_id
-     cross join websearch_to_tsquery('english', $2) as q(tsq)
+     cross join websearch_to_tsquery('russian', $2) as q(tsq)
      where s.tenant_ref = $1
        and ($8::text is null or coalesce(us.read_state, 'unread') = $8)
        and s.search_vector @@ q.tsq
@@ -53,9 +53,9 @@ pub(crate) const HYBRID_SEARCH_SQL: &str = "with lex as (
         s.document_id,
         s.title,
         ts_headline(
-            'english',
+            'russian',
             s.lead || ' ' || s.body,
-            websearch_to_tsquery('english', $2),
+            websearch_to_tsquery('russian', $2),
             'StartSel=<b>, StopSel=</b>, MaxWords=16, MinWords=6, MaxFragments=0'
         ),
         sum(f.score)::real

@@ -27,6 +27,12 @@ shows an entry of another tenant.
 - A query with text orders the matches by descending relevance. Ties go to the most recently updated entry,
   then to the entry identity. A match in the title ranks above a match in the body only.
 - Each match has a rank above zero and a short snippet from the lead and body, with the matched words marked.
+- Words match in any of their forms, in Russian and in English, and the caller names no language. A word of
+  ASCII letters is stemmed as English and every other word as Russian, in the entry and in the query alike. The
+  stop words of both languages are ignored, and `ё` equals `е`.
+- A word with a Latin letter outside ASCII, such as `cafés`, matches only in the same form.
+- The match, the rank and the snippet use the same rules, on the text path and in the text leg of the
+  [hybrid ranking](embedding-search.md).
 - A missing, empty or blank query browses the entries, the most recently updated first. The results have no
   snippet and no rank.
 

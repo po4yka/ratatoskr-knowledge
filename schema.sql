@@ -641,6 +641,9 @@ create table if not exists knowledge.search_projection_inputs (
 create index if not exists search_projection_inputs_tenant_idx
     on knowledge.search_projection_inputs (tenant_ref, source_ref_id);
 
+-- The text search configuration 'russian' stems a word of ASCII letters as English and every other word
+-- as Russian, so one vector and one query serve both languages. crates/knowledge/src/search.rs uses the
+-- same configuration for the match, the rank and the snippet.
 create table if not exists knowledge.search_documents (
     search_document_id uuid primary key,
     source_ref_id uuid not null references knowledge.source_refs(source_ref_id),
@@ -652,9 +655,9 @@ create table if not exists knowledge.search_documents (
     lead text not null,
     body text not null,
     search_vector tsvector generated always as (
-        setweight(to_tsvector('english', title), 'A')
-        || setweight(to_tsvector('english', lead), 'B')
-        || setweight(to_tsvector('english', body), 'C')
+        setweight(to_tsvector('russian', title), 'A')
+        || setweight(to_tsvector('russian', lead), 'B')
+        || setweight(to_tsvector('russian', body), 'C')
     ) stored,
     updated_at timestamptz not null,
     constraint search_documents_source_identity unique (source_ref_id)
