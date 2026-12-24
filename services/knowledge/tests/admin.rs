@@ -611,7 +611,7 @@ async fn the_operator_plane_exposes_the_ingest_redelivery_counter()
     names.dedup();
     assert_eq!(names.len(), all, "Prometheus refuses a repeated series");
     assert!(
-        !exposition.contains("knowledge_outbox_undeliverable"),
+        !exposition.contains("ratatoskr_knowledge_outbox_undeliverable"),
         "an unread outbox is not reported as an empty one"
     );
     metrics.record_ingest_redelivery();

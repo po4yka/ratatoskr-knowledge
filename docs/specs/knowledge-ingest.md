@@ -167,7 +167,7 @@ Tests: `services/knowledge/tests/ingest_bus/resume.rs`, `crates/knowledge/tests/
   delivery of the same source content publishes them again under the same message id. No durable of the fleet reads
   these two.
 - A fact that is larger than the broker accepts is marked undeliverable, and the later facts are published. It is
-  counted by `knowledge_outbox_undeliverable`.
+  counted by `ratatoskr_knowledge_outbox_undeliverable`.
 
 Tests: `services/knowledge/tests/ingest_bus/runtime.rs`, `crates/knowledge/tests/event_outbox.rs`.
 
