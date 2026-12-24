@@ -42,4 +42,6 @@ When the budget is used, the provider is not called and the item [waits in the d
   conversation stays searchable.
 - A tombstone whose owner is not the stored owner of the subject records no deletion and changes the data of
   neither tenant.
+- A late repeat of a tombstone cannot reach a later import: ChatGPT and Claude give an archive, a conversation, a
+  project and an Artifact a new id when they import it again after a deletion.
 - An object that is missing from a later export is not deleted. Only an explicit tombstone removes data.

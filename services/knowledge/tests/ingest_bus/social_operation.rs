@@ -439,3 +439,28 @@ async fn a_cancel_that_arrives_first_makes_no_call() -> TestResult {
     harness.database.cleanup().await?;
     Ok(())
 }
+
+/// A connector got no text for a post that the library has with one. The operation ends with the
+/// analysis of the text.
+#[tokio::test]
+async fn a_repeated_post_without_text_ends_with_the_analysis_of_its_text() -> TestResult {
+    let _serial = BROKER.lock().await;
+    let harness = Harness::start().await?;
+    let provider = scripted([Ok(response(SOCIAL_ANALYSIS))]);
+    let worker = harness.spawn(Arc::clone(&provider));
+    Post::synced(EARLY).publish(&harness, EVENT_A).await?;
+    let link = Post {
+        text: None,
+        digest: 'b',
+        ..Post::again(FIRST, LATE)
+    };
+    link.publish(&harness, EVENT_B).await?;
+    let found = reported(&harness, 1).await?;
+    assert_eq!(found[0].status, OperationStatus::Succeeded);
+    let analysis = stored_analysis(&harness).await?;
+    assert_eq!(outcome(&found[0]), (vec![analysis], Vec::new()));
+    assert_eq!(provider.call_count()?, 1);
+    worker.stop().await?;
+    harness.database.cleanup().await?;
+    Ok(())
+}

@@ -6,8 +6,9 @@ use ratatoskr_ai_archive_contracts::{
 };
 use ratatoskr_event_envelope::{EnvelopeError, EventEnvelope, EventPayload};
 use ratatoskr_identifiers::{ContentDigest, WireTimestamp};
-use ratatoskr_social_contracts::{SocialSourceRemoved, SocialSourceSnapshot};
+use ratatoskr_social_contracts::SocialSourceSnapshot;
 
+use crate::social_removal::{capture_instant, removal_blocks};
 use crate::{Database, DeletionError, DeletionScope, PersistenceError, execute_deletion};
 
 /// Complete source fact for an archived conversation, including immutable import provenance.
@@ -89,7 +90,7 @@ impl SourceInboxError {
 /// Consumer that claims social and AI-archive source facts before analysis scheduling.
 #[derive(Debug)]
 pub struct SourceInbox<'a> {
-    database: &'a Database,
+    pub(crate) database: &'a Database,
 }
 
 impl<'a> SourceInbox<'a> {
@@ -122,71 +123,6 @@ impl<'a> SourceInbox<'a> {
             snapshot: serde_json::to_value(snapshot).map_err(SourceInboxError::Encode)?,
         })
         .await
-    }
-
-    /// Claims a social removal and deletes the derived state of its source.
-    ///
-    /// One transaction claims the removal as a tombstone, drops the source head and its stored
-    /// snapshots, and deletes every derived row of the source. The tombstone stays: it orders the
-    /// removal against captures that are delivered late.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`SourceInboxError`] when the removal cannot be persisted.
-    pub async fn accept_social_removed(
-        &self,
-        event_id: uuid::Uuid,
-        removed: &SocialSourceRemoved,
-    ) -> Result<SourceInboxAdmission, SourceInboxError> {
-        let tenant_ref = removed.owner.to_string();
-        let source_id = removed.social_source_id.to_string();
-        let reason = serde_json::to_value(removed.reason)
-            .map_err(SourceInboxError::Encode)?
-            .as_str()
-            .map(str::to_owned)
-            .ok_or(SourceInboxError::InvalidArchiveFact)?;
-        let mut transaction = self
-            .database
-            .pool()
-            .begin()
-            .await
-            .map_err(PersistenceError::Query)?;
-        let claimed: Option<uuid::Uuid> = sqlx::query_scalar(
-            "insert into knowledge.social_tombstones
-                 (event_id, tenant_ref, source_id, reason, removed_at)
-             values ($1, $2, $3, $4, $5::timestamptz)
-             on conflict (event_id) do nothing
-             returning event_id",
-        )
-        .bind(event_id)
-        .bind(&tenant_ref)
-        .bind(&source_id)
-        .bind(reason)
-        .bind(removed.removed_at.to_string())
-        .fetch_optional(&mut *transaction)
-        .await
-        .map_err(PersistenceError::Query)?;
-        if claimed.is_none() {
-            transaction
-                .commit()
-                .await
-                .map_err(PersistenceError::Query)?;
-            return Ok(SourceInboxAdmission::Duplicate);
-        }
-        execute_deletion(
-            &mut transaction,
-            &DeletionScope::Source {
-                tenant_ref,
-                owner_context: "ratatoskr-knowledge".to_owned(),
-                source_document_id: source_id,
-            },
-        )
-        .await?;
-        transaction
-            .commit()
-            .await
-            .map_err(PersistenceError::Query)?;
-        Ok(SourceInboxAdmission::AcceptedCurrent)
     }
 
     /// Reports whether `event_id` is the delivery that is the current head of its source.
@@ -548,7 +484,16 @@ impl<'a> SourceInbox<'a> {
             .map_err(PersistenceError::Query)?;
         let blocked = match delivery.family {
             "ai_archive" => tombstone_blocks(&mut transaction, &delivery).await?,
-            "social" => social_tombstone_blocks(&mut transaction, &delivery).await?,
+            "social" => {
+                let made = capture_instant(delivery.event_id, delivery.observed_at);
+                removal_blocks(
+                    &mut transaction,
+                    &delivery.tenant_ref,
+                    &delivery.source_id,
+                    made,
+                )
+                .await?
+            }
             _ => false,
         };
         if !insert_receipt(&mut transaction, &delivery).await? {
@@ -565,6 +510,8 @@ impl<'a> SourceInbox<'a> {
                 .map_err(PersistenceError::Query)?;
             return Ok(SourceInboxAdmission::Tombstoned);
         }
+        // A post without a text has nothing to analyse, so it never takes the place of one with a
+        // text. A delivery of the other families has no such member, and only its time decides.
         let updated = sqlx::query(
             "insert into knowledge.source_analysis_heads
                  (family, tenant_ref, source_id, content_digest_hex, observed_at, inbox_event_id)
@@ -572,9 +519,15 @@ impl<'a> SourceInbox<'a> {
              on conflict (family, tenant_ref, source_id) do update set
                  content_digest_hex = excluded.content_digest_hex, observed_at = excluded.observed_at,
                  inbox_event_id = excluded.inbox_event_id
-             where excluded.observed_at > knowledge.source_analysis_heads.observed_at
-                or (excluded.observed_at = knowledge.source_analysis_heads.observed_at
-                    and excluded.inbox_event_id > knowledge.source_analysis_heads.inbox_event_id)",
+             where ((select coalesce(i.snapshot ->> 'text', '') ~ '\\S'
+                     from knowledge.source_analysis_inbox i
+                     where i.event_id = excluded.inbox_event_id),
+                    excluded.observed_at, excluded.inbox_event_id)
+                 > ((select coalesce(i.snapshot ->> 'text', '') ~ '\\S'
+                     from knowledge.source_analysis_inbox i
+                     where i.event_id = knowledge.source_analysis_heads.inbox_event_id),
+                    knowledge.source_analysis_heads.observed_at,
+                    knowledge.source_analysis_heads.inbox_event_id)",
         )
         .bind(delivery.family).bind(&delivery.tenant_ref).bind(&delivery.source_id).bind(&delivery.content_digest_hex)
         .bind(delivery.observed_at.to_string()).bind(delivery.event_id)
@@ -650,26 +603,6 @@ async fn tombstone_blocks(
     )
     .bind(&delivery.tenant_ref)
     .bind(delivery.archive_id.as_deref().unwrap_or_default())
-    .bind(&delivery.source_id)
-    .bind(delivery.observed_at.to_string())
-    .fetch_one(&mut **transaction)
-    .await
-    .map_err(PersistenceError::Query)?;
-    Ok(blocked)
-}
-
-/// A removal blocks a capture of its source that the removal does not predate.
-async fn social_tombstone_blocks(
-    transaction: &mut sqlx::Transaction<'_, sqlx::Postgres>,
-    delivery: &Delivery<'_>,
-) -> Result<bool, SourceInboxError> {
-    let blocked: bool = sqlx::query_scalar(
-        "select exists (
-             select 1 from knowledge.social_tombstones
-             where tenant_ref = $1 and source_id = $2 and removed_at >= $3::timestamptz
-         )",
-    )
-    .bind(&delivery.tenant_ref)
     .bind(&delivery.source_id)
     .bind(delivery.observed_at.to_string())
     .fetch_one(&mut **transaction)

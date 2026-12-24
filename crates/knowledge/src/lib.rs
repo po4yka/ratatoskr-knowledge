@@ -63,6 +63,7 @@ mod run_driver;
 mod run_lock;
 mod runs;
 pub mod search;
+mod social_removal;
 mod source_analysis;
 mod source_inbox;
 mod stored_time;

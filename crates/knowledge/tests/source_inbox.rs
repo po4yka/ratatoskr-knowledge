@@ -399,7 +399,8 @@ async fn social_removal_deletes_derived_state_and_blocks_older_captures()
     );
 
     // A capture made after the removal is a new capture of the source and is admitted.
-    let later_event = uuid::Uuid::parse_str("018f0000-0000-7000-8000-000000000833")?;
+    // Its event id was minted at that time: 2026-08-19T10:00:00Z.
+    let later_event = uuid::Uuid::parse_str("01a01976-a100-7000-8000-000000000833")?;
     assert_eq!(
         inbox
             .accept_social(
