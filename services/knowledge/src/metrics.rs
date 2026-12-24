@@ -1,7 +1,8 @@
 //! Bounded label-free operator counters rendered as Prometheus text.
 
 use std::fmt::Write as _;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 
 use ratatoskr_knowledge::RankingPath;
 
@@ -20,6 +21,8 @@ pub struct Metrics {
     channel_recap_redeliveries: AtomicU64,
     ingest_redeliveries: AtomicU64,
     channel_recap_source_up: AtomicBool,
+    /// Empty until the outbox was read once.
+    outbox_undeliverable: OnceLock<AtomicI64>,
 }
 
 impl Metrics {
@@ -64,6 +67,13 @@ impl Metrics {
         self.channel_recap_source_up.store(up, Ordering::Relaxed);
     }
 
+    /// Records how many facts of the outbox will never be published.
+    pub fn set_outbox_undeliverable(&self, facts: i64) {
+        self.outbox_undeliverable
+            .get_or_init(AtomicI64::default)
+            .store(facts, Ordering::Relaxed);
+    }
+
     /// Records which ranking path served one search request.
     pub fn record_ranking_path(&self, path: RankingPath) {
         let counter = match path {
@@ -83,16 +93,6 @@ impl Metrics {
             &mut text,
             "embedding_index_passes_total",
             self.embedding_index_passes.load(Ordering::Relaxed),
-        );
-        push_counter(
-            &mut text,
-            "embedding_sources_indexed_total",
-            self.embedding_sources_indexed.load(Ordering::Relaxed),
-        );
-        push_counter(
-            &mut text,
-            "embedding_index_failures_total",
-            self.embedding_index_failures.load(Ordering::Relaxed),
         );
         push_counter(
             &mut text,
@@ -134,6 +134,13 @@ impl Metrics {
             "# TYPE knowledge_channel_recap_source_up gauge\nknowledge_channel_recap_source_up {}",
             u8::from(self.channel_recap_source_up.load(Ordering::Relaxed))
         );
+        if let Some(facts) = self.outbox_undeliverable.get() {
+            let _ = writeln!(
+                text,
+                "# TYPE knowledge_outbox_undeliverable gauge\nknowledge_outbox_undeliverable {}",
+                facts.load(Ordering::Relaxed)
+            );
+        }
         text
     }
 }

@@ -13,12 +13,13 @@ use ratatoskr_knowledge::{
     AnalysisState, ChannelRecapResultReadError, ChannelRecapRunStore, CollectionTarget, Database,
     FeedbackCategory, HighlightAnchor, RankingPath, ReadState, ReadStateFilter, ResultReaderSecret,
     SearchQuery, UserContentError, add_collection_item, create_collection, create_highlight,
-    create_tag, list_collection_items, merge_tags, move_collection_item, record_feedback,
-    search_page, set_analysis_state, set_read_state, tag_analysis, tag_name,
+    create_tag, merge_tags, move_collection_item, record_feedback, search_page, set_analysis_state,
+    set_read_state, tag_analysis, tag_name,
 };
 
 use crate::admin::no_store;
 use crate::api_analyses::{analysis, analysis_document};
+use crate::api_library::{LibraryCommand, collection_items, collections, tags};
 use crate::{HybridSearchRetriever, Metrics};
 
 const CHANNEL_DIGEST_RESULT_RESPONSE_BYTES: usize = 65_536;
@@ -61,7 +62,9 @@ pub fn api_router(
             get(analysis_document),
         )
         .route("/internal/user-content/command", post(user_content_command))
-        .route("/internal/user-content/collection", get(collection_items));
+        .route("/internal/user-content/collection", get(collection_items))
+        .route("/internal/user-content/collections", get(collections))
+        .route("/internal/user-content/tags", get(tags));
     let router = if state.result_reader_secret.is_some() {
         router.route(CHANNEL_DIGEST_RESULT_ROUTE, get(channel_digest_result))
     } else {
@@ -192,6 +195,7 @@ struct SearchParams {
     tenant: Option<String>,
     q: Option<String>,
     read_state: Option<ReadStateFilter>,
+    tag_id: Option<uuid::Uuid>,
     limit: Option<i64>,
     offset: Option<i64>,
 }
@@ -217,6 +221,9 @@ async fn search(
     if let Some(read_state) = params.read_state {
         query = query.with_read_state(read_state);
     }
+    if let Some(tag_id) = params.tag_id {
+        query = query.with_tag(tag_id);
+    }
     let blank = query.raw_query().trim().is_empty();
     let served = if let (Some(retriever), false) = (&state.retriever, blank) {
         retriever
@@ -241,6 +248,14 @@ async fn search(
         },
         Err(_) => search_failed(),
     }
+}
+
+/// Every command of the one command route.
+#[derive(serde::Deserialize)]
+#[serde(untagged)]
+enum Command {
+    Library(LibraryCommand),
+    Content(UserContentCommand),
 }
 
 #[derive(serde::Deserialize)]
@@ -301,12 +316,22 @@ enum UserContentCommand {
 
 async fn user_content_command(
     axum::extract::State(state): axum::extract::State<ApiState>,
-    command: Result<Json<UserContentCommand>, JsonRejection>,
+    command: Result<Json<Command>, JsonRejection>,
 ) -> Response {
     let Ok(Json(command)) = command else {
         return bad_request("invalid_json");
     };
-    let result = match command {
+    user_content_response(match command {
+        Command::Library(command) => command.run(state.database.pool()).await,
+        Command::Content(command) => run_content_command(&state, command).await,
+    })
+}
+
+async fn run_content_command(
+    state: &ApiState,
+    command: UserContentCommand,
+) -> Result<serde_json::Value, UserContentError> {
+    match command {
         UserContentCommand::CreateTag { tenant, name } => match tag_name(&name) {
             Ok(name) => create_tag(state.database.pool(), &tenant, name)
                 .await
@@ -398,8 +423,7 @@ async fn user_content_command(
         } => create_highlight(state.database.pool(), &tenant, &document, anchor)
             .await
             .map(|id| serde_json::json!({"highlight_id": id})),
-    };
-    user_content_response(result)
+    }
 }
 
 async fn read_state_response(
@@ -413,7 +437,9 @@ async fn read_state_response(
         .map(|read_state| serde_json::json!({"read_state": read_state}))
 }
 
-fn user_content_response(result: Result<serde_json::Value, UserContentError>) -> Response {
+pub(crate) fn user_content_response(
+    result: Result<serde_json::Value, UserContentError>,
+) -> Response {
     match result {
         Ok(value) => json_response(StatusCode::OK, &value),
         Err(UserContentError::Invalid) => bad_request("invalid_user_content"),
@@ -421,32 +447,6 @@ fn user_content_response(result: Result<serde_json::Value, UserContentError>) ->
             StatusCode::CONFLICT,
             &serde_json::json!({"error":"user_content_conflict"}),
         ),
-        Err(UserContentError::NotFound) => json_response(
-            StatusCode::NOT_FOUND,
-            &serde_json::json!({"error":"user_content_not_found"}),
-        ),
-        Err(_) => json_response(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            &serde_json::json!({"error":"user_content_unavailable"}),
-        ),
-    }
-}
-
-#[derive(serde::Deserialize)]
-struct CollectionParams {
-    tenant: Option<String>,
-    collection_id: Option<uuid::Uuid>,
-}
-
-async fn collection_items(
-    axum::extract::State(state): axum::extract::State<ApiState>,
-    axum::extract::Query(params): axum::extract::Query<CollectionParams>,
-) -> Response {
-    let (Some(tenant), Some(collection_id)) = (params.tenant, params.collection_id) else {
-        return bad_request("missing_tenant_or_collection");
-    };
-    match list_collection_items(state.database.pool(), &tenant, collection_id).await {
-        Ok(items) => json_response(StatusCode::OK, &serde_json::json!({"items":items})),
         Err(UserContentError::NotFound) => json_response(
             StatusCode::NOT_FOUND,
             &serde_json::json!({"error":"user_content_not_found"}),

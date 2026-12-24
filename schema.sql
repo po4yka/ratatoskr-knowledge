@@ -545,10 +545,14 @@ create index if not exists analysis_taggings_tenant_output_idx
 create table if not exists knowledge.collections (
     collection_id uuid primary key,
     tenant_ref text not null,
+    normalized_name text not null,
     name text not null,
     created_at timestamptz not null default now(),
     updated_at timestamptz not null default now(),
-    constraint collections_name_check check (char_length(name) between 1 and 256)
+    constraint collections_normalized_name_check
+        check (char_length(normalized_name) between 1 and 256),
+    constraint collections_name_check check (char_length(name) between 1 and 256),
+    constraint collections_tenant_normalized_name_key unique (tenant_ref, normalized_name)
 );
 
 create index if not exists collections_tenant_updated_idx
@@ -753,8 +757,9 @@ create table if not exists knowledge.embedding_failures (
 
 -- The outbox of ratatoskr-service-runtime (crates/service-runtime/sql/messaging.sql in
 -- ratatoskr-contracts), with one check of our own: the closed list of subjects. The payload is the
--- whole envelope. The message id is derived from the natural identity of the fact, so a published
--- row must stay: it is what drops the fact of a redelivery.
+-- whole envelope. The message id is derived from the natural identity of the fact, so the row
+-- drops the fact of a redelivery. The relay deletes a published row after the 7 days for which the
+-- streams keep a message. No table may refer to a row.
 create table if not exists knowledge.outbox (
     message_id       uuid        primary key,
     position         bigint      generated always as identity,

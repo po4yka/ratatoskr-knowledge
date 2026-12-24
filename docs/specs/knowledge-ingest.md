@@ -155,8 +155,15 @@ Tests: `services/knowledge/tests/ingest_bus/resume.rs`, `crates/knowledge/tests/
 - The message id is derived from a natural key of the fact, such as the run or the acknowledged event. A second
   settle therefore adds no row, and a repeated publication carries the same id and is dropped by the broker.
 - One relay publishes the rows. A row is marked published only after the broker acknowledged it, so a stop
-  before that loses nothing. Published rows are kept.
-- A fact that is larger than the broker accepts is marked undeliverable, and the later facts are published.
+  before that loses nothing. The relay deletes a published row after 7 days, the time for which the streams keep a
+  message.
+- What stops a second publication after that is the state behind the fact, not its row: the settled repository
+  request, the settled recap run and the reported status of the operation. A deletion fact that repeats later gets
+  its acknowledgement again, as a new row with the same message id. The two completion facts have no such state. A new
+  delivery of the same source content publishes them again under the same message id. No durable of the fleet reads
+  these two.
+- A fact that is larger than the broker accepts is marked undeliverable, and the later facts are published. It is
+  counted by `knowledge_outbox_undeliverable`.
 
 Tests: `services/knowledge/tests/ingest_bus/runtime.rs`, `crates/knowledge/tests/event_outbox.rs`.
 

@@ -10,8 +10,59 @@ Edge calls these operations for the signed-in owner.
 ## Tags and collections
 
 - A tag name is trimmed and has at most 128 characters. It is unique in its tenant when lowercase.
+- A collection name is trimmed and has at most 256 characters. It is unique in its tenant when lowercase.
+- A name with U+0000 is invalid. Creating or renaming to the name of another tag or collection is a conflict and never
+  a merge. A tag or a collection can change the case of its own name.
+- An analysis has at most 100 tags. One more is a conflict.
+- Deleting a tag removes it from every analysis. Deleting a collection removes its items. Neither deletes an analysis.
+- Removing a tag that the analysis does not have, or an item that is not in the collection, is "not found".
 - Merging two tags is atomic, and an analysis that had both keeps one tagging.
 - Collection items have a stable explicit order. When one item moves, the others keep their relative order.
+- Positions are 0, 1, 2 and so on without a gap. A removal closes its gap. The deletion of an analysis removes its items;
+  a list then counts the positions again, and the next change of the collection stores them. Changes of one collection
+  run one after the other.
+
+## Routes
+
+`POST /internal/user-content/command` takes a JSON object with `operation`, `tenant` and these fields. The answer is
+`{}` unless another one is given.
+
+| `operation` | Fields | Answer |
+|---|---|---|
+| `create_tag` | `name` | `{tag_id}` |
+| `rename_tag` | `tag_id`, `name` | |
+| `merge_tags` | `source_tag_id`, `destination_tag_id` | |
+| `delete_tag` | `tag_id` | |
+| `tag_analysis`, `untag_analysis` | `tag_id`, `output_id` | |
+| `create_collection` | `name` | `{collection_id}` |
+| `rename_collection` | `collection_id`, `name` | |
+| `delete_collection` | `collection_id` | |
+| `add_collection_item` | `collection_id`, `target`, `position` (optional) | `{item: {position, target}}` |
+| `move_collection_item` | `collection_id`, `target`, `destination` | |
+| `remove_collection_item` | `collection_id`, `target` | |
+
+`output_id` is the `analysis_id` of search. `target` is `{"Analysis": <analysis_id>}` or
+`{"Source": <source revision>}`.
+
+The lists take `tenant` (required), `limit` (1 to 100, default 25) and `offset` (0 or more), and answer
+`{items, has_more}`. An unknown parameter is refused.
+
+| `GET /internal/user-content/…` | An item | Order |
+|---|---|---|
+| `tags` | `tag_id`, `name`, `item_count` | by lowercase name |
+| `collections` | `collection_id`, `name`, `item_count`, `updated_at` (RFC 3339 in UTC) | the last changed first |
+| `collection`, also with `collection_id` | `position`, `target`, `analysis_id`, `document_id`, `title`, `read_state` | by position |
+
+- `item_count` of a tag is the number of analyses that a [search with the tag](search-documents.md) can return. An older
+  analysis of a source that has a newer one is not counted.
+- `title` can be null. `analysis_id` and `read_state` are null for an item that names a source revision.
+
+| Status | `error` | When |
+|---|---|---|
+| 400 | `missing_tenant`, `missing_tenant_or_collection`, `invalid_parameters`, `invalid_json`, `invalid_user_content` | the request is wrong |
+| 404 | `user_content_not_found` | the tenant has no such target |
+| 409 | `user_content_conflict` | the name is used, or the analysis has 100 tags |
+| 500 | `user_content_unavailable` | the database failed |
 
 ## State and feedback
 

@@ -14,12 +14,13 @@ The API listener (`RATATOSKR__API__LISTEN_ADDRESS`, default `127.0.0.1:8091`, th
 routes the Knowledge domain API to) exposes only:
 
 - `GET /v1/capabilities`;
-- `GET /internal/search?tenant=<tenant>&q=<query>&read_state=read|unread&limit=<n>&offset=<n>`;
+- `GET /internal/search?tenant=<tenant>&q=<query>&read_state=read|unread&tag_id=<uuid>&limit=<n>&offset=<n>`;
 - `GET /internal/analyses/{analysis_id}?tenant=<tenant>`, one accepted analysis with its citations;
 - `GET /internal/analyses/{analysis_id}/document?tenant=<tenant>&offset=<n>`, the exact document of that
   analysis in pages ([analysis read](specs/analysis-read.md));
-- `POST /internal/user-content/command`, including the narrow `set_read_state` operation;
-- `GET /internal/user-content/collection`.
+- `POST /internal/user-content/command`, every change of the user content;
+- `GET /internal/user-content/tags`, `GET /internal/user-content/collections` and
+  `GET /internal/user-content/collection`, the lists of the [user content](specs/user-content.md);
 - `GET /internal/channel-digest-results/{analysis_id}` when the dedicated result-reader secret is
   configured.
 

@@ -8,6 +8,7 @@ use ratatoskr_identifiers::{EntityRef, TenantRef};
 use ratatoskr_knowledge::test_support::TestDatabase;
 use ratatoskr_knowledge::{
     DeletionAcknowledgement, EnqueueOutcome, EventCause, EventOutbox, OutboxSubject,
+    knowledge_outbox,
 };
 use ratatoskr_operation_contracts::{
     DeletionAckFamily, DeletionAckOutcome, DeletionAckRefusal, KnowledgeDeletionAcknowledged,
@@ -209,6 +210,31 @@ async fn a_repeat_re_arms_only_a_row_published_longer_ago_than_the_window() -> T
         EnqueueOutcome::Unchanged,
         "a re-armed row is unpublished again"
     );
+    database.cleanup().await?;
+    Ok(())
+}
+
+/// The relay deletes a published row after 7 days. The producer then still gets its answer.
+#[tokio::test]
+async fn a_repeat_after_the_published_row_is_gone_is_queued_again() -> TestResult {
+    let database = TestDatabase::create().await?;
+    let outbox = EventOutbox::new(&database.database);
+    outbox.acknowledge_deletion(applied()?, REARM).await?;
+    let (first, ..) = queued(&database).await?;
+    age_publication(&database, "8 days").await?;
+    let mut connection = database.database.pool().acquire().await?;
+    let deleted = knowledge_outbox()?
+        .delete_published(&mut connection, Duration::from_hours(7 * 24), 10)
+        .await?;
+    drop(connection);
+    assert_eq!(deleted, 1);
+
+    assert_eq!(
+        outbox.acknowledge_deletion(applied()?, REARM).await?,
+        EnqueueOutcome::Inserted
+    );
+    assert_eq!(outbox_rows(&database).await?, (1, 1));
+    assert_eq!(queued(&database).await?.0, first);
     database.cleanup().await?;
     Ok(())
 }

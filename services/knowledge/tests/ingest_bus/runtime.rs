@@ -36,6 +36,16 @@ async fn a_fact_that_the_bus_cannot_take_does_not_hold_back_the_next_one() -> Te
     })
     .await?;
     worker.stop().await?;
+    // The outbox is read at the start and then every 30 seconds.
+    let worker = harness.spawn(routed(&[]));
+    eventually("the gauge counts the fact that is given up", || async {
+        Ok(harness
+            .metrics
+            .render()
+            .contains("\nknowledge_outbox_undeliverable 1\n"))
+    })
+    .await?;
+    worker.stop().await?;
     harness.database.cleanup().await?;
     Ok(())
 }

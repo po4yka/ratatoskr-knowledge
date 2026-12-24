@@ -15,7 +15,7 @@ The configuration, listeners, readiness, schema and telemetry of the Knowledge p
 
 | Listener | Default | Routes |
 |---|---|---|
-| API | `127.0.0.1:8091` | `GET /v1/capabilities`, `GET /internal/search`, the two [analysis routes](analysis-read.md), `POST /internal/user-content/command`, `GET /internal/user-content/collection`, and the [recap result route](channel-digest-recap-analysis.md) when its secret is configured |
+| API | `127.0.0.1:8091` | `GET /v1/capabilities`, `GET /internal/search`, the two [analysis routes](analysis-read.md), `POST /internal/user-content/command`, the three [user content lists](user-content.md), and the [recap result route](channel-digest-recap-analysis.md) when its secret is configured |
 | Operator | `127.0.0.1:9081` | `/live`, `/ready`, `/metrics`, `/version` |
 
 - Both addresses must be loopback and must differ. A wrong API address is refused with a message that names
@@ -32,6 +32,9 @@ The configuration, listeners, readiness, schema and telemetry of the Knowledge p
   source.
 - The gauge `knowledge_channel_recap_source_up` shows whether the digest source is reachable. While it is 0, the recap
   worker pulls no command and the commands wait on the durable. Each change is logged once.
+- The gauge `knowledge_outbox_undeliverable` counts the outgoing facts that the relay gave up, because the broker never
+  takes them. It is read every 30 seconds, also while the bus is down, and it is absent until the first read and when
+  neither the ingest nor the channel recap is enabled. It does not change `/ready`.
 
 ## Schema and database role
 

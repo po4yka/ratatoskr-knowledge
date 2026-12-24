@@ -20,6 +20,9 @@ pub(crate) struct AnalyzedDocument {
     pub(crate) title: Option<String>,
     /// The language that the source owner declared.
     pub(crate) language: Option<String>,
+    /// The address that the document was extracted from, when it is one of the web.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) source_url: Option<String>,
     /// All blocks in source order, also the ones that did not fit into the model context.
     pub(crate) blocks: Vec<AnalyzedBlock>,
 }
@@ -83,6 +86,7 @@ impl AnalyzedDocument {
                 .as_ref()
                 .map(LanguageTag::as_str)
                 .map(str::to_owned),
+            source_url: web_address(document.source_address.as_str()),
             blocks,
         })
     }
@@ -174,7 +178,33 @@ impl AnalyzedDocument {
         Self {
             title,
             language: None,
+            source_url: None,
             blocks,
+        }
+    }
+}
+
+/// The address when a browser can open it. The contract keeps the scheme in lowercase.
+fn web_address(address: &str) -> Option<String> {
+    (address.starts_with("https://") || address.starts_with("http://")).then(|| address.to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::web_address;
+
+    #[test]
+    fn only_a_web_address_is_served() {
+        for address in ["https://example.com/a?b=c", "http://example.com/"] {
+            assert_eq!(web_address(address).as_deref(), Some(address));
+        }
+        for address in [
+            "document:notes",
+            "file:///etc/passwd",
+            "javascript:alert(1)",
+            "httpsx:a",
+        ] {
+            assert_eq!(web_address(address), None);
         }
     }
 }
