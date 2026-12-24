@@ -62,6 +62,10 @@ Each classified answer keeps its HTTP status.
 | Daily cost | 5000000 micro-US dollars |
 | Monthly cost | 50000000 micro-US dollars |
 
+- The owner of the refused work gets one `platform.notification.raised.v1` of the class `budget_reached` for
+  each ceiling (tokens or cost) and window (UTC day or month). When both windows refuse, it names the month.
+  Another owner gets their own at their first refused call. The notification is best effort: when it cannot be
+  queued, the next refused call raises it.
 - All analysis families share these ceilings. Embeddings calls are counted apart, against their own. The cost ceilings use the configured prices, so a call can be refused
   while tokens are left.
 

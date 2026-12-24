@@ -35,6 +35,7 @@ hex.workspace = true
 http-body-util.workspace = true
 nkeys.workspace = true
 ratatoskr-knowledge = { path = "../../crates/knowledge", features = ["test-support"] }
+ratatoskr-notification-contracts.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 sqlx.workspace = true

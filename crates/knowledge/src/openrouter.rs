@@ -148,6 +148,7 @@ pub const fn classify_error(status: u16) -> ProviderFailure {
         error,
         class,
         http_status: Some(status),
+        ceiling: None,
     }
 }
 
@@ -259,6 +260,7 @@ impl OpenRouterProvider {
                 error: ProviderError::Permanent,
                 class: ProviderFailureClass::RequestInvalid,
                 http_status: None,
+                ceiling: None,
             })?)
             .timeout(self.call_deadline)
             .send()
@@ -282,6 +284,7 @@ impl OpenRouterProvider {
                 | OpenRouterWireError::TransportInit => ProviderFailureClass::RequestInvalid,
             },
             http_status: Some(status.as_u16()),
+            ceiling: None,
         })
     }
 }
@@ -304,6 +307,7 @@ impl LlmProvider for OpenRouterProvider {
                     error: ProviderError::Permanent,
                     class: ProviderFailureClass::RequestInvalid,
                     http_status: None,
+                    ceiling: None,
                 }
             })?;
         let mut try_index = 0_u32;

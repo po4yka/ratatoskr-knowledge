@@ -24,6 +24,7 @@ ratatoskr-identifiers = { git = "https://github.com/po4yka/ratatoskr-contracts.g
 ratatoskr-operation-contracts = { git = "https://github.com/po4yka/ratatoskr-contracts.git", rev = "dd2be25d1411a80e378bad7088b53a58e82a5fd5" }
 ratatoskr-github-contracts = { git = "https://github.com/po4yka/ratatoskr-contracts.git", rev = "dd2be25d1411a80e378bad7088b53a58e82a5fd5" }
 ratatoskr-notes-contracts = { git = "https://github.com/po4yka/ratatoskr-contracts.git", rev = "dd2be25d1411a80e378bad7088b53a58e82a5fd5" }
+ratatoskr-notification-contracts = { git = "https://github.com/po4yka/ratatoskr-contracts.git", rev = "dd2be25d1411a80e378bad7088b53a58e82a5fd5" }
 ratatoskr-social-contracts = { git = "https://github.com/po4yka/ratatoskr-contracts.git", rev = "dd2be25d1411a80e378bad7088b53a58e82a5fd5" }
 ratatoskr-ai-archive-contracts = { git = "https://github.com/po4yka/ratatoskr-contracts.git", rev = "dd2be25d1411a80e378bad7088b53a58e82a5fd5" }
 ratatoskr-event-envelope = { git = "https://github.com/po4yka/ratatoskr-contracts.git", rev = "dd2be25d1411a80e378bad7088b53a58e82a5fd5" }

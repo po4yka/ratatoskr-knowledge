@@ -66,6 +66,8 @@ pub enum OutboxSubject {
     ChannelDigestRecapFailed,
     /// `platform.operation.reported.v1`: the analysis of a capture ended.
     OperationReported,
+    /// `platform.notification.raised.v1`: a user should be told something.
+    NotificationRaised,
 }
 
 impl OutboxSubject {
@@ -81,6 +83,7 @@ impl OutboxSubject {
             Self::ChannelDigestRecapCompleted => "knowledge.channel_digest_recap.completed.v1",
             Self::ChannelDigestRecapFailed => "knowledge.channel_digest_recap.failed.v1",
             Self::OperationReported => "platform.operation.reported.v1",
+            Self::NotificationRaised => "platform.notification.raised.v1",
         }
     }
 }
@@ -119,12 +122,17 @@ pub struct OutboxFact {
 /// new value would give every fact that is queued again a new identity.
 const MESSAGE_ID_NAMESPACE: Uuid = Uuid::from_u128(0x6b1f_0c52_8a4e_5d37_9c61_2f70_d3b8_4ea5);
 
+/// The id that a natural key always gives.
+pub(crate) fn derived_id(key: &str) -> Uuid {
+    Uuid::new_v5(&MESSAGE_ID_NAMESPACE, key.as_bytes())
+}
+
 impl OutboxFact {
     /// The identity of the fact on the bus, derived from [`Self::dedupe_key`]. It is the id of the
     /// envelope, the `Nats-Msg-Id` and the key of the outbox row.
     #[must_use]
     pub fn message_id(&self) -> Uuid {
-        Uuid::new_v5(&MESSAGE_ID_NAMESPACE, self.dedupe_key.as_bytes())
+        derived_id(&self.dedupe_key)
     }
 
     /// The message that carries the fact, with the current time as `occurred_at`.

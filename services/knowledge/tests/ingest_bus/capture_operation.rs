@@ -11,6 +11,7 @@ use ratatoskr_knowledge::{
     ProviderResponse, ScriptedProvider,
 };
 use ratatoskr_knowledge_service::IngestFamily;
+use ratatoskr_notification_contracts::{NotificationClass, NotificationRaised};
 use ratatoskr_operation_contracts::{OperationReported, OperationStatus};
 use ratatoskr_service_runtime::Backoff;
 use tokio::sync::Semaphore;
@@ -24,6 +25,7 @@ use crate::ingest_support::{TestResult, eventually};
 
 const FIRST: &str = "018f0000-0000-7000-8000-00000000ca01";
 const SECOND: &str = "018f0000-0000-7000-8000-00000000ca02";
+const NOTIFICATIONS: &str = "evt.platform.notification.raised.v1";
 const REPORTS: &str = "evt.platform.operation.reported.v1";
 
 /// Publishes the extracted document as the capture `operation` hands it over.
@@ -257,6 +259,25 @@ async fn a_long_wait_ends_the_capture_and_the_analysis_still_comes() -> TestResu
     assert_eq!(
         outcome(&found[0]),
         (Vec::new(), vec!["knowledge.analysis.deferred".to_owned()])
+    );
+    // The operation is over, so a notification brings the news that the analysis is there.
+    eventually("the notification is on the bus", || async {
+        Ok(harness.facts_on(NOTIFICATIONS).await?.len() == 1)
+    })
+    .await?;
+    let raised = harness.facts_on(NOTIFICATIONS).await?;
+    let raised = raised[0].0.payload_as::<NotificationRaised>()?;
+    assert_eq!(raised.class, NotificationClass::AnalysisReady);
+    assert_eq!(raised.recipient.to_string(), OWNER);
+    assert_eq!(
+        raised.operation_ref.map(|value| value.to_string()),
+        Some(format!("operation:{FIRST}"))
+    );
+    assert_eq!(
+        raised
+            .analysis_ref
+            .map(|value| format!("knowledge.analysis {value}")),
+        Some(stored_analysis(&harness).await?)
     );
     worker.stop().await?;
     harness.database.cleanup().await?;

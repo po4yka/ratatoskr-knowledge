@@ -787,7 +787,8 @@ create table if not exists knowledge.outbox (
         'evt.knowledge.deletion.acknowledged.v1',
         'evt.knowledge.channel_digest_recap.completed.v1',
         'evt.knowledge.channel_digest_recap.failed.v1',
-        'evt.platform.operation.reported.v1'
+        'evt.platform.operation.reported.v1',
+        'evt.platform.notification.raised.v1'
     ))
 );
 

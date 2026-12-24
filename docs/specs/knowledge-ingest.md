@@ -51,7 +51,8 @@ Tests: `services/knowledge/tests/ingest_bus/authorized.rs`.
 | The operation was cancelled | `cancelled` | none |
 
 - The id in `analysis:<uuid>` is the one that search returns and the [analysis read](analysis-read.md) takes.
-- A deferred analysis still comes: the delivery is redelivered as before, and its end is not reported again.
+- A deferred analysis still comes: the delivery is redelivered as before, and its end is not reported again. The
+  user gets one `analysis_ready` notification instead, with the operation and the analysis.
 - Any other failure that a later delivery can fix leaves the operation running.
 - A cancel is recorded in `knowledge.capture_operations`. The delivery of the cancelled operation makes no further
   provider call. A call in flight is not aborted: its answer is stored, not used, and the operation ends after it.
@@ -145,6 +146,8 @@ Tests: `services/knowledge/tests/ingest_bus/resume.rs`, `crates/knowledge/tests/
   `knowledge.outbox`, written in the transaction of the state change as a complete event envelope.
 - The message id is derived from a natural key of the fact, such as the run or the acknowledged event. A second
   settle therefore adds no row, and a repeated publication carries the same id and is dropped by the broker.
+- `platform.notification.raised.v1` is a row of the same table. The classes are `analysis_ready` and
+  `budget_reached` ([Real model providers](real-model-providers.md#spend)).
 - One relay publishes the rows. A row is marked published only after the broker acknowledged it, so a stop
   before that loses nothing. Published rows are kept.
 - A fact that is larger than the broker accepts is marked undeliverable, and the later facts are published.

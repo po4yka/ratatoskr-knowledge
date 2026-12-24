@@ -2,7 +2,7 @@ use std::collections::VecDeque;
 use std::future::{Future, ready};
 use std::sync::{Arc, Mutex};
 
-use crate::GenerationRequest;
+use crate::{BudgetCeiling, GenerationRequest};
 
 /// Safe bounded token usage reported by a provider.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -132,6 +132,8 @@ pub struct ProviderFailure {
     pub class: ProviderFailureClass,
     /// Observed HTTP status when one exists.
     pub http_status: Option<u16>,
+    /// The ceiling that refused the call, when the spend ledger did.
+    pub ceiling: Option<BudgetCeiling>,
 }
 
 impl ProviderFailure {
@@ -142,6 +144,7 @@ impl ProviderFailure {
             error,
             class: ProviderFailureClass::Unclassified,
             http_status: None,
+            ceiling: None,
         }
     }
 
@@ -205,6 +208,7 @@ impl From<ProviderError> for ProviderFailure {
                 error,
                 class: ProviderFailureClass::BudgetExhausted,
                 http_status: None,
+                ceiling: None,
             }
         } else {
             Self::unclassified(error)

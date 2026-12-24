@@ -3,7 +3,7 @@
 use crate::{
     BlobStore, ChannelDigestRecap, ChannelRecapOutputLanguage, ChannelRecapProviderRequest,
     ChannelRecapResultError, ChannelRecapRunState, ChannelRecapRunStore, Database,
-    GenerationRequest, LlmProvider, PersistenceError, PreparedChannelRecapContext,
+    GenerationRequest, LlmProvider, PersistenceError, PreparedChannelRecapContext, ProviderFailure,
     ProviderFailureClass, validate_channel_recap_model_output,
 };
 use ratatoskr_channel_digest_contracts::{
@@ -13,7 +13,9 @@ use ratatoskr_channel_digest_contracts::{
 use ratatoskr_identifiers::{BlobRef, WireTimestamp};
 use sha2::{Digest as _, Sha256};
 
-use crate::{blob_registry::lock_and_verify, run_lock::RunLock};
+use crate::{
+    blob_registry::lock_and_verify, notification::raise_budget_reached, run_lock::RunLock,
+};
 
 const REPAIR_INSTRUCTION: &str = "\nRepair validation code: channel_recap_schema.";
 
@@ -202,6 +204,7 @@ impl<'a, P: LlmProvider> ChannelRecapPipeline<'a, P> {
                         reason = "retry";
                         continue;
                     }
+                    self.tell_budget_reached(recap_run_id, &failure).await?;
                     let provider_error = failure.error;
                     self.settle_failure(
                         recap_run_id,
@@ -239,6 +242,25 @@ impl<'a, P: LlmProvider> ChannelRecapPipeline<'a, P> {
             return Ok(result);
         }
         Err(ChannelRecapPipelineError::Invalid)
+    }
+
+    /// Notifies the owner of the recap when a spend ceiling refused the call.
+    async fn tell_budget_reached(
+        &self,
+        recap_run_id: uuid::Uuid,
+        failure: &ProviderFailure,
+    ) -> Result<(), ChannelRecapPipelineError> {
+        if let Some(ceiling) = failure.ceiling {
+            let owner: String = sqlx::query_scalar(
+                "select owner_ref from knowledge.channel_recap_runs where recap_run_id = $1",
+            )
+            .bind(recap_run_id)
+            .fetch_one(self.database.pool())
+            .await
+            .map_err(PersistenceError::Query)?;
+            raise_budget_reached(self.database, &owner, ceiling).await;
+        }
+        Ok(())
     }
 
     async fn accept_validated(

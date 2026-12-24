@@ -33,13 +33,14 @@ use ratatoskr_identifiers::BlobRef;
 use uuid::Uuid;
 
 use crate::capture_operation::{CaptureOperation, CaptureOperations};
+use crate::notification::raise_budget_reached;
 use crate::nul_text::holds_nul;
 use crate::run_lock::RunLock;
 use crate::runs::{AttemptUpdate, MAX_RUN_ATTEMPTS};
 use crate::{
-    AttemptInput, AttemptOutcome, AttemptReason, BlobError, BlobStore, Database, GenerationRequest,
-    LlmProvider, PersistenceError, ProviderError, ProviderFailure, ProviderFailureClass,
-    ProviderResponse, RunState, ValidationClass, record_validation_failure,
+    AttemptInput, AttemptOutcome, AttemptReason, BlobError, BlobStore, BudgetCeiling, Database,
+    GenerationRequest, LlmProvider, PersistenceError, ProviderError, ProviderFailure,
+    ProviderFailureClass, ProviderResponse, RunState, ValidationClass, record_validation_failure,
 };
 
 /// Provider calls one drive may make.
@@ -353,6 +354,13 @@ impl<P: LlmProvider> RunDriver<'_, P> {
         // A recoverable failure is recorded as a transient one, which does not count as a spent
         // call. Only a transient failure is worth a second call in the same drive: a spend-budget
         // refusal would be refused again, so it waits for a later delivery.
+        if let Ok(Err(ProviderFailure {
+            ceiling: Some(ceiling),
+            ..
+        })) = &generated
+        {
+            self.tell_budget_reached(call.run_id, *ceiling).await?;
+        }
         let (outcome, retry_now, class, status, failure) = match generated {
             Ok(Ok(response)) => return Ok(Called::Response(response)),
             Err(_) => (
@@ -391,6 +399,25 @@ impl<P: LlmProvider> RunDriver<'_, P> {
         }
         self.fail_requested(call.run_id).await?;
         Err(failure)
+    }
+
+    /// Notifies the owner of the run that a spend ceiling refused its call.
+    async fn tell_budget_reached(
+        &self,
+        run_id: Uuid,
+        ceiling: BudgetCeiling,
+    ) -> Result<(), DriveFailure> {
+        let tenant: String = sqlx::query_scalar(
+            "select s.tenant_ref from knowledge.analysis_runs r
+             join knowledge.source_refs s on s.source_ref_id = r.source_ref_id
+             where r.run_id = $1",
+        )
+        .bind(run_id)
+        .fetch_one(self.database.pool())
+        .await
+        .map_err(PersistenceError::Query)?;
+        raise_budget_reached(self.database, &tenant, ceiling).await;
+        Ok(())
     }
 
     /// Stores a response, validates it and either persists it or arranges the repair.

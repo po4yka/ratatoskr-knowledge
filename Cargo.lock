@@ -1816,6 +1816,7 @@ dependencies = [
  "ratatoskr-github-contracts",
  "ratatoskr-identifiers",
  "ratatoskr-knowledge",
+ "ratatoskr-notification-contracts",
  "ratatoskr-operation-contracts",
  "ratatoskr-service-runtime",
  "ratatoskr-social-contracts",
@@ -1852,6 +1853,7 @@ dependencies = [
  "ratatoskr-identifiers",
  "ratatoskr-knowledge",
  "ratatoskr-notes-contracts",
+ "ratatoskr-notification-contracts",
  "ratatoskr-operation-contracts",
  "ratatoskr-service-runtime",
  "ratatoskr-social-contracts",
@@ -1870,6 +1872,20 @@ dependencies = [
 
 [[package]]
 name = "ratatoskr-notes-contracts"
+version = "0.1.0"
+source = "git+https://github.com/po4yka/ratatoskr-contracts.git?rev=dd2be25d1411a80e378bad7088b53a58e82a5fd5#dd2be25d1411a80e378bad7088b53a58e82a5fd5"
+dependencies = [
+ "ratatoskr-event-envelope",
+ "ratatoskr-identifiers",
+ "regex",
+ "schemars",
+ "serde",
+ "serde_json",
+ "thiserror",
+]
+
+[[package]]
+name = "ratatoskr-notification-contracts"
 version = "0.1.0"
 source = "git+https://github.com/po4yka/ratatoskr-contracts.git?rev=dd2be25d1411a80e378bad7088b53a58e82a5fd5#dd2be25d1411a80e378bad7088b53a58e82a5fd5"
 dependencies = [

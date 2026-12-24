@@ -12,6 +12,7 @@ use ratatoskr_identifiers::{EntityRef, OperationId, TenantRef};
 use ratatoskr_operation_contracts::OperationReported;
 use uuid::Uuid;
 
+use crate::notification::raise_analysis_ready;
 use crate::run_lock::RunLock;
 use crate::{Database, EventOutbox, EventOutboxError, OutboxFact, OutboxSubject, PersistenceError};
 
@@ -198,7 +199,8 @@ impl<'a> CaptureOperations<'a> {
         reported
     }
 
-    /// Ends `operation` with one report. A second report of the same operation is dropped.
+    /// Ends `operation` with one report. A second report of the same operation is dropped, but an
+    /// analysis that comes after a deferral raises one `analysis_ready` notification.
     ///
     /// # Errors
     ///
@@ -227,13 +229,13 @@ impl<'a> CaptureOperations<'a> {
         .execute(&mut *transaction)
         .await
         .map_err(PersistenceError::Query)?;
-        if first.rows_affected() == 0 {
-            return Ok(());
-        }
+        let first = first.rows_affected() == 1;
+        let aggregate_id = EntityRef::parse(&format!("operation:{operation_id}"))
+            .map_err(|_| EventOutboxError::InvalidFact)?;
         let mut results = Vec::new();
         if end == CaptureEnd::Analysed {
-            let output: Uuid = sqlx::query_scalar(
-                "select a.output_id from knowledge.capture_operations o
+            let (output, reported): (Uuid, String) = sqlx::query_as(
+                "select a.output_id, o.reported_status from knowledge.capture_operations o
                  join knowledge.analysis_outputs a on a.run_id = o.run_id and a.accepted
                  where o.tenant_ref = $1 and o.operation_id = $2",
             )
@@ -242,10 +244,20 @@ impl<'a> CaptureOperations<'a> {
             .fetch_one(&mut *transaction)
             .await
             .map_err(PersistenceError::Query)?;
+            // The operation ended before its analysis did, so only a notification can still tell
+            // the user. A failure for good has no later delivery that could come here.
+            if !first && reported == CaptureEnd::Deferred.status() {
+                raise_analysis_ready(&mut transaction, operation.tenant, aggregate_id, output)
+                    .await?;
+                return outbox.commit(transaction).await;
+            }
             results.push(serde_json::json!({
                 "result_kind": "knowledge.analysis",
                 "target": format!("analysis:{output}"),
             }));
+        }
+        if !first {
+            return Ok(());
         }
         let report: OperationReported = serde_json::from_value(serde_json::json!({
             "operation_id": operation.operation_id,
@@ -260,8 +272,7 @@ impl<'a> CaptureOperations<'a> {
         let fact = OutboxFact {
             subject: OutboxSubject::OperationReported,
             tenant: operation.tenant,
-            aggregate_id: EntityRef::parse(&format!("operation:{operation_id}"))
-                .map_err(|_| EventOutboxError::InvalidFact)?,
+            aggregate_id,
             correlation_id: cause.correlation_id.clone(),
             causation_id: Some(cause.causation_id.clone()),
             payload: serde_json::to_value(&report).map_err(|_| EventOutboxError::InvalidFact)?,

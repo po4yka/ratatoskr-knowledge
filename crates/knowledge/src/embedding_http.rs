@@ -379,6 +379,7 @@ const fn invalid_request() -> ProviderFailure {
         error: ProviderError::Permanent,
         class: ProviderFailureClass::RequestInvalid,
         http_status: None,
+        ceiling: None,
     }
 }
 
