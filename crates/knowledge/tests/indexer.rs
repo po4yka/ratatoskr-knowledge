@@ -12,6 +12,9 @@ use ratatoskr_knowledge::{
     ScriptedEmbeddingProvider, ScriptedEmbeddingSuccess, SourceReference,
 };
 
+#[path = "indexer/provider_change.rs"]
+mod provider_change;
+
 const IDENTITY_PROVIDER: &str = "scripted_fake";
 const IDENTITY_MODEL: &str = "fake_default_v1";
 const IDENTITY_PROMPT_VERSION: &str = "none.v1";

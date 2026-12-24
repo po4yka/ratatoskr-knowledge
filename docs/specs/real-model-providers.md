@@ -5,7 +5,8 @@ leaves the process. [Provider pipeline](fake-provider-pipeline.md) describes wha
 
 ## Wire format
 
-- There is exactly one real adapter. It speaks the OpenRouter chat completions protocol behind the
+- There is exactly one real inference adapter. The [embeddings providers](embedding-search.md#providers) are
+  separate. It speaks the OpenRouter chat completions protocol behind the
   provider-neutral boundary.
 - The fixed policy is the system message. The task, the output schema and the untrusted source content are in the
   user message. The body carries the model id, a JSON-only response format and the output token bound, and never a

@@ -327,6 +327,32 @@ pub enum ReindexSourceOutcome {
     Failed,
 }
 
+/// Counts the sources that have a vector of another identity than the active one.
+///
+/// Search never compares such a vector, so after a change of the provider, the model or the prompt
+/// version these sources are found by text only, until `reindex-embeddings` replaces the vectors.
+///
+/// # Errors
+///
+/// Returns [`PersistenceError`] when the query fails.
+pub async fn count_sources_of_other_identities(
+    pool: &sqlx::PgPool,
+    identity: &IndexingIdentity,
+) -> Result<i64, PersistenceError> {
+    sqlx::query_scalar(
+        "select count(distinct source_ref_id) from knowledge.embedding_chunks
+         where (chunking_version, provider, model, prompt_version)
+               is distinct from ($1, $2, $3, $4)",
+    )
+    .bind(CHUNKING_VERSION)
+    .bind(&identity.provider)
+    .bind(&identity.model)
+    .bind(&identity.prompt_version)
+    .fetch_one(pool)
+    .await
+    .map_err(PersistenceError::Query)
+}
+
 /// Regenerates every planned source under the provider's active identity.
 ///
 /// Planning honors `scope`; sources are processed one at a time in

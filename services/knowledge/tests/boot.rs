@@ -521,6 +521,7 @@ async fn reindex_embeddings_subcommand_reports_totals_and_exits_zero()
     let address = reserved.local_addr()?;
     let mut child = configured_command(address, &database_url, &blob_root)
         .args(["reindex-embeddings"])
+        .env("RATATOSKR__PROVIDER__EMBEDDINGS__PROVIDER", "openai")
         .env("RATATOSKR__PROVIDER__EMBEDDINGS__API_KEY", "test-key")
         .env("RATATOSKR__PROVIDER__EMBEDDINGS__MODEL", "fake-embedder")
         .env(
@@ -547,6 +548,47 @@ async fn reindex_embeddings_subcommand_reports_totals_and_exits_zero()
         "totals must report zero failed; stdout was: {stdout}"
     );
 
+    let _ignored = std::fs::remove_dir_all(blob_root);
+    database.cleanup().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn startup_names_the_reindex_that_a_new_embeddings_provider_needs()
+-> Result<(), Box<dyn std::error::Error>> {
+    let database = TestDatabase::create().await?;
+    let database_name: String = sqlx::query_scalar("select current_database()")
+        .fetch_one(database.database.pool())
+        .await?;
+    let blob_root = std::env::temp_dir().join(format!("knowledge-new-embedder-{database_name}"));
+    std::fs::create_dir_all(&blob_root)?;
+    seed_deletable_source(&database, &blob_root).await?;
+    let reserved = TcpListener::bind("127.0.0.1:0")?;
+    let address = reserved.local_addr()?;
+    drop(reserved);
+    let mut child = configured_command(address, &test_database_url(&database_name)?, &blob_root)
+        .env("RATATOSKR__PROVIDER__EMBEDDINGS__PROVIDER", "gemini")
+        .env("RATATOSKR__PROVIDER__EMBEDDINGS__API_KEY", "test-key")
+        .env(
+            "RATATOSKR__PROVIDER__EMBEDDINGS__MODEL",
+            "gemini-embedding-2",
+        )
+        .env(
+            "RATATOSKR__PROVIDER__EMBEDDINGS__BASE_URL",
+            "http://127.0.0.1:1",
+        )
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    let served = exercise_process(&mut child, address);
+    child.kill()?;
+    let (_, output) = bounded_exit_with_output(&mut child, Duration::from_secs(5))?;
+    served?;
+
+    assert!(
+        output.contains("run reindex-embeddings") && output.contains("\"sources\":1"),
+        "the log must name the job and the number of sources: {output}"
+    );
     let _ignored = std::fs::remove_dir_all(blob_root);
     database.cleanup().await?;
     Ok(())
