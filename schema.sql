@@ -672,6 +672,9 @@ create index if not exists search_documents_search_vector_idx
 create index if not exists search_documents_tenant_recency_idx
     on knowledge.search_documents (tenant_ref, updated_at desc);
 
+create index if not exists search_documents_source_idx
+    on knowledge.search_documents (tenant_ref, document_id);
+
 create table if not exists knowledge.embedding_chunks (
     embedding_chunk_id uuid primary key,
     source_ref_id uuid not null references knowledge.source_refs(source_ref_id),

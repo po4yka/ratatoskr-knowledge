@@ -31,6 +31,9 @@ pub enum AnalysisReadError {
     /// The tenant has no accepted analysis with this identity.
     #[error("the analysis does not exist")]
     NotFound,
+    /// The source has no analysis yet, and one waits for a budget or an operator.
+    #[error("the analysis waits")]
+    Waits,
     /// The stored analysis breaks its own contract.
     #[error("the stored analysis breaks its contract")]
     Integrity,

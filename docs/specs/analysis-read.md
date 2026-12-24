@@ -7,6 +7,7 @@ How a caller reads one accepted analysis, and the exact document that this analy
 | Route of the API listener | Returns |
 |---|---|
 | `GET /internal/analyses/{analysis_id}?tenant=<tenant>` | the validated result, its provenance and its citations |
+| `GET /internal/analyses/by-source?tenant=<tenant>&family=<family>&source_id=<id>` | the analysis that search shows for a source |
 | `GET /internal/analyses/{analysis_id}/document?tenant=<tenant>&offset=<n>` | one page of the document |
 
 - `analysis_id` is the identity that `/internal/search` returns. The reference `analysis:<id>` of a repository
@@ -19,9 +20,31 @@ How a caller reads one accepted analysis, and the exact document that this analy
 | Status | `error` | When |
 |---|---|---|
 | 400 | `missing_tenant`, `invalid_analysis_id`, `invalid_parameters` | the request is wrong |
+| 400 | `invalid_family`, `invalid_source_id` | the request for a source is wrong |
 | 404 | `analysis_not_found` | the tenant has no such accepted analysis |
+| 404 | `analysis_waits` | the source has no analysis to show, and one [waits](deferred-deliveries.md) |
 | 502 | `analysis_integrity` | the stored result breaks its contract, or cites a block that its document does not have |
 | 503 | `analysis_unavailable` | the database failed |
+
+## The analysis of a source
+
+`GET /internal/analyses/by-source` leads from a source to the analysis that search shows for it now. The body has
+`analysis_id`, `title` as search shows it, and `analyzed_at`.
+
+| `family` | `source_id`, always a UUID |
+|---|---|
+| `repository` | `repository_id` of the Catalog, not the numeric id of GitHub |
+| `social` | `social_source_id` |
+| `ai_archive_conversation` | `ai_conversation_id` |
+| `ai_archive_project` | `ai_project_id` |
+| `note` | `file_id` |
+
+- An `article` is refused with `invalid_family`. Another text of a page is another document, so a page has no one
+  identity here.
+- An older analysis is served while a newer revision waits or is analysed. The answer does not say that a newer one
+  comes.
+- `analysis_waits` covers a delivery that waits for a spend budget or an operator. A source whose first delivery is
+  still on the bus, is analysed at this moment or failed for good gets `analysis_not_found`.
 
 ## Analysis
 
@@ -31,7 +54,8 @@ UTC in the form of the contracts, without a zero at the end of the fraction), `r
 `read_state` and `favorite`, and `source_url` when there is one. It is at most 262144 bytes.
 
 - `tags`, `read_state` and `favorite` are the [user content](user-content.md) of the tenant on this analysis. `tags` is
-  a list of `{tag_id, name}` by name, at most 100. Without a state row, `read_state` is `unread` and `favorite` is false.
+  a list of `{tag_id, name}` by name. It can have more than 100 entries after a move to a newer analysis. Without a
+  state row, `read_state` is `unread` and `favorite` is false.
 - `source_url` is the `source_address` of the Document IR of an article, when it starts with `http://` or `https://`.
   Every other family and every other address has no such field.
 - `result` is validated again, on every read, against the schema and the type of its contract version.

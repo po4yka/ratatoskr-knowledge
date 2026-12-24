@@ -24,6 +24,8 @@ use sha2::{Digest as _, Sha256};
 use tower::ServiceExt as _;
 use uuid::Uuid;
 
+#[path = "analysis_read/by_source.rs"]
+mod by_source;
 #[path = "analysis_read/library.rs"]
 mod library;
 #[path = "analysis_read/structured.rs"]
@@ -86,6 +88,28 @@ impl Fixture {
             .await?;
         assert_eq!(status, StatusCode::OK, "{body}");
         Ok(body)
+    }
+
+    /// The source leads to its analysis `id`, with the time that the analysis has.
+    async fn assert_found_by_source(
+        &self,
+        id: Uuid,
+        family: &str,
+        source_id: &str,
+        title: &str,
+    ) -> TestResult {
+        let path = format!(
+            "/internal/analyses/by-source?tenant={OWNER}&family={family}&source_id={source_id}"
+        );
+        let (status, body) = self.get(&path).await?;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let analysis = self.analysis(id).await?;
+        let analyzed_at = analysis.get("analyzed_at");
+        assert_eq!(
+            body,
+            json!({"analysis_id": id, "title": title, "analyzed_at": analyzed_at})
+        );
+        Ok(())
     }
 
     /// The only accepted output, by the identity that search returns.
@@ -403,6 +427,14 @@ async fn a_social_post_is_read_as_one_block() -> TestResult {
     let id = fixture.output().await?;
     let analysis = fixture.analysis(id).await?;
     assert_eq!(analysis["family"], "social");
+    fixture
+        .assert_found_by_source(
+            id,
+            "social",
+            "018f0000-0000-7000-8000-000000000201",
+            "x post",
+        )
+        .await?;
     assert_eq!(
         analysis["citations"],
         json!([{"path": "/evidence_excerpt", "block_id": "post"}])
@@ -452,6 +484,14 @@ async fn an_archived_conversation_is_read_as_its_messages() -> TestResult {
     let id = fixture.output().await?;
     let analysis = fixture.analysis(id).await?;
     assert_eq!(analysis["family"], "ai_archive_conversation");
+    fixture
+        .assert_found_by_source(
+            id,
+            "ai_archive_conversation",
+            "018f0000-0000-7000-8000-000000000403",
+            "Borrowing",
+        )
+        .await?;
     assert_eq!(
         analysis["citations"],
         json!([
@@ -515,6 +555,14 @@ async fn an_archived_project_is_read_as_its_fields() -> TestResult {
     let id = fixture.output().await?;
     let analysis = fixture.analysis(id).await?;
     assert_eq!(analysis["family"], "ai_archive_project");
+    fixture
+        .assert_found_by_source(
+            id,
+            "ai_archive_project",
+            "018f0000-0000-7000-8000-000000000404",
+            "Rust learning",
+        )
+        .await?;
     assert_eq!(
         analysis["citations"],
         json!([{"path": "/evidence_excerpt", "block_id": "instructions"}])
@@ -535,6 +583,7 @@ async fn an_archived_project_is_read_as_its_fields() -> TestResult {
 #[tokio::test]
 async fn a_note_is_read_as_its_markdown() -> TestResult {
     let fixture = Fixture::create().await?;
+    let file_id = Uuid::now_v7();
     let text = "# Plan\n\nBuy oats.";
     let provider = answer(&json!({
         "summary": "A plan.", "topics": [], "evidence_excerpt": "Buy oats"
@@ -547,7 +596,7 @@ async fn a_note_is_read_as_its_markdown() -> TestResult {
     )
     .execute_note(&NoteRevision {
         tenant: OWNER.parse()?,
-        file_id: Uuid::now_v7(),
+        file_id,
         path: "home/Plan.md".to_owned(),
         blob: serde_json::from_value(json!({
             "owner_service": "ratatoskr-notes", "digest": digest('e'),
@@ -559,6 +608,9 @@ async fn a_note_is_read_as_its_markdown() -> TestResult {
     let id = fixture.output().await?;
     let analysis = fixture.analysis(id).await?;
     assert_eq!(analysis["family"], "note");
+    fixture
+        .assert_found_by_source(id, "note", &file_id.to_string(), "Plan")
+        .await?;
     assert_eq!(analysis["title"], "Plan");
     assert_eq!(
         analysis["citations"],
@@ -626,6 +678,14 @@ async fn a_repository_is_read_as_its_metadata_and_readme() -> TestResult {
     let id = fixture.output().await?;
     let analysis = fixture.analysis(id).await?;
     assert_eq!(analysis["family"], "repository");
+    fixture
+        .assert_found_by_source(
+            id,
+            "repository",
+            "018f0000-0000-7000-8000-000000000302",
+            "octocat/tool",
+        )
+        .await?;
     assert_eq!(analysis["owner_context"], "ratatoskr-github");
     assert_eq!(
         analysis["citations"],

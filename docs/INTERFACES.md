@@ -15,6 +15,8 @@ routes the Knowledge domain API to) exposes only:
 
 - `GET /v1/capabilities`;
 - `GET /internal/search?tenant=<tenant>&q=<query>&read_state=read|unread&tag_id=<uuid>&limit=<n>&offset=<n>`;
+- `GET /internal/analyses/by-source?tenant=<tenant>&family=<family>&source_id=<id>`, the analysis that search
+  shows for a source;
 - `GET /internal/analyses/{analysis_id}?tenant=<tenant>`, one accepted analysis with its citations;
 - `GET /internal/analyses/{analysis_id}/document?tenant=<tenant>&offset=<n>`, the exact document of that
   analysis in pages ([analysis read](specs/analysis-read.md));
