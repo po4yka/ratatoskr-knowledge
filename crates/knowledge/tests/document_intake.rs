@@ -65,6 +65,7 @@ fn envelope(
     let payload = ContentDocumentExtracted {
         document: document.clone(),
         document_blob: blob.clone(),
+        operation_id: None,
         extensions: Extensions::new(),
     };
     let mut value = serde_json::json!({

@@ -600,3 +600,82 @@ async fn tenant_deletion_removes_the_notes_guards() -> Result<(), Box<dyn std::e
     database.cleanup().await?;
     Ok(())
 }
+
+/// A tenant deletion removes the operations of the tenant. The deletion of one source keeps them,
+/// so a cancel that was asked for still counts, and only releases the run.
+#[tokio::test]
+async fn capture_operations_follow_their_tenant_and_outlive_one_source()
+-> Result<(), Box<dyn std::error::Error>> {
+    let database = TestDatabase::create().await?;
+    let root = TemporaryBlobRoot::create().await?;
+    let blobs = BlobStore::new(root.path(), 65_536);
+    for (tenant, tail) in [(T, 1), (U, 2)] {
+        sqlx::query(
+            "insert into knowledge.capture_operations
+                 (tenant_ref, operation_id, cancel_requested_at) values ($1, $2, now())",
+        )
+        .bind(tenant)
+        .bind(uuid(500 + tail))
+        .execute(database.database.pool())
+        .await?;
+    }
+
+    let receipt = delete_tenant(&database.database, &blobs, T).await?;
+
+    assert_eq!(rows(&database, "capture_operations", T).await?, 0);
+    assert_eq!(rows(&database, "capture_operations", U).await?, 1);
+    assert_eq!(receipt.counts.capture_operations, 1);
+    let audited: i32 = sqlx::query_scalar(
+        "select capture_operations_deleted from knowledge.deletion_records where tenant_ref = $1",
+    )
+    .bind(T)
+    .fetch_one(database.database.pool())
+    .await?;
+    assert_eq!(audited, 1);
+
+    let (source_ref_id, run_id) = (uuid(601), uuid(602));
+    let source = uuid(603).to_string();
+    sqlx::query(
+        "insert into knowledge.source_refs
+             (source_ref_id, tenant_ref, owner_context, source_document_id,
+              content_digest_algorithm, content_digest_hex,
+              source_blob)
+         values ($1, $2, 'ratatoskr-extractor', $3, 'sha256', repeat('a', 64), '{}')",
+    )
+    .bind(source_ref_id)
+    .bind(U)
+    .bind(&source)
+    .execute(database.database.pool())
+    .await?;
+    sqlx::query(
+        "insert into knowledge.analysis_runs
+             (run_id, source_ref_id, contract_version, prompt_version, context_builder_version,
+              model_policy)
+         values ($1, $2, 'article_v1', 'article_prompt_v1', 'document_context_v1', 'policy')",
+    )
+    .bind(run_id)
+    .bind(source_ref_id)
+    .execute(database.database.pool())
+    .await?;
+    sqlx::query("update knowledge.capture_operations set run_id = $1 where tenant_ref = $2")
+        .bind(run_id)
+        .bind(U)
+        .execute(database.database.pool())
+        .await?;
+    delete_source(
+        &database.database,
+        &blobs,
+        U,
+        "ratatoskr-extractor",
+        &source,
+    )
+    .await?;
+    let run: Option<Uuid> =
+        sqlx::query_scalar("select run_id from knowledge.capture_operations where tenant_ref = $1")
+            .bind(U)
+            .fetch_one(database.database.pool())
+            .await?;
+    assert_eq!(run, None);
+    database.cleanup().await?;
+    Ok(())
+}

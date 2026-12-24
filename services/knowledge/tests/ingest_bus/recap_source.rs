@@ -9,8 +9,7 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
-use async_nats::jetstream::consumer::{AckPolicy, DeliverPolicy, pull};
-use async_nats::jetstream::{self, stream};
+use async_nats::jetstream;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use ratatoskr_knowledge::{ChannelRecapProviderMode, Config, DigestSourceSecret};
@@ -21,42 +20,12 @@ use crate::fixtures::{
     ARTICLE_ANALYSIS, EVENT_A, HttpStub, OWNER, envelope, extracted_document, recap_command, routed,
 };
 use crate::harness::{BROKER, Harness, Worker};
-use crate::ingest_support::{TestResult, eventually};
+use crate::ingest_support::{TestResult, eventually, provision_commands};
 use crate::log_capture::capture;
 
 const COMMANDS_STREAM: &str = "ratatoskr_commands";
 const RECAP_DURABLE: &str = "ratatoskr_knowledge_channel_recap";
 const RECAP_SUBJECT: &str = "cmd.knowledge.channel_digest_recap.requested.v1";
-
-/// Recreates the commands stream, and the recap durable unless `with_durable` is false.
-async fn provision_commands(
-    context: &jetstream::Context,
-    with_durable: bool,
-) -> Result<(), Box<dyn std::error::Error>> {
-    let _absent_is_fine = context.delete_stream(COMMANDS_STREAM).await;
-    let commands = context
-        .create_stream(stream::Config {
-            name: COMMANDS_STREAM.to_owned(),
-            // Only the recap subject: another test of this workspace creates a stream under `cmd.`
-            // on the same broker, and overlapping subjects are refused.
-            subjects: vec![RECAP_SUBJECT.to_owned()],
-            ..stream::Config::default()
-        })
-        .await?;
-    if with_durable {
-        commands
-            .create_consumer(pull::Config {
-                durable_name: Some(RECAP_DURABLE.to_owned()),
-                filter_subject: RECAP_SUBJECT.to_owned(),
-                ack_policy: AckPolicy::Explicit,
-                ack_wait: Duration::from_secs(30),
-                deliver_policy: DeliverPolicy::All,
-                ..pull::Config::default()
-            })
-            .await?;
-    }
-    Ok(())
-}
 
 /// A loopback address nothing listens on, until a stub is started on it.
 fn unreachable_address() -> Result<SocketAddr, std::io::Error> {

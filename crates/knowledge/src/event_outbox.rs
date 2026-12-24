@@ -64,6 +64,8 @@ pub enum OutboxSubject {
     ChannelDigestRecapCompleted,
     /// `knowledge.channel_digest_recap.failed.v1`: a channel recap failed for good.
     ChannelDigestRecapFailed,
+    /// `platform.operation.reported.v1`: the analysis of a capture ended.
+    OperationReported,
 }
 
 impl OutboxSubject {
@@ -78,6 +80,7 @@ impl OutboxSubject {
             Self::DeletionAcknowledged => "knowledge.deletion.acknowledged.v1",
             Self::ChannelDigestRecapCompleted => "knowledge.channel_digest_recap.completed.v1",
             Self::ChannelDigestRecapFailed => "knowledge.channel_digest_recap.failed.v1",
+            Self::OperationReported => "platform.operation.reported.v1",
         }
     }
 }

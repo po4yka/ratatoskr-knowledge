@@ -118,6 +118,24 @@ async fn provision(url: &str) -> Result<jetstream::Context, Box<dyn std::error::
             })
             .await?;
     }
+    let _absent_is_fine = context.delete_stream("ratatoskr_commands").await;
+    context
+        .create_stream(stream::Config {
+            name: "ratatoskr_commands".to_owned(),
+            subjects: vec!["cmd.>".to_owned()],
+            ..stream::Config::default()
+        })
+        .await?
+        .create_consumer(pull::Config {
+            durable_name: Some("ratatoskr_knowledge_operation_cancels".to_owned()),
+            filter_subject: "cmd.platform.operation.cancel_requested.v1".to_owned(),
+            ack_policy: AckPolicy::Explicit,
+            ack_wait: Duration::from_secs(30),
+            deliver_policy: DeliverPolicy::All,
+            max_deliver: -1,
+            ..pull::Config::default()
+        })
+        .await?;
     Ok(context)
 }
 
@@ -145,6 +163,7 @@ fn extracted_envelope() -> Result<Vec<u8>, Box<dyn std::error::Error>> {
             media_type: MediaType::parse("application/json")?,
             length_bytes: 256,
         },
+        operation_id: None,
         extensions: Extensions::new(),
     };
     Ok(serde_json::to_vec(&serde_json::json!({

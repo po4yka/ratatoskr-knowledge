@@ -11,10 +11,16 @@ use ratatoskr_knowledge_service::{EVENTS_STREAM, IngestFamily};
 
 pub(crate) type TestResult = Result<(), Box<dyn std::error::Error>>;
 
+const COMMANDS_STREAM: &str = "ratatoskr_commands";
+const CANCELS_DURABLE: &str = "ratatoskr_knowledge_operation_cancels";
+const CANCEL_SUBJECT: &str = "cmd.platform.operation.cancel_requested.v1";
+const RECAP_DURABLE: &str = "ratatoskr_knowledge_channel_recap";
+const RECAP_SUBJECT: &str = "cmd.knowledge.channel_digest_recap.requested.v1";
+
 /// The ack wait the platform provisions on every ingest durable.
 pub(crate) const PLATFORM_ACK_WAIT: Duration = Duration::from_mins(2);
 
-/// Recreates the events stream and the six durables as the platform provisions them, with an
+/// Recreates both streams and their durables as the platform provisions them, with an
 /// ack wait of `ack_wait`: [`PLATFORM_ACK_WAIT`], or a shorter one so a delivery abandoned by a
 /// killed worker comes back within the test deadline.
 pub(crate) async fn provision_with_ack_wait(
@@ -57,7 +63,44 @@ pub(crate) async fn provision(
             })
             .await?;
     }
+    provision_commands(&context, true).await?;
     Ok(context)
+}
+
+/// Recreates the commands stream with the durable of the operation cancels, and the recap durable
+/// unless `with_recap` is false.
+pub(crate) async fn provision_commands(
+    context: &jetstream::Context,
+    with_recap: bool,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let _absent_is_fine = context.delete_stream(COMMANDS_STREAM).await;
+    let stream = context
+        .create_stream(stream::Config {
+            name: COMMANDS_STREAM.to_owned(),
+            subjects: vec!["cmd.>".to_owned()],
+            max_messages: 1_000,
+            max_bytes: 16_777_216,
+            ..stream::Config::default()
+        })
+        .await?;
+    let mut durables = vec![(CANCELS_DURABLE, CANCEL_SUBJECT)];
+    if with_recap {
+        durables.push((RECAP_DURABLE, RECAP_SUBJECT));
+    }
+    for (durable, filter) in durables {
+        stream
+            .create_consumer(pull::Config {
+                durable_name: Some(durable.to_owned()),
+                filter_subject: filter.to_owned(),
+                ack_policy: AckPolicy::Explicit,
+                ack_wait: Duration::from_secs(30),
+                deliver_policy: DeliverPolicy::All,
+                max_deliver: -1,
+                ..pull::Config::default()
+            })
+            .await?;
+    }
+    Ok(())
 }
 
 pub(crate) fn config(url: &str) -> Config {

@@ -114,6 +114,8 @@ pub struct DeletionCounts {
     pub notes_files: u64,
     /// Deleted `knowledge.notes_disconnections` rows, the guards of removed vault connections.
     pub notes_disconnections: u64,
+    /// Deleted `knowledge.capture_operations` rows.
+    pub capture_operations: u64,
     /// Deleted rows of the six `knowledge.channel_recap_*` tables.
     pub channel_recap_rows: u64,
     /// Deleted `knowledge.outbox` rows.
@@ -417,6 +419,7 @@ async fn run_child_first_deletion(
         social_tombstones: inbox_state.social_tombstones,
         notes_files: inbox_state.notes_files,
         notes_disconnections: inbox_state.notes_disconnections,
+        capture_operations: inbox_state.capture_operations,
         outbox: inbox_state.outbox,
         channel_recap_rows,
     };

@@ -31,6 +31,7 @@ async fn owned_schema_applies_twice_without_cross_schema_objects()
             "analysis_taggings",
             "analysis_user_states",
             "blob_erasure_queue",
+            "capture_operations",
             "channel_recap_attempts",
             "channel_recap_inbox",
             "channel_recap_manifests",

@@ -133,7 +133,8 @@ impl<P: LlmProvider> IngestContext<P> {
         )
     }
 
-    /// `content.document.extracted.v1`: register the document and analyse it once.
+    /// `content.document.extracted.v1`: register the document, analyse it once and end the
+    /// operation that the capture handed over.
     pub(crate) async fn documents(&self, bytes: &[u8]) -> Outcome {
         let (envelope, _tenant) = match decode(bytes, DOCUMENT_PRODUCERS) {
             Ok(decoded) => decoded,

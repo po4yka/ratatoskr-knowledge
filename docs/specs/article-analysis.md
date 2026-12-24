@@ -27,7 +27,9 @@ canonical Document IR.
   later block. A list, a code block or a table that does not fit is omitted alone, so one long table does not
   hide the text after it.
 - A document of which not one block fits, or which has no block, is refused before a provider call, because no answer
-  could cite it. The delivery is terminated with the class `document`.
+  could cite it. The delivery is terminated with the class `document`, and the run fails with the `failure_code`
+  `document_too_large` or `document_empty`. A later delivery of the same document that fits, because the limit was
+  raised, reopens the run.
 - The builder records the included and the omitted block indexes, the character budget, and whether the
   context was truncated.
 - The same Document IR, builder version and budget give byte-identical provider input.
