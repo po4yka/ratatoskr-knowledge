@@ -1,9 +1,12 @@
 //! A run that cannot be indexed never holds back the runs behind it.
 
+use std::sync::Arc;
+use std::time::Duration;
+
 use ratatoskr_knowledge::test_support::TestDatabase;
 use ratatoskr_knowledge::{
-    ChunkPolicy, Indexer, IndexerLimits, ProviderError, ScriptedEmbeddingProvider,
-    ScriptedEmbeddingSuccess,
+    BudgetLedger, BudgetLimits, ChunkPolicy, ControlledEmbeddings, Indexer, IndexerLimits,
+    ProviderError, RateLimiter, ScriptedEmbeddingProvider, ScriptedEmbeddingSuccess, TokenPrices,
 };
 
 use super::{SeededSource, scripted_provider, seed_source};
@@ -107,6 +110,58 @@ async fn a_refusal_that_concerns_every_source_ends_the_pass_and_spends_no_attemp
 
     assert_eq!((second.failed, second.indexed), (0, 2));
     assert_eq!(state(&database, &source).await?, "indexed");
+    database.cleanup().await?;
+    Ok(())
+}
+
+/// The pass ends at the first refusal, so only the owner of that source is told, and only once.
+#[tokio::test]
+async fn a_spent_budget_tells_the_owner_of_the_refused_source()
+-> Result<(), Box<dyn std::error::Error>> {
+    let database = TestDatabase::create().await?;
+    let refused = seed_source(&database, "persisted", true).await?;
+    seed_source(&database, "persisted", true).await?;
+    let provider = ControlledEmbeddings::new(
+        scripted_provider(vec![]),
+        Arc::new(RateLimiter::new(Duration::ZERO)),
+        BudgetLedger::new(database.database.pool().clone()),
+        BudgetLimits {
+            daily_tokens: 0,
+            monthly_tokens: 1_000_000,
+            daily_cost_micro_usd: 1_000_000,
+            monthly_cost_micro_usd: 1_000_000,
+        },
+        TokenPrices {
+            input_micro_usd_per_mtoken: 0,
+            output_micro_usd_per_mtoken: 0,
+        },
+    );
+    let limits = IndexerLimits {
+        batch_sources: 8,
+        max_input_characters: 120_000,
+        max_failure_attempts: 1,
+    };
+    let policy = ChunkPolicy::new(1600, 200)?;
+    let indexer = Indexer::new(&database.database, provider, policy, limits);
+    indexer.process_pending().await?;
+    indexer.process_pending().await?;
+
+    let raised: Vec<(String, String)> = sqlx::query_as(
+        "select payload ->> 'tenant_id', payload -> 'payload' ->> 'message'
+         from knowledge.outbox where subject = 'evt.platform.notification.raised.v1'",
+    )
+    .fetch_all(database.database.pool())
+    .await?;
+    let owner: String = sqlx::query_scalar(
+        "select s.tenant_ref from knowledge.analysis_runs r
+         join knowledge.source_refs s on s.source_ref_id = r.source_ref_id where r.run_id = $1",
+    )
+    .bind(refused.run_id)
+    .fetch_one(database.database.pool())
+    .await?;
+    let message = "The daily token limit for search indexing is reached. \
+                   New items are found only by their words until the next day (UTC).";
+    assert_eq!(raised, vec![(owner, message.to_owned())]);
     database.cleanup().await?;
     Ok(())
 }

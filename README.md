@@ -109,6 +109,7 @@ ai_archive_tombstones
 notes_files
 notes_disconnections
 capture_operations
+budget_notices
 search_projection_inputs
 search_documents
 embedding_chunks

@@ -14,6 +14,7 @@ use uuid::Uuid;
 use crate::chunking::{CHUNKING_VERSION, ChunkPolicy, chunk_article};
 use crate::database::PersistenceError;
 use crate::embeddings::EmbeddingProvider;
+use crate::notification::raise_budget_reached;
 use crate::provider::{ProviderFailure, ProviderFailureClass};
 
 /// Storage dimensionality mirrored from the fixed vector column typmod.
@@ -502,6 +503,9 @@ impl<P: EmbeddingProvider> Indexer<P> {
             http_status = failure.http_status,
             "indexing embed failed"
         );
+        if let Some(ceiling) = failure.ceiling {
+            raise_budget_reached(&self.database, &target.tenant_ref, ceiling).await;
+        }
         if failure.concerns_every_request() {
             return Ok(SourceOutcome::ProviderFailed);
         }

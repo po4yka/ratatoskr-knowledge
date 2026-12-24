@@ -36,13 +36,51 @@ pub enum BudgetWindow {
     Monthly,
 }
 
+/// What a ledger accounts for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BudgetPurpose {
+    /// Model calls that analyse a source.
+    Inference,
+    /// Calls that embed text for the semantic search.
+    Embeddings,
+}
+
+impl BudgetPurpose {
+    const fn as_str(self) -> &'static str {
+        match self {
+            Self::Inference => "inference",
+            Self::Embeddings => "embeddings",
+        }
+    }
+}
+
+/// What a ceiling limits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BudgetMeasure {
+    /// Input plus output tokens.
+    Tokens,
+    /// Estimated cost.
+    Cost,
+}
+
+/// The ceiling that refused a call.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BudgetCeiling {
+    /// The ledger of the ceiling.
+    pub purpose: BudgetPurpose,
+    /// The window that the ceiling covers.
+    pub window: BudgetWindow,
+    /// What the ceiling limits.
+    pub measure: BudgetMeasure,
+}
+
 /// Budget refusal or ledger failure carrying no request content.
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum BudgetError {
     /// The projected or recorded spend exceeds a configured ceiling.
     #[error("the configured provider spend ceiling is exhausted")]
-    Exhausted,
+    Exhausted(BudgetCeiling),
     /// A ledger query failed.
     #[error("a budget ledger query failed")]
     Query(#[source] sqlx::Error),
@@ -73,7 +111,7 @@ impl TokenPrices {
 #[derive(Debug, Clone)]
 pub struct BudgetLedger {
     pool: PgPool,
-    purpose: &'static str,
+    purpose: BudgetPurpose,
 }
 
 impl BudgetLedger {
@@ -82,7 +120,7 @@ impl BudgetLedger {
     pub const fn new(pool: PgPool) -> Self {
         Self {
             pool,
-            purpose: "inference",
+            purpose: BudgetPurpose::Inference,
         }
     }
 
@@ -90,7 +128,7 @@ impl BudgetLedger {
     #[must_use]
     pub fn for_embeddings(self) -> Self {
         Self {
-            purpose: "embeddings",
+            purpose: BudgetPurpose::Embeddings,
             ..self
         }
     }
@@ -196,7 +234,7 @@ impl BudgetLedger {
         .bind(input_tokens)
         .bind(output_tokens)
         .bind(cost)
-        .bind(self.purpose)
+        .bind(self.purpose.as_str())
         .execute(&self.pool)
         .await
         .map_err(BudgetError::Query)?;
@@ -222,7 +260,7 @@ impl BudgetLedger {
                      where provider = $1 and purpose = $2 and recorded_at >= date_trunc('day', now())",
                 )
                 .bind(provider)
-                .bind(self.purpose)
+                .bind(self.purpose.as_str())
                 .fetch_one(&self.pool)
                 .await
             }
@@ -234,7 +272,7 @@ impl BudgetLedger {
                      where provider = $1 and purpose = $2 and recorded_at >= date_trunc('month', now())",
                 )
                 .bind(provider)
-                .bind(self.purpose)
+                .bind(self.purpose.as_str())
                 .fetch_one(&self.pool)
                 .await
             }
@@ -268,13 +306,36 @@ impl BudgetLedger {
         let (day_tokens, day_cost) = self.window_totals(provider, BudgetWindow::Daily).await?;
         let (month_tokens, month_cost) =
             self.window_totals(provider, BudgetWindow::Monthly).await?;
-        if month_tokens.saturating_add(projected_tokens) > limits.monthly_tokens
-            || day_tokens.saturating_add(projected_tokens) > limits.daily_tokens
-            || month_cost.saturating_add(projected_cost) > limits.monthly_cost_micro_usd
-            || day_cost.saturating_add(projected_cost) > limits.daily_cost_micro_usd
-        {
-            return Err(BudgetError::Exhausted);
+        // The month comes first: when both windows refuse, the work waits for the longer one.
+        let ceilings = [
+            (
+                month_tokens.saturating_add(projected_tokens) > limits.monthly_tokens,
+                BudgetWindow::Monthly,
+                BudgetMeasure::Tokens,
+            ),
+            (
+                month_cost.saturating_add(projected_cost) > limits.monthly_cost_micro_usd,
+                BudgetWindow::Monthly,
+                BudgetMeasure::Cost,
+            ),
+            (
+                day_tokens.saturating_add(projected_tokens) > limits.daily_tokens,
+                BudgetWindow::Daily,
+                BudgetMeasure::Tokens,
+            ),
+            (
+                day_cost.saturating_add(projected_cost) > limits.daily_cost_micro_usd,
+                BudgetWindow::Daily,
+                BudgetMeasure::Cost,
+            ),
+        ];
+        match ceilings.into_iter().find(|(reached, ..)| *reached) {
+            Some((_, window, measure)) => Err(BudgetError::Exhausted(BudgetCeiling {
+                purpose: self.purpose,
+                window,
+                measure,
+            })),
+            None => Ok(()),
         }
-        Ok(())
     }
 }

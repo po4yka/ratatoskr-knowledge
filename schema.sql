@@ -159,6 +159,7 @@ create table if not exists knowledge.deletion_records (
     notes_files_deleted integer not null default 0,
     notes_disconnections_deleted integer not null default 0,
     capture_operations_deleted integer not null default 0,
+    budget_notices_deleted integer not null default 0,
     blob_digests_removed integer not null,
     completed_at timestamptz not null default now(),
     constraint deletion_records_scope_check check (scope in ('tenant', 'source', 'archive'))
@@ -795,7 +796,8 @@ create table if not exists knowledge.outbox (
         'evt.knowledge.deletion.acknowledged.v1',
         'evt.knowledge.channel_digest_recap.completed.v1',
         'evt.knowledge.channel_digest_recap.failed.v1',
-        'evt.platform.operation.reported.v1'
+        'evt.platform.operation.reported.v1',
+        'evt.platform.notification.raised.v1'
     ))
 );
 
@@ -808,6 +810,7 @@ create table if not exists knowledge.capture_operations (
     run_id              uuid        references knowledge.analysis_runs(run_id) on delete set null,
     cancel_requested_at timestamptz,
     reported_status     text,
+    ready_raised_at     timestamptz,
     created_at          timestamptz not null default now(),
     primary key (tenant_ref, operation_id),
     constraint capture_operations_reported_status_check
@@ -816,6 +819,20 @@ create table if not exists knowledge.capture_operations (
 
 create index if not exists capture_operations_run_idx
     on knowledge.capture_operations (run_id) where run_id is not null;
+
+-- The window of each spend ceiling for which a tenant was told last. A month is longer than the time
+-- for which a published outbox row stays, so the row alone cannot stop a second notification.
+create table if not exists knowledge.budget_notices (
+    tenant_ref    text        not null,
+    purpose       text        not null,
+    measure       text        not null,
+    budget_window text        not null,
+    window_start  timestamptz not null,
+    primary key (tenant_ref, purpose, measure, budget_window),
+    constraint budget_notices_purpose_check check (purpose in ('inference', 'embeddings')),
+    constraint budget_notices_measure_check check (measure in ('token', 'cost')),
+    constraint budget_notices_window_check check (budget_window in ('daily', 'monthly'))
+);
 
 create index if not exists outbox_unpublished_idx on knowledge.outbox (position)
     where published_at is null and undeliverable_at is null;

@@ -145,10 +145,11 @@ impl<P: LlmProvider> LlmProvider for ControlledProvider<P> {
 
 fn budget_failure(error: &BudgetError) -> ProviderFailure {
     match error {
-        BudgetError::Exhausted => ProviderFailure {
+        BudgetError::Exhausted(ceiling) => ProviderFailure {
             error: ProviderError::BudgetExhausted,
             class: ProviderFailureClass::BudgetExhausted,
             http_status: None,
+            ceiling: Some(*ceiling),
         },
         // The ledger shares the analysis database; treat unavailability as a
         // retryable transport condition rather than losing the run.
@@ -156,11 +157,13 @@ fn budget_failure(error: &BudgetError) -> ProviderFailure {
             error: ProviderError::Transient,
             class: ProviderFailureClass::Unclassified,
             http_status: None,
+            ceiling: None,
         },
         BudgetError::Overflow => ProviderFailure {
             error: ProviderError::Permanent,
             class: ProviderFailureClass::Unclassified,
             http_status: None,
+            ceiling: None,
         },
     }
 }

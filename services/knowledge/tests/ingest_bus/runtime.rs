@@ -42,7 +42,7 @@ async fn a_fact_that_the_bus_cannot_take_does_not_hold_back_the_next_one() -> Te
         Ok(harness
             .metrics
             .render()
-            .contains("\nknowledge_outbox_undeliverable 1\n"))
+            .contains("\nratatoskr_knowledge_outbox_undeliverable 1\n"))
     })
     .await?;
     worker.stop().await?;

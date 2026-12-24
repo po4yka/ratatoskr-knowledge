@@ -116,6 +116,8 @@ pub struct DeletionCounts {
     pub notes_disconnections: u64,
     /// Deleted `knowledge.capture_operations` rows.
     pub capture_operations: u64,
+    /// Deleted `knowledge.budget_notices` rows.
+    pub budget_notices: u64,
     /// Deleted rows of the six `knowledge.channel_recap_*` tables.
     pub channel_recap_rows: u64,
     /// Deleted `knowledge.outbox` rows.
@@ -420,6 +422,7 @@ async fn run_child_first_deletion(
         notes_files: inbox_state.notes_files,
         notes_disconnections: inbox_state.notes_disconnections,
         capture_operations: inbox_state.capture_operations,
+        budget_notices: inbox_state.budget_notices,
         outbox: inbox_state.outbox,
         channel_recap_rows,
     };
