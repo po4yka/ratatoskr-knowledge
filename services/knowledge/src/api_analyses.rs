@@ -4,7 +4,9 @@ use axum::extract::rejection::QueryRejection;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::Response;
-use ratatoskr_knowledge::{AnalysisReadError, read_analysis, read_analysis_document};
+use ratatoskr_knowledge::{
+    AnalysisReadError, SourceFamily, read_analysis, read_analysis_document, read_source_analysis,
+};
 
 use crate::api::{ApiState, bad_request, json_response};
 
@@ -22,6 +24,35 @@ pub(crate) struct AnalysisParams {
 pub(crate) struct DocumentParams {
     tenant: Option<String>,
     offset: Option<usize>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct SourceParams {
+    tenant: Option<String>,
+    family: Option<String>,
+    source_id: Option<String>,
+}
+
+pub(crate) async fn analysis_by_source(
+    State(state): State<ApiState>,
+    params: Result<Query<SourceParams>, QueryRejection>,
+) -> Response {
+    let Ok(Query(params)) = params else {
+        return bad_request("invalid_parameters");
+    };
+    let Some(tenant) = params.tenant else {
+        return bad_request("missing_tenant");
+    };
+    let Some(family) = params.family.as_deref().and_then(SourceFamily::parse) else {
+        return bad_request("invalid_family");
+    };
+    let source_id = params.source_id.as_deref().map(uuid::Uuid::parse_str);
+    let Some(Ok(source_id)) = source_id else {
+        return bad_request("invalid_source_id");
+    };
+    let served = read_source_analysis(&state.database, &tenant, family, source_id).await;
+    respond(served, ANALYSIS_RESPONSE_BYTES)
 }
 
 pub(crate) async fn analysis(
@@ -76,6 +107,7 @@ fn respond<T: serde::Serialize>(served: Result<T, AnalysisReadError>, limit: usi
     };
     let (status, code) = match failure {
         AnalysisReadError::NotFound => (StatusCode::NOT_FOUND, "analysis_not_found"),
+        AnalysisReadError::Waits => (StatusCode::NOT_FOUND, "analysis_waits"),
         AnalysisReadError::Integrity => (StatusCode::BAD_GATEWAY, "analysis_integrity"),
         _ => (StatusCode::SERVICE_UNAVAILABLE, "analysis_unavailable"),
     };

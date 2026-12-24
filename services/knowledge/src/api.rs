@@ -18,7 +18,7 @@ use ratatoskr_knowledge::{
 };
 
 use crate::admin::no_store;
-use crate::api_analyses::{analysis, analysis_document};
+use crate::api_analyses::{analysis, analysis_by_source, analysis_document};
 use crate::api_library::{LibraryCommand, collection_items, collections, tags};
 use crate::{HybridSearchRetriever, Metrics};
 
@@ -56,6 +56,7 @@ pub fn api_router(
     let router = Router::new()
         .route("/v1/capabilities", get(capabilities))
         .route("/internal/search", get(search))
+        .route("/internal/analyses/by-source", get(analysis_by_source))
         .route("/internal/analyses/{analysis_id}", get(analysis))
         .route(
             "/internal/analyses/{analysis_id}/document",

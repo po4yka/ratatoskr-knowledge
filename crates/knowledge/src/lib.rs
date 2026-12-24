@@ -63,6 +63,7 @@ mod run_driver;
 mod run_lock;
 mod runs;
 pub mod search;
+mod source_analysis;
 mod source_inbox;
 mod stored_time;
 mod telemetry;
@@ -213,6 +214,7 @@ pub use search::{
     SearchPage, SearchQuery, SearchResult, SemanticLeg, hybrid_search_page, record_search_document,
     record_search_projection_input, search_page,
 };
+pub use source_analysis::{SourceAnalysis, SourceFamily, read_source_analysis};
 pub use source_inbox::{
     ArchiveConversationSource, ArchiveProjectSource, SourceInbox, SourceInboxAdmission,
     SourceInboxError,
