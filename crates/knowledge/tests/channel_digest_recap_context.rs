@@ -59,6 +59,53 @@ fn channel_source_instructions_cannot_replace_fixed_policy()
     Ok(())
 }
 
+/// The model learns which posts are only a beginning, and what it must not say about them. Without
+/// such a post the request stays as it was, so the prompt keeps its version.
+#[test]
+fn the_model_is_told_that_a_post_is_only_its_beginning() -> Result<(), Box<dyn std::error::Error>> {
+    let complete = source(1, 1, "A complete post.");
+    let mut cut = source(2, 2, "The first half of a long post");
+    cut["content_truncated"] = serde_json::json!(true);
+    let request = |sources| -> Result<_, Box<dyn std::error::Error>> {
+        let context = prepare_channel_recap_context(&verified(sources)?, generous_policy())?;
+        Ok(build_channel_recap_provider_request(
+            &context,
+            ChannelRecapOutputLanguage::En,
+            2_048,
+        )?)
+    };
+    let mixed = request(vec![complete.clone(), cut.clone()])?;
+    let labels = serde_json::to_value(&mixed.source_labels)?;
+    let marks: Vec<_> = labels
+        .as_array()
+        .ok_or("no labels")?
+        .iter()
+        .map(|label| {
+            (
+                label["revision_ref"].clone(),
+                label.get("content_truncated"),
+            )
+        })
+        .collect();
+    let yes = serde_json::json!(true);
+    assert!(marks.contains(&(complete["revision_ref"].clone(), None)));
+    assert!(marks.contains(&(cut["revision_ref"].clone(), Some(&yes))));
+
+    let plain = request(vec![complete])?;
+    assert_eq!(
+        plain.task_instruction,
+        include_str!("../../../prompts/channel-digest-recap.v1/task.txt")
+    );
+    let rule = mixed
+        .task_instruction
+        .strip_prefix(&plain.task_instruction)
+        .ok_or("the rule follows the task")?;
+    assert!(rule.contains("content_truncated"));
+    assert!(rule.contains("Never state or suggest that such a post ends"));
+    assert_eq!(mixed.prompt_version, plain.prompt_version);
+    Ok(())
+}
+
 #[allow(
     clippy::indexing_slicing,
     clippy::too_many_lines,

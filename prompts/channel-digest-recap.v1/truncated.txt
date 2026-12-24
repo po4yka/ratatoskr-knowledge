@@ -1,0 +1,2 @@
+
+A source label with content_truncated true marks a post of which untrusted_content holds only the beginning, because the channel service cut the rest off. Use what the beginning supports. Never state or suggest that such a post ends, stops or concludes there, or that it does not mention something, and never guess the missing part.

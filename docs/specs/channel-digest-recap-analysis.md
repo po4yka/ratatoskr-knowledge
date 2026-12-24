@@ -48,6 +48,12 @@ read the result. `ratatoskr-channel-digests` sends the request, owns the manifes
   the end and the coverage states how many: with 100 posts of which 30 fit, it reports 70 omitted.
 - When not one complete post fits, the run fails with `context_budget`. A cut post is never analysed as full
   coverage.
+- A post whose manifest source has `content_truncated` is only its beginning, because the digest service cut the rest off.
+  Its label in the request says so, and a rule then follows the task: the recap uses what the beginning supports, never
+  states that the post ends there or does not mention something, and never guesses the rest. The coverage counts such
+  a post as included. Knowledge cannot check this rule in the answer.
+- A request without such a post has neither the mark nor the rule. It is the same as before the mark existed, so the
+  prompt and the context keep their versions.
 - The same manifest, context version and budget give the same sources, order, omissions, estimate and context digest.
 
 ## Result
@@ -131,5 +137,5 @@ read the result. `ratatoskr-channel-digests` sends the request, owns the manifes
   correlation data. They never hold post text, a channel name, title or link, the recap, manifest bytes, a prompt, a raw
   response, the owner, a provider message, a credential or the identifier that a caller of the result route sent.
 - The committed synthetic cases are in `crates/knowledge/fixtures/channel_digest_recap_eval/`. They cover an empty window,
-  partial and full coverage, edited and conflicting posts, both languages, an oversized post, an invalid manifest and a
-  prompt injection. They judge grounding, citations and coverage arithmetic, never exact wording.
+  partial and full coverage, edited and conflicting posts, both languages, an oversized post, a truncated post, an
+  invalid manifest and a prompt injection. They judge grounding, citations and coverage arithmetic, never exact wording.

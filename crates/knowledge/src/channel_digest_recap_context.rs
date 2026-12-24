@@ -50,10 +50,13 @@ pub struct PreparedChannelRecapSource {
     pub channel_label: String,
     /// Provider-authored publication instant.
     pub published_at: String,
-    /// Digest of the complete normalized content.
+    /// Digest of the content as the manifest carries it.
     pub content_digest_hex: String,
-    /// Complete normalized untrusted content; never truncated.
+    /// Untrusted content as the manifest carries it; Knowledge never cuts it.
     pub content: String,
+    /// Whether the content is only the beginning of the post, because the producer cut the rest.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub content_truncated: bool,
 }
 
 /// Deterministic bounded recap context and exact coverage evidence.
@@ -205,6 +208,7 @@ fn prepared_source(source: ChannelDigestManifestSource) -> PreparedChannelRecapS
         published_at: source.published_at.to_wire(),
         content_digest_hex: source.content_digest.hex.to_string(),
         content: source.content,
+        content_truncated: source.content_truncated,
     }
 }
 

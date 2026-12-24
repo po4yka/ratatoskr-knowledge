@@ -89,6 +89,8 @@ struct EvalSource {
     revision: u32,
     published_at: String,
     content: String,
+    #[serde(default)]
+    content_truncated: bool,
 }
 
 /// Runs the committed synthetic channel-recap corpus without a network or provider.
@@ -211,7 +213,7 @@ fn fixture_manifest(
         .iter()
         .enumerate()
         .map(|(index, source)| {
-            serde_json::json!({
+            let mut manifest_source = serde_json::json!({
                 "revision_ref": format!(
                     "channel-post-revision:018f0000-0000-7000-8000-{index:012}"
                 ),
@@ -229,7 +231,13 @@ fn fixture_manifest(
                 },
                 "public_link": format!("https://t.me/fixture_{:02}/{}", source.channel, source.message_id),
                 "revision": source.revision
-            })
+            });
+            if let (true, Some(object)) =
+                (source.content_truncated, manifest_source.as_object_mut())
+            {
+                object.insert("content_truncated".to_owned(), true.into());
+            }
+            manifest_source
         })
         .collect::<Vec<_>>();
     sources.sort_by_key(contract_order);

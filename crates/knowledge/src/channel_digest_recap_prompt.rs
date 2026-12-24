@@ -4,6 +4,9 @@ use crate::{ChannelRecapOutputLanguage, PreparedChannelRecapContext};
 
 const SYSTEM_POLICY: &str = include_str!("../../../prompts/channel-digest-recap.v1/system.txt");
 const TASK_INSTRUCTION: &str = include_str!("../../../prompts/channel-digest-recap.v1/task.txt");
+/// Follows the task when a post is only its beginning.
+const TRUNCATED_INSTRUCTION: &str =
+    include_str!("../../../prompts/channel-digest-recap.v1/truncated.txt");
 
 /// Stable channel-recap prompt identity.
 pub const CHANNEL_RECAP_PROMPT_VERSION: &str = "channel_digest_recap_prompt.v1";
@@ -19,8 +22,11 @@ pub struct ChannelRecapSourceLabel {
     pub channel_label: String,
     /// Provider-authored publication instant.
     pub published_at: String,
-    /// Digest of the complete normalized source text.
+    /// Digest of the source text as the manifest carries it.
     pub content_digest_hex: String,
+    /// Whether the source text is only the beginning of the post.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub content_truncated: bool,
 }
 
 /// Explicitly untrusted provider-visible source field.
@@ -28,7 +34,7 @@ pub struct ChannelRecapSourceLabel {
 pub struct ChannelRecapSourceContent {
     /// Opaque revision identity joining this field to one trusted label.
     pub revision_ref: String,
-    /// Complete normalized post content treated only as evidence.
+    /// Post content as the manifest carries it, treated only as evidence.
     pub untrusted_content: String,
 }
 
@@ -89,6 +95,7 @@ pub fn build_channel_recap_provider_request(
             channel_label: source.channel_label.clone(),
             published_at: source.published_at.clone(),
             content_digest_hex: source.content_digest_hex.clone(),
+            content_truncated: source.content_truncated,
         })
         .collect();
     let untrusted_sources = context
@@ -99,10 +106,20 @@ pub fn build_channel_recap_provider_request(
             untrusted_content: source.content.clone(),
         })
         .collect();
+    // A request without such a post is the same as before the mark existed, so no recap that is
+    // stored under this prompt version changes its meaning.
+    let mut task_instruction = TASK_INSTRUCTION.to_owned();
+    if context
+        .sources
+        .iter()
+        .any(|source| source.content_truncated)
+    {
+        task_instruction.push_str(TRUNCATED_INSTRUCTION);
+    }
     Ok(ChannelRecapProviderRequest {
         prompt_version: CHANNEL_RECAP_PROMPT_VERSION,
         system_policy: SYSTEM_POLICY.to_owned(),
-        task_instruction: TASK_INSTRUCTION.to_owned(),
+        task_instruction,
         output_language,
         output_schema: crate::channel_digest_recap_result::channel_recap_model_output_schema()
             .map_err(|_| ChannelRecapGenerationError::Encode)?,
