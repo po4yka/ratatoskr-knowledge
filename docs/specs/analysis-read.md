@@ -35,7 +35,7 @@ UTC), `result` and `citations`. It is at most 262144 bytes.
 
 | `family` | `contract_version` | Cited paths | Blocks of the document, as `block_id` (`kind`) |
 |---|---|---|---|
-| `article` | `article_v1` | `/key_points/N` | the Document IR blocks with their own ids (`heading` with `level`, `paragraph`) |
+| `article` | `article_v1` | `/key_points/N` | the Document IR blocks with their own ids ([kinds and fields](https://github.com/po4yka/ratatoskr-contracts/blob/main/docs/specs/document-blocks.md)) |
 | `repository` | `repository_analysis_v1` | `/evidence_excerpt` | `full_name` (`heading`), `description`, `primary_language` (`paragraph`), `readme` (`markdown`) |
 | `social` | `social_analysis_v1` | `/evidence_excerpt` | `post` (`paragraph`) |
 | `ai_archive_conversation` | `archive_analysis_v1` | `/summary`, `/decisions/N` | one block for each message, with the message id (`message` with `role`) |
@@ -58,8 +58,12 @@ UTC), `result` and `citations`. It is at most 262144 bytes.
   block that did not fit into the model context.
 - A page is at most 262144 bytes. `next_offset` is the `offset` of the next page, or null on the last page. An `offset`
   after the end gives no blocks.
-- A block with more than 32768 bytes of text becomes several entries with the same `block_id`. `continues` is true when
-  the next entry holds more text of the same block. The texts of the entries together are the exact text.
+- A block with more than 32768 bytes of text, of list items or of table rows becomes several entries with the same
+  `block_id`. `continues` is true when the next entry holds more of the same block. The `text`, the `items` or the
+  `rows` of the entries together are the exact block, and each entry repeats all other fields, such as `header`.
+- An item or a row is never cut. If one alone does not fit a page, the document cannot be read, and the answer is 502
+  `analysis_integrity`.
+- `language` of a code block is the string that the page declared. A caller must escape it.
 - The title is the title at the time of the analysis. The title in search can be newer, for example after a note was
   renamed.
 - The document goes with its output in a [deletion](privacy-deletion.md).
