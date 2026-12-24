@@ -42,7 +42,7 @@ source file above 850 lines.
 
 ## Workflow
 
-1. Identify the analysis family, contract, source authority, privacy policy, and evaluation set.
+1. Identify the analysis family, contract, source authority, and evaluation set.
 2. Version prompt, context builder, contract, model policy, and source hash independently.
 3. Keep provider adapters thin and validate structured output before persistence.
 4. Add grounding/citation, injection, cost, latency, and authorization tests.

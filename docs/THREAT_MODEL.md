@@ -8,7 +8,8 @@ Private documents/conversations, model credentials, prompts, derived insights, e
 
 - **Prompt injection:** separate trusted instructions from quoted source data; no implicit tools; explicit allowlists.
 - **Cross-user retrieval leak:** owner filters at storage/query boundaries before ranking, plus adversarial tests.
-- **Sensitive provider disclosure:** minimization, policy routing, encryption, redaction, and outbound audit.
+- **Sensitive provider disclosure:** accepted by the owner. Any source, private conversations included, may go to
+  the configured model and embedding providers. Calls use TLS, and each analysis call leaves a stored attempt.
 - **Hallucinated/unsupported claims:** structured contracts, citations, grounding evaluation, and UI provenance.
 - **Index poisoning:** source authority/version validation and immutable provenance.
 - **Cost/availability abuse:** quotas, bounded context, retries, concurrency, cancellation, and circuit breakers.

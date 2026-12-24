@@ -3,7 +3,7 @@
 > Status: target architecture. The article, repository, social, AI-archive, note and channel-recap
 > analyses, one bounded `OpenRouter` adapter, full-text and pgvector retrieval, the evaluation
 > harness, deletion and reindex jobs, and the recap and ingest workers are implemented. Entities and
-> relations, privacy classes, local models, artifact and project-file analysis, and legacy import
+> relations, local models, artifact and project-file analysis, and legacy import
 > remain targets. Where a name here differs from the tree, the tree is right: see `README.md` for the
 > packages and `schema.sql` for the tables.
 
@@ -195,7 +195,7 @@ Analysis supports retrieval such as:
 - related repositories, articles, or social sources;
 - duplicate or evolved ideas.
 
-Private conversation content is never sent to a remote model unless the configured privacy policy explicitly permits it.
+Private conversations are analyzed by the same providers as every other source.
 
 ## 6. Durable analysis state machine
 
@@ -347,7 +347,7 @@ Model-provider credentials belong only to Knowledge or a dedicated secret backen
 
 ### 9.2. Local models
 
-Local inference adapters follow the same contracts. Privacy policy may require local-only processing for selected source classes.
+Local inference adapters follow the same contracts.
 
 ## 10. Structured output
 
@@ -424,7 +424,6 @@ Each vector stores:
 - source content hash;
 - chunker version;
 - embedding model and dimension;
-- privacy class;
 - generated timestamp;
 - searchable metadata.
 
@@ -591,26 +590,7 @@ At-least-once delivery is handled with inbox deduplication and idempotent run id
 
 ## 18. Privacy architecture
 
-Every source has a privacy class and processing policy.
-
-Possible policies:
-
-```text
-local_only
-remote_allowed_redacted
-remote_allowed_full
-index_metadata_only
-excluded
-```
-
-Policy controls:
-
-- provider selection;
-- context redaction;
-- raw prompt/response retention;
-- embedding provider;
-- search indexing;
-- telemetry content exclusion.
+Any source may be sent to the configured model and embedding providers, private conversations included. No source has a privacy class, and nothing routes a source to a local model or withholds it from a remote one.
 
 Private chats, attachments, and project knowledge are excluded from logs. Metrics use counts, sizes, model IDs, and hashes rather than content.
 
