@@ -21,7 +21,7 @@ async fn source_and_tenant_deletion_remove_dependent_user_content_with_receipts(
     sqlx::query("insert into knowledge.analysis_runs (run_id,source_ref_id,contract_version,prompt_version,context_builder_version,model_policy,state) values ($1,$2,'test','test','test','test','completed')")
         .bind(run_id).bind(source_id).execute(database.database.pool()).await?;
     let output_id = Uuid::now_v7();
-    sqlx::query("insert into knowledge.analysis_outputs (output_id,run_id,result,raw_response,accepted) values ($1,$2,'{}'::jsonb,$3,true)")
+    sqlx::query("insert into knowledge.analysis_outputs (output_id,run_id,result,raw_response,document,accepted) values ($1,$2,'{}'::jsonb,$3,'{}'::jsonb,true)")
         .bind(output_id).bind(run_id).bind(&blob_json).execute(database.database.pool()).await?;
     let tag_id = Uuid::now_v7();
     let collection_id = Uuid::now_v7();

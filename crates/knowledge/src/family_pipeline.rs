@@ -17,6 +17,7 @@ use ratatoskr_social_contracts::SocialSourceSnapshot;
 use sha2::{Digest as _, Sha256};
 use uuid::Uuid;
 
+use crate::analyzed_document::AnalyzedDocument;
 use crate::blob_registry::lock_and_verify;
 use crate::run_driver::{DriveFailure, Rejected, RunDriver};
 use crate::search::{
@@ -257,6 +258,7 @@ impl<'a, P: LlmProvider> FamilyPipeline<'a, P> {
                         .as_ref()
                         .map_or_else(String::new, |text| text.as_str().to_owned()),
                 },
+                AnalyzedDocument::of_social(snapshot),
                 |value| {
                     validate_social_analysis(value, snapshot).and_then(|analysis| {
                         serde_json::to_value(analysis).map_err(|_| FamilyValidationError::Decode)
@@ -342,11 +344,17 @@ impl<'a, P: LlmProvider> FamilyPipeline<'a, P> {
         // the conversation's own text.
         let (lead, body) = crate::family_analysis::archive_search_text(conversation);
         let value = self
-            .execute_value(run, request, SearchFields { title, lead, body }, |value| {
-                validate_archive_analysis(value, conversation).and_then(|analysis| {
-                    serde_json::to_value(analysis).map_err(|_| FamilyValidationError::Decode)
-                })
-            })
+            .execute_value(
+                run,
+                request,
+                SearchFields { title, lead, body },
+                AnalyzedDocument::of_conversation(conversation),
+                |value| {
+                    validate_archive_analysis(value, conversation).and_then(|analysis| {
+                        serde_json::to_value(analysis).map_err(|_| FamilyValidationError::Decode)
+                    })
+                },
+            )
             .await?;
         serde_json::from_value(value).map_err(FamilyPipelineError::Contract)
     }
@@ -391,19 +399,25 @@ impl<'a, P: LlmProvider> FamilyPipeline<'a, P> {
             .as_ref()
             .map_or_else(|| lead.clone(), |value| value.as_str().to_owned());
         let value = self
-            .execute_value(run, request, SearchFields { title, lead, body }, |value| {
-                validate_archive_project_analysis(value, project).and_then(|analysis| {
-                    serde_json::to_value(analysis).map_err(|_| FamilyValidationError::Decode)
-                })
-            })
+            .execute_value(
+                run,
+                request,
+                SearchFields { title, lead, body },
+                AnalyzedDocument::of_project(project),
+                |value| {
+                    validate_archive_project_analysis(value, project).and_then(|analysis| {
+                        serde_json::to_value(analysis).map_err(|_| FamilyValidationError::Decode)
+                    })
+                },
+            )
             .await?;
         serde_json::from_value(value).map_err(FamilyPipelineError::Contract)
     }
 
     /// Executes one note revision idempotently: one run for each `(file_id, revision)`.
     ///
-    /// The source reference names the blob of `ratatoskr-notes`; Knowledge stores no copy of the
-    /// note.
+    /// The source reference names the blob of `ratatoskr-notes`; Knowledge keeps the
+    /// analyzed text only with the accepted output.
     ///
     /// # Errors
     ///
@@ -436,11 +450,17 @@ impl<'a, P: LlmProvider> FamilyPipeline<'a, P> {
         };
         let title = fields.title.clone();
         let value = self
-            .execute_value(run, request, fields, |value| {
-                validate_note_analysis(value, &note.text).and_then(|analysis| {
-                    serde_json::to_value(analysis).map_err(|_| FamilyValidationError::Decode)
-                })
-            })
+            .execute_value(
+                run,
+                request,
+                fields,
+                AnalyzedDocument::of_note(note),
+                |value| {
+                    validate_note_analysis(value, &note.text).and_then(|analysis| {
+                        serde_json::to_value(analysis).map_err(|_| FamilyValidationError::Decode)
+                    })
+                },
+            )
             .await?;
         // A rename keeps the revision, so the run and its projection exist already: the title
         // follows the latest change.
@@ -529,6 +549,7 @@ impl<'a, P: LlmProvider> FamilyPipeline<'a, P> {
                     lead,
                     body,
                 },
+                AnalyzedDocument::of_repository(&request.repository_attributes, readme.as_deref()),
                 |value| {
                     validate_repository_analysis(value, request, readme.as_deref()).and_then(
                         |analysis| {
@@ -641,6 +662,7 @@ impl<'a, P: LlmProvider> FamilyPipeline<'a, P> {
         run_id: Uuid,
         request: GenerationRequest,
         fields: SearchFields,
+        document: AnalyzedDocument,
         validate: F,
     ) -> Result<serde_json::Value, FamilyPipelineError>
     where
@@ -654,6 +676,7 @@ impl<'a, P: LlmProvider> FamilyPipeline<'a, P> {
             model_policy: "family_default_v1",
         };
         let fields = &fields;
+        let document = &serde_json::to_value(document)?;
         Ok(driver
             .drive(
                 run_id,
@@ -667,7 +690,7 @@ impl<'a, P: LlmProvider> FamilyPipeline<'a, P> {
                             class: None,
                         })
                 },
-                |value, raw| self.persist(run_id, value, raw, fields),
+                |value, raw| self.persist(run_id, value, raw, fields, document),
             )
             .await?)
     }
@@ -678,6 +701,7 @@ impl<'a, P: LlmProvider> FamilyPipeline<'a, P> {
         result: serde_json::Value,
         raw: BlobRef,
         fields: &SearchFields,
+        document: &serde_json::Value,
     ) -> Result<(), DriveFailure> {
         let raw_value = serde_json::to_value(&raw).map_err(PersistenceError::Encode)?;
         let mut tx = self
@@ -688,8 +712,8 @@ impl<'a, P: LlmProvider> FamilyPipeline<'a, P> {
             .map_err(PersistenceError::Query)?;
         lock_and_verify(&mut tx, self.blobs, &raw, None).await?;
         let output_id = Uuid::now_v7();
-        sqlx::query("insert into knowledge.analysis_outputs (output_id, run_id, result, raw_response) values ($1, $2, $3, $4)")
-            .bind(output_id).bind(run_id).bind(result).bind(raw_value).execute(&mut *tx).await.map_err(PersistenceError::Query)?;
+        sqlx::query("insert into knowledge.analysis_outputs (output_id, run_id, result, raw_response, document) values ($1, $2, $3, $4, $5)")
+            .bind(output_id).bind(run_id).bind(result).bind(raw_value).bind(document).execute(&mut *tx).await.map_err(PersistenceError::Query)?;
         let changed = sqlx::query("update knowledge.analysis_runs set state = 'persisted', updated_at = now() where run_id = $1 and state = 'schema_validated'")
             .bind(run_id).execute(&mut *tx).await.map_err(PersistenceError::Query)?;
         if changed.rows_affected() != 1 {
