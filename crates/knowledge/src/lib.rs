@@ -20,6 +20,7 @@ mod channel_digest_recap_store;
 mod chunking;
 mod config;
 mod config_api;
+mod config_embeddings;
 mod config_ingest;
 mod config_recap;
 mod context;
@@ -33,6 +34,7 @@ mod deletion_recap;
 mod deletion_state;
 mod deterministic_provider;
 mod document_intake;
+mod embedding_http;
 mod embeddings;
 mod evaluation;
 mod event_outbox;
@@ -111,6 +113,7 @@ pub use config::{
     ChannelRecapProviderMode, Config, ConfigError, Limits, MIN_SNAPSHOT_BLOB_BYTES, StorageConfig,
 };
 pub use config_api::ApiConfig;
+pub use config_embeddings::EmbeddingsProviderConfig;
 pub use config_ingest::{INGEST_ACK_WAIT_SECONDS, IngestConfig, IngestProviderMode};
 pub use context::{
     ContextError, GenerationRequest, PreparedContext, build_generation_request, prepare_context,
@@ -125,10 +128,12 @@ pub use deletion_ack::{DELETION_ACK_REARM_AFTER, DeletionAcknowledgement};
 pub use deletion_blobs::collect_pending_blobs;
 pub use deterministic_provider::ExtractiveArticleProvider;
 pub use document_intake::{DocumentIntake, DocumentIntakeError, DocumentIntakeOutcome};
+pub use embedding_http::{
+    EmbeddingsBackend, EmbeddingsSettings, EmbeddingsWireError, HttpEmbeddings,
+};
 pub use embeddings::{
     ControlledEmbeddings, EmbeddingIdentity, EmbeddingProvider, EmbeddingResponse,
-    EmbeddingsSettings, EmbeddingsWireError, OpenAiCompatibleEmbeddings, ScriptedEmbeddingProvider,
-    ScriptedEmbeddingSuccess, embeddings_request_body, parse_embeddings_envelope,
+    ScriptedEmbeddingProvider, ScriptedEmbeddingSuccess,
 };
 pub use evaluation::{
     CaseScore, CheckOutcome, EvalCase, EvalExpectations, EvalSource, EvaluationError,
@@ -175,8 +180,8 @@ pub use provider::{
 pub use provider_secret::ProviderSecret;
 pub use rate_limit::RateLimiter;
 pub use reindex::{
-    ReindexScope, ReindexSourceOutcome, ReindexSummary, execute_reindex, plan_reindex,
-    rebuild_search_documents,
+    ReindexScope, ReindexSourceOutcome, ReindexSummary, count_sources_of_other_identities,
+    execute_reindex, plan_reindex, rebuild_search_documents,
 };
 pub use repository_analysis::{
     RepositoryAnalysisAdmission, RepositoryAnalysisConsumer, RepositoryAnalysisError,

@@ -2,24 +2,19 @@
 //!
 //! The seam mirrors the chat-completions discipline of [`crate::provider`]
 //! and [`crate::openrouter`]: one RPITIT trait, one deterministic scripted
-//! fake, one `OpenAI`-compatible wire adapter with finite deadlines, a
-//! streaming response byte cap, transient-only jittered retry, and closed
-//! failure classification, plus one control wrapper composing rate
-//! admission, durable budget refusal, bounded tracing, and usage recording.
-//! No credential ever enters a serialized body; authorization is a transport
-//! concern only.
+//! fake, and one control wrapper composing rate admission, durable budget
+//! refusal, bounded tracing, and usage recording. The real adapter is
+//! [`crate::HttpEmbeddings`].
 
 use std::collections::VecDeque;
 use std::future::{Future, ready};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 
-use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::{
     BudgetError, BudgetLedger, BudgetLimits, ProviderError, ProviderFailure, ProviderFailureClass,
-    ProviderSecret, ProviderUsage, RateLimiter, RetryPolicy, TokenPrices, classify_error,
+    ProviderUsage, RateLimiter, TokenPrices,
 };
 
 /// Adapter and model identity declared by every embeddings implementation.
@@ -48,6 +43,12 @@ pub struct EmbeddingResponse {
 pub trait EmbeddingProvider: Send + Sync {
     /// Returns the stable adapter, model, dimension, and prompt identity.
     fn identity(&self) -> EmbeddingIdentity;
+
+    /// The most inputs of one request. [`ControlledEmbeddings`] splits a longer list, so rate, budget
+    /// and usage are accounted for each request.
+    fn inputs_per_request(&self) -> usize {
+        usize::MAX
+    }
 
     /// Embeds every input once, returning one vector per input in order.
     fn embed(
@@ -182,277 +183,6 @@ fn deterministic_vector(input: &str, dimensions: u16) -> Vec<f32> {
     vector
 }
 
-/// Wire-mapping failure that carries no request or response content.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-#[non_exhaustive]
-pub enum EmbeddingsWireError {
-    /// The success envelope is not the recorded embeddings shape.
-    #[error("the embeddings envelope does not match the recorded shape")]
-    EnvelopeShape,
-    /// The success envelope lacks the bounded token usage facts.
-    #[error("the embeddings envelope lacks usable token usage")]
-    UsageMissing,
-    /// The base URL is not HTTPS and not a loopback host.
-    #[error("the embeddings base URL is invalid")]
-    BaseUrlInvalid,
-    /// The bounded HTTP client could not be built.
-    #[error("the embeddings transport could not be initialized")]
-    TransportInit,
-}
-
-#[derive(Serialize)]
-struct EmbeddingsRequestBody<'a> {
-    model: &'a str,
-    input: &'a [String],
-}
-
-/// Serializes one embeddings request into the `OpenAI`-compatible body.
-///
-/// The mapping is deterministic and preserves input order; no credential or
-/// instruction ever enters the body.
-///
-/// # Errors
-///
-/// Returns [`EmbeddingsWireError`] when the body cannot be encoded.
-pub fn embeddings_request_body(
-    model: &str,
-    inputs: &[String],
-) -> Result<serde_json::Value, EmbeddingsWireError> {
-    serde_json::to_value(EmbeddingsRequestBody {
-        model,
-        input: inputs,
-    })
-    .map_err(|_| EmbeddingsWireError::EnvelopeShape)
-}
-
-#[derive(Deserialize)]
-struct EmbeddingsEnvelope {
-    data: Vec<EmbeddingDataEntry>,
-    usage: EmbeddingsEnvelopeUsage,
-}
-
-#[derive(Deserialize)]
-struct EmbeddingDataEntry {
-    index: usize,
-    embedding: Vec<f32>,
-}
-
-#[derive(Deserialize)]
-struct EmbeddingsEnvelopeUsage {
-    prompt_tokens: u64,
-}
-
-/// Parses one recorded-shape embeddings success envelope.
-///
-/// Unknown envelope fields are tolerated exactly like the chat envelope
-/// parser; vector count, ascending index order, and per-vector
-/// dimensionality are validated against the request facts so malformed
-/// output never becomes a trusted result.
-///
-/// # Errors
-///
-/// Returns [`EmbeddingsWireError`] when the envelope deviates from the
-/// recorded contract; the error never contains response text.
-pub fn parse_embeddings_envelope(
-    bytes: &[u8],
-    expected_vectors: usize,
-    expected_dimensions: u16,
-) -> Result<EmbeddingResponse, EmbeddingsWireError> {
-    let envelope: EmbeddingsEnvelope =
-        serde_json::from_slice(bytes).map_err(|_| EmbeddingsWireError::EnvelopeShape)?;
-    if envelope.data.len() != expected_vectors {
-        return Err(EmbeddingsWireError::EnvelopeShape);
-    }
-    let mut vectors = Vec::with_capacity(expected_vectors);
-    for (position, entry) in envelope.data.into_iter().enumerate() {
-        if entry.index != position || entry.embedding.len() != usize::from(expected_dimensions) {
-            return Err(EmbeddingsWireError::EnvelopeShape);
-        }
-        vectors.push(entry.embedding);
-    }
-    Ok(EmbeddingResponse {
-        vectors,
-        input_tokens: envelope.usage.prompt_tokens,
-    })
-}
-
-/// Adapter settings; the credential reaches only the authorization header.
-#[derive(Debug, Clone)]
-pub struct EmbeddingsSettings {
-    /// Embeddings root, for example `https://api.openai.com/v1`.
-    pub base_url: String,
-    /// Concrete upstream embeddings model id.
-    pub model: String,
-    /// Credential that redacts itself everywhere but the header.
-    pub credential: ProviderSecret,
-    /// Declared vector dimensionality enforced on every response.
-    pub dimensions: u16,
-    /// Reviewed prompt-version label recorded with every produced vector.
-    pub prompt_version: String,
-    /// Input bound refused before any transport call.
-    pub max_input_characters: usize,
-    /// Response byte cap enforced during streaming reads.
-    pub response_byte_cap: usize,
-    /// Per-try deadline covering request and response.
-    pub call_deadline: Duration,
-    /// Connection establishment deadline.
-    pub connect_timeout: Duration,
-    /// Bounded transient-failure retry policy.
-    pub retry: RetryPolicy,
-}
-
-/// The real `OpenAI`-compatible `/embeddings` adapter.
-#[derive(Debug)]
-pub struct OpenAiCompatibleEmbeddings {
-    endpoint: String,
-    model: String,
-    credential: ProviderSecret,
-    dimensions: u16,
-    prompt_version: String,
-    max_input_characters: usize,
-    response_byte_cap: usize,
-    call_deadline: Duration,
-    retry: RetryPolicy,
-    client: reqwest::Client,
-}
-
-impl OpenAiCompatibleEmbeddings {
-    /// Validates settings and builds the bounded HTTP client.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`EmbeddingsWireError::BaseUrlInvalid`] for a non-HTTPS base
-    /// URL whose host is not loopback, and
-    /// [`EmbeddingsWireError::TransportInit`] when the client cannot be built.
-    pub fn new(settings: EmbeddingsSettings) -> Result<Self, EmbeddingsWireError> {
-        let parsed = reqwest::Url::parse(&settings.base_url)
-            .map_err(|_| EmbeddingsWireError::BaseUrlInvalid)?;
-        let loopback_host = parsed
-            .host_str()
-            .is_some_and(|host| host == "localhost" || host == "127.0.0.1" || host == "[::1]");
-        if parsed.scheme() != "https" && !loopback_host {
-            return Err(EmbeddingsWireError::BaseUrlInvalid);
-        }
-        let endpoint = format!("{}/embeddings", settings.base_url.trim_end_matches('/'));
-        let client = crate::http_client::client_builder()
-            .connect_timeout(settings.connect_timeout)
-            .redirect(reqwest::redirect::Policy::none())
-            .build()
-            .map_err(|_| EmbeddingsWireError::TransportInit)?;
-        Ok(Self {
-            endpoint,
-            model: settings.model,
-            credential: settings.credential,
-            dimensions: settings.dimensions,
-            prompt_version: settings.prompt_version,
-            max_input_characters: settings.max_input_characters,
-            response_byte_cap: settings.response_byte_cap,
-            call_deadline: settings.call_deadline,
-            retry: settings.retry,
-            client,
-        })
-    }
-
-    async fn try_once(
-        &self,
-        body: &serde_json::Value,
-        expected_vectors: usize,
-    ) -> Result<EmbeddingResponse, ProviderFailure> {
-        let response = self
-            .client
-            .post(&self.endpoint)
-            .bearer_auth(self.credential.expose_secret())
-            .header(reqwest::header::CONTENT_TYPE, "application/json")
-            .body(serde_json::to_vec(body).map_err(|_| ProviderFailure {
-                error: ProviderError::Permanent,
-                class: ProviderFailureClass::RequestInvalid,
-                http_status: None,
-            })?)
-            .timeout(self.call_deadline)
-            .send()
-            .await;
-        let response = match response {
-            Ok(response) => response,
-            Err(error) if error.is_timeout() => {
-                return Err(ProviderFailure {
-                    error: ProviderError::Transient,
-                    class: ProviderFailureClass::Timeout,
-                    http_status: None,
-                });
-            }
-            Err(_) => return Err(network_failure()),
-        };
-        let status = response.status();
-        if !status.is_success() {
-            return Err(classify_error(status.as_u16()));
-        }
-        let bytes = read_capped(response, self.response_byte_cap).await?;
-        parse_embeddings_envelope(&bytes, expected_vectors, self.dimensions).map_err(|wire_error| {
-            ProviderFailure {
-                error: ProviderError::Permanent,
-                class: match wire_error {
-                    EmbeddingsWireError::EnvelopeShape
-                    | EmbeddingsWireError::UsageMissing
-                    | EmbeddingsWireError::BaseUrlInvalid
-                    | EmbeddingsWireError::TransportInit => ProviderFailureClass::RequestInvalid,
-                },
-                http_status: Some(status.as_u16()),
-            }
-        })
-    }
-}
-
-impl EmbeddingProvider for OpenAiCompatibleEmbeddings {
-    fn identity(&self) -> EmbeddingIdentity {
-        EmbeddingIdentity {
-            provider: "openai-compatible".to_owned(),
-            model: self.model.clone(),
-            dimensions: self.dimensions,
-            prompt_version: self.prompt_version.clone(),
-        }
-    }
-
-    async fn embed(&self, inputs: Vec<String>) -> Result<EmbeddingResponse, ProviderFailure> {
-        let oversized_input = inputs
-            .iter()
-            .any(|input| input.chars().count() > self.max_input_characters);
-        if oversized_input {
-            return Err(ProviderFailure {
-                error: ProviderError::Permanent,
-                class: ProviderFailureClass::RequestInvalid,
-                http_status: None,
-            });
-        }
-        let body = embeddings_request_body(&self.model, &inputs).map_err(|_| ProviderFailure {
-            error: ProviderError::Permanent,
-            class: ProviderFailureClass::RequestInvalid,
-            http_status: None,
-        })?;
-        let mut try_index = 0_u32;
-        loop {
-            match self.try_once(&body, inputs.len()).await {
-                Ok(response) => return Ok(response),
-                Err(failure) => {
-                    let retryable = matches!(
-                        failure.class,
-                        ProviderFailureClass::Network
-                            | ProviderFailureClass::RateLimited
-                            | ProviderFailureClass::ServerError
-                    );
-                    if !retryable || try_index + 1 >= self.retry.max_tries {
-                        return Err(failure);
-                    }
-                    let delay = jittered_backoff(&self.retry, try_index);
-                    if !delay.is_zero() {
-                        tokio::time::sleep(delay).await;
-                    }
-                    try_index += 1;
-                }
-            }
-        }
-    }
-}
-
 /// Supplied-context characters per estimated input token.
 const CHARACTERS_PER_TOKEN: usize = 4;
 
@@ -462,8 +192,8 @@ const CHARACTERS_PER_TOKEN: usize = 4;
 /// Composition mirrors [`crate::ControlledProvider`]: admission is spaced by
 /// the limiter; spend is refused before the call using a conservative
 /// characters-per-token projection with zero output tokens; actual usage is
-/// recorded after each successful response keyed by the inner identity's
-/// provider string. A failed usage record never discards a valid response;
+/// recorded after each successful response keyed by the embeddings purpose and
+/// the inner identity's provider string. A failed usage record never discards a valid response;
 /// it is logged with bounded fields only.
 #[derive(Debug)]
 pub struct ControlledEmbeddings<P> {
@@ -487,14 +217,14 @@ impl<P> ControlledEmbeddings<P> {
         Self {
             inner,
             limiter,
-            ledger,
+            ledger: ledger.for_embeddings(),
             limits,
             prices,
         }
     }
 }
 
-fn projected_input_tokens(inputs: &[String]) -> u64 {
+pub(crate) fn projected_input_tokens(inputs: &[String]) -> u64 {
     let characters = inputs.iter().fold(0_usize, |total, input| {
         total.saturating_add(input.chars().count())
     });
@@ -506,7 +236,26 @@ impl<P: EmbeddingProvider> EmbeddingProvider for ControlledEmbeddings<P> {
         self.inner.identity()
     }
 
-    async fn embed(&self, inputs: Vec<String>) -> Result<EmbeddingResponse, ProviderFailure> {
+    async fn embed(&self, mut inputs: Vec<String>) -> Result<EmbeddingResponse, ProviderFailure> {
+        let per_request = self.inner.inputs_per_request().max(1);
+        let mut combined = EmbeddingResponse {
+            vectors: Vec::with_capacity(inputs.len()),
+            input_tokens: 0,
+        };
+        while !inputs.is_empty() {
+            let rest = inputs.split_off(per_request.min(inputs.len()));
+            let response = self.request(inputs).await?;
+            combined.vectors.extend(response.vectors);
+            combined.input_tokens = combined.input_tokens.saturating_add(response.input_tokens);
+            inputs = rest;
+        }
+        Ok(combined)
+    }
+}
+
+impl<P: EmbeddingProvider> ControlledEmbeddings<P> {
+    /// Admits, sends and accounts one request.
+    async fn request(&self, inputs: Vec<String>) -> Result<EmbeddingResponse, ProviderFailure> {
         self.limiter.admit().await;
         let identity = self.inner.identity();
         let projection = projected_input_tokens(&inputs);
@@ -601,60 +350,4 @@ fn budget_failure(error: &BudgetError) -> ProviderFailure {
             http_status: None,
         },
     }
-}
-
-async fn read_capped(
-    mut response: reqwest::Response,
-    byte_cap: usize,
-) -> Result<Vec<u8>, ProviderFailure> {
-    let mut bytes = Vec::new();
-    loop {
-        let chunk = match response.chunk().await {
-            Ok(Some(chunk)) => chunk,
-            Ok(None) => return Ok(bytes),
-            Err(error) if error.is_timeout() => {
-                return Err(ProviderFailure {
-                    error: ProviderError::Transient,
-                    class: ProviderFailureClass::Timeout,
-                    http_status: None,
-                });
-            }
-            Err(_) => return Err(network_failure()),
-        };
-        if bytes.len().saturating_add(chunk.len()) > byte_cap {
-            return Err(ProviderFailure {
-                error: ProviderError::Permanent,
-                class: ProviderFailureClass::SizeLimit,
-                http_status: None,
-            });
-        }
-        bytes.extend_from_slice(&chunk);
-    }
-}
-
-const fn network_failure() -> ProviderFailure {
-    ProviderFailure {
-        error: ProviderError::Transient,
-        class: ProviderFailureClass::Network,
-        http_status: None,
-    }
-}
-
-fn jittered_backoff(policy: &RetryPolicy, try_index: u32) -> Duration {
-    if policy.base_delay_ms == 0 {
-        return Duration::ZERO;
-    }
-    let exponent = try_index.min(16);
-    let ceiling = policy
-        .base_delay_ms
-        .saturating_mul(1_u64 << exponent)
-        .min(policy.max_delay_ms.max(policy.base_delay_ms));
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or_default(|elapsed| u64::from(elapsed.subsec_nanos()));
-    let random = std::collections::hash_map::RandomState::new();
-    let mut hasher = std::hash::BuildHasher::build_hasher(&random);
-    std::hash::Hasher::write_u32(&mut hasher, try_index);
-    std::hash::Hasher::write_u64(&mut hasher, nanos);
-    Duration::from_millis(std::hash::Hasher::finish(&hasher) % (ceiling + 1))
 }
