@@ -56,7 +56,7 @@ Tests: `services/knowledge/tests/ingest_bus/authorized.rs`.
 |---|---|
 | `knowledge.analysis.document_empty` | the document has no block |
 | `knowledge.analysis.document_too_large` | no block fits the context limit |
-| `knowledge.analysis.post_without_text` | the post has no text, or only white space |
+| `knowledge.analysis.post_without_text` | no known revision of the post has a text; white space is none |
 | `knowledge.analysis.source_removed` | the post was removed, and the capture is not newer than the removal |
 | `knowledge.analysis.provider_refused` | the provider refused the call for good |
 | `knowledge.analysis.answer_invalid` | the answer was invalid after its repair, or too large |
@@ -93,6 +93,8 @@ Tests: `services/knowledge/tests/ingest_bus/capture_operation.rs`,
 - For one social or archive source, a delivery becomes the head when its `observed_at` is later, or equal with
   a greater event id. It is then `AcceptedCurrent` and is analysed. An equal digest moves the head too, but it
   is the same revision and is not analysed again.
+- A post without a text never replaces a head with one, and a post with a text always replaces a head without one,
+  whatever the times say. The time decides between two posts of the same kind.
 - A strictly older delivery, or an equal one with a smaller event id, is `AcceptedHistorical` and leaves the
   head unchanged. A repeated event is a duplicate. An older social delivery is not analysed. When it has an operation,
   or when it is a repeat, for example one that waited in the database, it sees to the analysis of the head instead.
@@ -110,8 +112,8 @@ Tests: `services/knowledge/tests/ingest_bus/capture_operation.rs`,
   newer capture then stays with its revision, its analysis and its waiting delivery, and the rest of the source is
   deleted. The removal is acknowledged as applied. A newer capture with the same digest shares the revision of the
   older one, so that analysis stays too, with its tags and its place in collections.
-- When the removal takes the head, the newest capture that stays becomes the head. It is analysed with the next
-  delivery of that post.
+- When the removal takes the head, the newest capture that stays becomes the head, one with a text first.
+  It is analysed with the next delivery of that post.
 - A capture that is covered and arrives after the removal is recorded as tombstoned and not analysed. A newer one is
   accepted and analysed like a new post.
 - The instant of a capture is the one in its event id, a UUIDv7 that the producer mints when it records the fact.

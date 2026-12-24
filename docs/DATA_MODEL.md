@@ -32,7 +32,8 @@ only `knowledge.*` objects:
   `interrupted` when the process stopped while its provider call was in flight;
 - `channel_recap_results` stores one grounded typed recap and exact coverage;
 - `source_analysis_inbox` and `source_analysis_heads` claim social and AI-archive deliveries and keep
-  the head of each source (the delivery with the greatest `(observed_at, event id)`; superseded
+  the head of each source (the delivery with the greatest `(observed_at, event id)`, where a post
+  with a text goes before one without; superseded
   revisions keep their analyses but leave `search_documents` and `search_projection_inputs` when the
   head revision is analysed); `ai_archive_object_inbox` keeps import, project and artifact receipts.
   A delivery that is no head, no tombstone and does not wait is deleted after 8 days;

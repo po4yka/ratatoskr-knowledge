@@ -44,7 +44,9 @@ How a caller reads one accepted analysis, and the exact document that this analy
 - An older analysis is served while a newer revision waits or is analysed. The answer does not say that a newer one
   comes.
 - `analysis_waits` covers a delivery that waits for a spend budget or an operator. A source whose first delivery is
-  still on the bus, is analysed at this moment or failed for good gets `analysis_not_found`.
+  still on the bus, is analysed at this moment or failed for good gets `analysis_not_found`. So does a post that never
+  had a text, because nothing waits for it.
+- A newer capture of a post without its text changes nothing here: the analysis of the last text is served.
 
 ## Analysis
 

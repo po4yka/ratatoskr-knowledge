@@ -11,8 +11,9 @@ How Knowledge analyses one normalized post of X, Threads or Instagram, and what 
   identity. A redelivery creates no second run and no second spend.
 
 - The acquisition says how the post came, for example `sent_link`. It changes nothing in the analysis.
-- A post without text, or with only white space, is accepted as the current revision and not analysed: no run, no
-  provider call and no search entry.
+- A post without text, or with only white space, is accepted and not analysed: no run, no provider call and no search
+  entry. It becomes the current revision only while no revision with a text is known, so it hides no analysis and stops
+  none that waits. Search and the [analysis of a source](analysis-read.md#the-analysis-of-a-source) keep the last text.
 - `operation_id` in the fact means that a user waits for the post. Knowledge ends that operation once, as [the operation
   of a capture](knowledge-ingest.md#the-operation-of-a-capture) says, also for a post without text or a removed one.
 

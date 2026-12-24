@@ -28,6 +28,8 @@ use uuid::Uuid;
 mod by_source;
 #[path = "analysis_read/library.rs"]
 mod library;
+#[path = "analysis_read/post_text.rs"]
+mod post_text;
 #[path = "analysis_read/structured.rs"]
 mod structured;
 
