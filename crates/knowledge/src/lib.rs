@@ -48,6 +48,7 @@ mod http_client;
 mod indexer;
 mod note_analysis;
 mod notes_inbox;
+mod notification;
 mod nul_text;
 mod openrouter;
 mod pipeline;
@@ -78,7 +79,10 @@ pub use article::{
     validate_article_citations, validate_article_json,
 };
 pub use blob_store::{BlobError, BlobStore};
-pub use budget::{BudgetError, BudgetLedger, BudgetLimits, BudgetWindow, TokenPrices};
+pub use budget::{
+    BudgetCeiling, BudgetError, BudgetLedger, BudgetLimits, BudgetMeasure, BudgetPurpose,
+    BudgetWindow, TokenPrices,
+};
 pub use capture_operation::{
     AnalysisFailure, CaptureEnd, CaptureOperation, CaptureOperations, ReportCause,
 };

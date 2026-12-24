@@ -20,7 +20,8 @@ use ratatoskr_knowledge::test_support::recap::{fixture_source, seed_recap_run};
 use ratatoskr_knowledge::test_support::{TemporaryBlobRoot, TestDatabase};
 use ratatoskr_knowledge::{
     BlobStore, ChannelRecapProviderMode, ChannelRecapRunState, ChannelRecapRunStore, Config,
-    DigestSourceSecret, IngestProviderMode, ProviderSecret, RateLimiter,
+    DigestSourceSecret, EventOutbox, IngestProviderMode, OutboxFact, OutboxSubject, ProviderSecret,
+    RateLimiter,
 };
 use ratatoskr_knowledge_service::{BusWorkers, EVENTS_STREAM, IngestFamily, Lifecycle};
 use tokio_util::sync::CancellationToken;
@@ -310,6 +311,23 @@ async fn seed_failed_recap(database: &TestDatabase) -> TestResult {
     Ok(())
 }
 
+/// A notification that waits in the outbox before the workers start.
+async fn seed_notification(database: &TestDatabase) -> TestResult {
+    let notification = "notification:018f0000-0000-7000-8000-00000000cb01";
+    EventOutbox::new(&database.database)
+        .enqueue(&OutboxFact {
+            subject: OutboxSubject::NotificationRaised,
+            tenant: OWNER.parse()?,
+            aggregate_id: notification.parse()?,
+            correlation_id: notification.parse()?,
+            causation_id: None,
+            payload: serde_json::json!({}),
+            dedupe_key: "authorized-notification".to_owned(),
+        })
+        .await?;
+    Ok(())
+}
+
 const NOTES_CONNECTION: &str = "018f0000-0000-7000-8000-00000000c001";
 const NOTES_EVENT_FILE: &str = "018f0000-0000-7000-8000-000000000b15";
 const NOTES_EVENT_VAULT: &str = "018f0000-0000-7000-8000-000000000b16";
@@ -461,6 +479,7 @@ async fn every_knowledge_consumer_runs_and_acknowledges_under_the_pinned_identit
     let fabric = Authorized::boot().await?;
     let database = TestDatabase::create().await?;
     seed_failed_recap(&database).await?;
+    seed_notification(&database).await?;
     let blobs_root = TemporaryBlobRoot::create().await?;
     let blobs = BlobStore::new(blobs_root.path(), 1_048_576);
     let recap = recap_command()?;
@@ -507,6 +526,7 @@ async fn every_knowledge_consumer_runs_and_acknowledges_under_the_pinned_identit
         "evt.knowledge.ai_archive_analysis.completed.v1",
         "evt.knowledge.repository_analysis.completed.v1",
         "evt.platform.operation.reported.v1",
+        "evt.platform.notification.raised.v1",
     ] {
         eventually(subject, || async {
             Ok(fabric.messages_on(subject).await? == 1)
@@ -554,7 +574,7 @@ async fn the_knowledge_identity_cannot_publish_or_inspect_outside_its_allowlist(
 
     let denied_publish = tokio::time::timeout(Duration::from_secs(3), async {
         own.publish(
-            "evt.platform.notification.raised.v1".to_owned(),
+            "evt.platform.operation.progressed.v1".to_owned(),
             b"{}".to_vec().into(),
         )
         .await?
@@ -567,7 +587,7 @@ async fn the_knowledge_identity_cannot_publish_or_inspect_outside_its_allowlist(
     );
     assert_eq!(
         fabric
-            .messages_on("evt.platform.notification.raised.v1")
+            .messages_on("evt.platform.operation.progressed.v1")
             .await?,
         0,
         "the refused message never reached the stream"

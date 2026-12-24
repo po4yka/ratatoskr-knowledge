@@ -12,6 +12,7 @@ jsonschema.workspace = true
 pgvector.workspace = true
 ratatoskr-document-contracts.workspace = true
 ratatoskr-identifiers.workspace = true
+ratatoskr-notification-contracts.workspace = true
 ratatoskr-operation-contracts.workspace = true
 ratatoskr-github-contracts.workspace = true
 ratatoskr-service-runtime.workspace = true

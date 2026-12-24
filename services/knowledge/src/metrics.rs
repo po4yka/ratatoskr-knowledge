@@ -137,7 +137,7 @@ impl Metrics {
         if let Some(facts) = self.outbox_undeliverable.get() {
             let _ = writeln!(
                 text,
-                "# TYPE knowledge_outbox_undeliverable gauge\nknowledge_outbox_undeliverable {}",
+                "# TYPE ratatoskr_knowledge_outbox_undeliverable gauge\nratatoskr_knowledge_outbox_undeliverable {}",
                 facts.load(Ordering::Relaxed)
             );
         }

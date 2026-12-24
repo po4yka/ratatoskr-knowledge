@@ -169,6 +169,7 @@ impl ratatoskr_knowledge::EmbeddingProvider for FixedOutcomeProvider {
                 error: *error,
                 class: ratatoskr_knowledge::ProviderFailureClass::Unclassified,
                 http_status: None,
+                ceiling: None,
             }),
         };
         std::future::ready(outcome)

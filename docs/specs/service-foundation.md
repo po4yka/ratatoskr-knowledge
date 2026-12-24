@@ -32,7 +32,7 @@ The configuration, listeners, readiness, schema and telemetry of the Knowledge p
   source.
 - The gauge `knowledge_channel_recap_source_up` shows whether the digest source is reachable. While it is 0, the recap
   worker pulls no command and the commands wait on the durable. Each change is logged once.
-- The gauge `knowledge_outbox_undeliverable` counts the outgoing facts that the relay gave up, because the broker never
+- The gauge `ratatoskr_knowledge_outbox_undeliverable` counts the outgoing facts that the relay gave up, because the broker never
   takes them. It is read every 30 seconds, also while the bus is down, and it is absent until the first read and when
   neither the ingest nor the channel recap is enabled. It does not change `/ready`.
 
