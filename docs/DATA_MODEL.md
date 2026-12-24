@@ -37,7 +37,8 @@ only `knowledge.*` objects:
   head revision is analysed); `ai_archive_object_inbox` keeps import, project and artifact receipts;
   `ai_archive_tombstones` and `social_tombstones` are the ordering guards that stop a delayed older
   delivery from resurrecting a deleted source;
-- `repository_analysis_requests` keeps one pending request per idempotency digest together with the
+- `repository_analysis_requests` keeps one pending request per idempotency digest, with the content digest of its source
+  revision and the time that orders the revisions of one repository, together with the
   inbound event it came from, so its terminal fact carries the right correlation and causation;
 - `notes_files` orders the changes of one note file by connection sequence, and `notes_disconnections`
   records a removed vault connection, so a late change never recreates a removed note;

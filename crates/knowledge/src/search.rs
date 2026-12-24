@@ -9,7 +9,7 @@ mod text_bound;
 use ratatoskr_document_contracts::{Document, DocumentBlock};
 
 use self::sql::HYBRID_SEARCH_SQL;
-pub(crate) use self::supersession::retire_superseded_projections;
+pub(crate) use self::supersession::show_output;
 pub use self::text_bound::SEARCH_TEXT_MAX_BYTES;
 use crate::ReadState;
 use crate::block_text::structured_text;
