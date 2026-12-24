@@ -41,7 +41,9 @@ fn extract(request: &GenerationRequest) -> Result<ProviderResponse, ProviderFail
     if request.prompt_version != ARTICLE_PROMPT {
         return Err(permanent());
     }
-    let (index, text) = first_paragraph(&request.source_content).ok_or_else(permanent)?;
+    let (index, text) = first_paragraph(&request.source_content)
+        .or_else(|| first_structured_block(&request.source_content))
+        .ok_or_else(permanent)?;
     let body = serde_json::to_vec(&serde_json::json!({
         "summary": text.chars().take(SUMMARY_CHARACTERS).collect::<String>(),
         "key_points": [{
@@ -70,5 +72,14 @@ fn first_paragraph(source: &str) -> Option<(u32, String)> {
         let text: String = serde_json::from_str(quoted).ok()?;
         let index: u32 = index.parse().ok()?;
         (!text.trim().is_empty()).then_some((index, text))
+    })
+}
+
+/// The first line of the context that is no heading, for a document without a paragraph.
+fn first_structured_block(source: &str) -> Option<(u32, String)> {
+    source.lines().find_map(|line| {
+        let (index, rest) = line.strip_prefix("block ")?.split_once(' ')?;
+        let index: u32 = index.parse().ok()?;
+        (!rest.starts_with("heading ")).then(|| (index, rest.to_owned()))
     })
 }

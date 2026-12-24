@@ -9,6 +9,7 @@ mod archive_events;
 mod article;
 mod blob_registry;
 mod blob_store;
+mod block_text;
 mod budget;
 mod channel_digest_recap;
 mod channel_digest_recap_context;

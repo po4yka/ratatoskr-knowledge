@@ -238,32 +238,70 @@ fn json_bytes(value: &impl Serialize) -> Result<usize, AnalysisReadError> {
         .map_err(|_| AnalysisReadError::Integrity)
 }
 
-/// Splits the text of a block at character boundaries. The parts together are the exact text.
+/// Splits a long block. The texts, the items or the rows of the parts together are the exact block,
+/// and every part has all other fields.
 fn split_block(block: AnalyzedBlock) -> Vec<DocumentEntry> {
-    let mut rest = match block.text_value() {
-        Some(text) if text.len() > ENTRY_TEXT_BYTES => text.to_owned(),
-        _ => {
-            return vec![DocumentEntry {
-                block,
-                continues: false,
-            }];
-        }
+    let (field, parts) = if let Some(text) = block.text_value() {
+        ("text", split_text(text))
+    } else if let Some(items) = block.content.get("items").and_then(Value::as_array) {
+        ("items", split_values(items))
+    } else if let Some(rows) = block.content.get("rows").and_then(Value::as_array) {
+        ("rows", split_values(rows))
+    } else {
+        ("", Vec::new())
     };
-    let mut entries = Vec::new();
-    loop {
-        let tail = rest.split_off(rest.floor_char_boundary(ENTRY_TEXT_BYTES));
-        let continues = !tail.is_empty();
-        let mut part = block.clone();
-        part.content.insert("text".to_owned(), rest.into());
-        entries.push(DocumentEntry {
-            block: part,
-            continues,
-        });
-        if !continues {
-            return entries;
-        }
+    if parts.len() < 2 {
+        return vec![DocumentEntry {
+            block,
+            continues: false,
+        }];
+    }
+    let last = parts.len() - 1;
+    parts
+        .into_iter()
+        .enumerate()
+        .map(|(index, part)| {
+            let mut block = block.clone();
+            block.content.insert(field.to_owned(), part);
+            DocumentEntry {
+                block,
+                continues: index < last,
+            }
+        })
+        .collect()
+}
+
+/// Cuts a text at character boundaries into parts of at most [`ENTRY_TEXT_BYTES`].
+fn split_text(text: &str) -> Vec<Value> {
+    let mut parts = Vec::new();
+    let mut rest = text;
+    while !rest.is_empty() {
+        let (part, tail) = rest.split_at(rest.floor_char_boundary(ENTRY_TEXT_BYTES));
+        parts.push(part.into());
         rest = tail;
     }
+    parts
+}
+
+/// Groups list items or table rows into parts of at most [`ENTRY_TEXT_BYTES`] of JSON. An item or a
+/// row is never cut: a larger one is a part of its own.
+fn split_values(values: &[Value]) -> Vec<Value> {
+    let mut parts = Vec::new();
+    let mut part = Vec::new();
+    let mut size = 0;
+    for value in values {
+        let bytes = value.to_string().len() + 1;
+        if size + bytes > ENTRY_TEXT_BYTES && !part.is_empty() {
+            parts.push(Value::Array(std::mem::take(&mut part)));
+            size = 0;
+        }
+        size += bytes;
+        part.push(value.clone());
+    }
+    if !part.is_empty() {
+        parts.push(Value::Array(part));
+    }
+    parts
 }
 
 /// Validates the stored result against the contract of its family and resolves its citations.

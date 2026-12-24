@@ -24,6 +24,9 @@ use sha2::{Digest as _, Sha256};
 use tower::ServiceExt as _;
 use uuid::Uuid;
 
+#[path = "analysis_read/structured.rs"]
+mod structured;
+
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
 const OWNER: &str = "user:018f0000-0000-7000-8000-000000000005";
