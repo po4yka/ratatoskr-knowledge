@@ -20,7 +20,7 @@ Scraping, provider-account synchronization, ownership of raw provider archives, 
 - Citations resolve to immutable source/provenance locations.
 - Retrieval applies authorization before candidate disclosure.
 - Embedding and index revisions are versioned and support explicit backfill and forward repair.
-- Provider calls obey privacy and per-user/global budgets.
+- Provider calls obey per-user/global budgets.
 
 Implemented first slice: extracted Document IR -> deterministic context -> scripted or `OpenRouter`
 structured summary -> validation -> persisted analysis. FTS, vector indexing, and authorized search
