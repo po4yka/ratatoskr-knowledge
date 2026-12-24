@@ -27,8 +27,13 @@ How a caller reads one accepted analysis, and the exact document that this analy
 
 The body has `analysis_id`, `family`, `contract_version`, `prompt_version`, `context_builder_version`, `provider` and
 `model` of the accepted answer, `owner_context`, `document_id`, `title` (string or null), `analyzed_at` (RFC 3339 in
-UTC), `result` and `citations`. It is at most 262144 bytes.
+UTC), `result`, `citations`, `tags`, `read_state` and `favorite`, and `source_url` when there is one. It is at most
+262144 bytes.
 
+- `tags`, `read_state` and `favorite` are the [user content](user-content.md) of the tenant on this analysis. `tags` is
+  a list of `{tag_id, name}` by name, at most 100. Without a state row, `read_state` is `unread` and `favorite` is false.
+- `source_url` is the `source_address` of the Document IR of an article, when it starts with `http://` or `https://`.
+  Every other family and every other address has no such field.
 - `result` is validated again, on every read, against the schema and the type of its contract version.
 - A citation is `{path, block_id}`. `path` is a JSON Pointer into `result`; `block_id` is a block of the document. One
   path can have several citations.

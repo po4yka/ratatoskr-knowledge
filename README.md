@@ -397,16 +397,18 @@ by process listings.
 ## Internal user-content surface
 
 `POST /internal/user-content/command` accepts a bounded JSON command with a required `tenant`.
-Supported operations are `create_tag`, `merge_tags`, `tag_analysis`, `create_collection`,
-`add_collection_item`, `move_collection_item`, `set_analysis_state`, `set_read_state`,
-`record_feedback`, and `create_highlight`. `set_read_state` changes only the effective read state
-and preserves favorite. `GET /internal/user-content/collection?tenant=<tenant>&collection_id=<uuid>`
-lists collection items in durable order. All responses use `Cache-Control: no-store`; a foreign
+Supported operations are `create_tag`, `rename_tag`, `merge_tags`, `delete_tag`, `tag_analysis`,
+`untag_analysis`, `create_collection`, `rename_collection`, `delete_collection`,
+`add_collection_item`, `move_collection_item`, `remove_collection_item`, `set_analysis_state`,
+`set_read_state`, `record_feedback`, and `create_highlight`. `set_read_state` changes only the effective read state
+and preserves favorite. `GET /internal/user-content/tags`, `/collections` and `/collection` list the
+tags, the collections and the items of one collection in pages
+([user content](docs/specs/user-content.md)). All responses use `Cache-Control: no-store`; a foreign
 identifier is reported as the same scoped absence as a missing one.
 
 `GET /internal/search` requires `tenant` and accepts optional `q`, `read_state=read|unread`,
-`limit`, and `offset`. It returns the accepted `analysis_id`, effective `read_state`, and
-`has_more`; a missing state row is unread. Tenant and state filtering happen before ranking and
+`tag_id`, `limit`, and `offset`. It returns the accepted `analysis_id`, effective `read_state`, and
+`has_more`; a missing state row is unread. Tenant, state and tag filtering happen before ranking and
 pagination. This is a loopback adapter for Platform, not a public client API. Its fleet-visible
 contract is `docs/specs/library-search-read-state.md` of `ratatoskr-workspace`.
 `GET /v1/capabilities` is the bounded loopback document Platform samples; it names both

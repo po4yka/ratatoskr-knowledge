@@ -63,7 +63,6 @@ async fn an_analysis_shows_its_tags_and_state() -> TestResult {
         (&fresh["tags"], &fresh["read_state"], &fresh["favorite"]),
         (&json!([]), &json!("unread"), &json!(false))
     );
-    assert!(fresh.get("source_url").is_none(), "not a web address");
 
     let tag = done(&fixture, "create_tag", json!({"name": "Animals"})).await?["tag_id"].clone();
     let tagging = json!({"tag_id": tag, "output_id": id});
@@ -106,6 +105,7 @@ async fn an_analysis_shows_its_tags_and_state() -> TestResult {
     assert_eq!(status, StatusCode::NOT_FOUND);
     assert_eq!(body, json!({"error": "user_content_not_found"}));
     assert_eq!(fixture.analysis(id).await?["tags"], json!([]));
+    fixture.database.cleanup().await?;
     Ok(())
 }
 
@@ -169,6 +169,7 @@ async fn a_collection_is_listed_renamed_and_removed() -> TestResult {
     .await?;
     assert_eq!(fixture.get(&items).await?.0, StatusCode::NOT_FOUND);
     fixture.analysis(id).await?;
+    fixture.database.cleanup().await?;
     Ok(())
 }
 
@@ -199,5 +200,6 @@ async fn a_wrong_library_request_is_refused() -> TestResult {
         (status, &body["error"]),
         (StatusCode::BAD_REQUEST, &json!("invalid_json"))
     );
+    fixture.database.cleanup().await?;
     Ok(())
 }

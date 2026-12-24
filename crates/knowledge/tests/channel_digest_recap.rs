@@ -12,7 +12,7 @@ use ratatoskr_knowledge::{
 };
 
 const WORKSPACE_MANIFEST: &str = include_str!("../../../Cargo.toml");
-const CONTRACT_REVISION: &str = "94924785fc579f989c0b2f83327ca99770c9768c";
+const CONTRACT_REVISION: &str = "3f09d3dba65ec74a8ed434bce2c76ffdbeb46c34";
 
 mod channel_recap_support;
 

@@ -15,6 +15,7 @@ mod ingest_deletion;
 mod ingest_handlers;
 mod ingest_notes;
 mod metrics;
+mod outbox_gauge;
 mod provider_runtime;
 mod workers;
 

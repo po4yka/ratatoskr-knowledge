@@ -602,6 +602,18 @@ async fn the_operator_plane_exposes_the_ingest_redelivery_counter()
     );
     assert!(exposition.contains("knowledge_ingest_redeliveries_total 0\n"));
 
+    let mut names: Vec<_> = exposition
+        .lines()
+        .filter_map(|line| line.strip_prefix("# TYPE "))
+        .collect();
+    let all = names.len();
+    names.sort_unstable();
+    names.dedup();
+    assert_eq!(names.len(), all, "Prometheus refuses a repeated series");
+    assert!(
+        !exposition.contains("knowledge_outbox_undeliverable"),
+        "an unread outbox is not reported as an empty one"
+    );
     metrics.record_ingest_redelivery();
     metrics.record_ingest_redelivery();
     let exposition = operator_metrics(&operator).await?;

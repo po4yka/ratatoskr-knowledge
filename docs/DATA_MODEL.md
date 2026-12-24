@@ -48,7 +48,7 @@ only `knowledge.*` objects:
   and failure facts, the operation reports and the deletion acknowledgements, committed with the state change that produced
   them. It is the outbox table of `ratatoskr-service-runtime` with one more constraint, the closed
   list of subjects. `message_id` is derived from a natural key of the fact, so the same fact has one
-  row. A published row stays, because it stops a second publication of its fact;
+  row. The relay deletes a published row after 7 days, and no table refers to one;
 - `blob_erasure_queue` holds the Knowledge-owned digests of deleted rows until no row references
   them and the bytes are removed. Deletion never enumerates the blob root.
 
