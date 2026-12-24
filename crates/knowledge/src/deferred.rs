@@ -52,6 +52,8 @@ pub struct NewDeferredDelivery<'a> {
     pub source_id: &'a str,
     /// The archive of the source, for the AI archive family.
     pub archive_id: Option<&'a str>,
+    /// The operation of the user who waits for the analysis.
+    pub operation_id: Option<Uuid>,
     /// The message as it was delivered.
     pub envelope: &'a [u8],
 }
@@ -123,8 +125,8 @@ impl<'a> DeferredDeliveries<'a> {
         sqlx::query(
             "insert into knowledge.deferred_deliveries
                  (event_id, family, tenant_ref, source_id, archive_id, envelope, reason,
-                  next_attempt_at)
-             values ($1, $2, $3, $4, $5, $6, $7,
+                  operation_id, next_attempt_at)
+             values ($1, $2, $3, $4, $5, $6, $7, $9,
                  case $7 when 'budget' then date_trunc('day', now()) + interval '1 day'
                  else coalesce(
                      (select min(next_attempt_at) from knowledge.deferred_deliveries
@@ -140,6 +142,7 @@ impl<'a> DeferredDeliveries<'a> {
         .bind(delivery.envelope)
         .bind(reason.as_str())
         .bind(retry.as_secs_f64())
+        .bind(delivery.operation_id)
         .execute(self.database.pool())
         .await
         .map_err(PersistenceError::Query)?;
@@ -166,9 +169,9 @@ impl<'a> DeferredDeliveries<'a> {
 
     /// The due delivery whose turn it is, or nothing.
     ///
-    /// The tenants take turns, and `after_tenant` had the last one. Inside a tenant the captures of
-    /// the user come first, then notes, repositories, archive objects and social posts, and the
-    /// one that waits longest comes first in each group.
+    /// The tenants take turns, and `after_tenant` had the last one. Inside a tenant a capture that
+    /// a user waits for comes first, then documents, notes, repositories, archive objects and
+    /// social posts, and the one that waits longest comes first in each group.
     ///
     /// # Errors
     ///
@@ -186,6 +189,7 @@ impl<'a> DeferredDeliveries<'a> {
              from knowledge.deferred_deliveries
              where next_attempt_at <= now()
              order by attempts >= $3, tenant_ref <= $1, tenant_ref,
+                      operation_id is null,
                       array_position(array['documents', 'notes_files', 'repository',
                                            'ai_archive', 'social'], family),
                       waiting_since, event_id
@@ -293,7 +297,8 @@ impl<'a> DeferredDeliveries<'a> {
     }
 
     /// Removes the other deliveries of a source because `newest` is its current one, with the
-    /// snapshots that they left in the inbox. Nothing analyses them any more.
+    /// snapshots that they left in the inbox. Nothing analyses them any more. One that a user waits
+    /// for stays, because it ends the operation of that user.
     ///
     /// # Errors
     ///
@@ -309,6 +314,7 @@ impl<'a> DeferredDeliveries<'a> {
             "with gone as (
                  delete from knowledge.deferred_deliveries
                  where family = $1 and tenant_ref = $2 and source_id = $3 and event_id <> $4
+                   and operation_id is null
                  returning event_id
              )
              delete from knowledge.source_analysis_inbox i using gone

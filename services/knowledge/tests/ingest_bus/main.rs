@@ -22,6 +22,7 @@ mod repository;
 mod repository_wait;
 mod resume;
 mod runtime;
+mod social_operation;
 mod tenant;
 mod tombstone;
 mod waiting;

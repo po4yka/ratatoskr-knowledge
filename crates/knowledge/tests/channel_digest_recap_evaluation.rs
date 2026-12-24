@@ -20,6 +20,7 @@ fn committed_channel_recap_evaluation_covers_risks_and_metrics()
         "long-post-budget",
         "malformed-manifest",
         "prompt-injection",
+        "truncated-post",
     ] {
         assert!(
             ids.contains(required),

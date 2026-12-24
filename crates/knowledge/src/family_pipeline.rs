@@ -1,5 +1,7 @@
 //! Durable execution and search projection for repository, social, and archive analyses.
 
+mod social;
+
 use std::future::Future;
 use std::pin::Pin;
 
@@ -13,12 +15,12 @@ use ratatoskr_identifiers::{
     BlobRef, ContentDigest, DigestAlgorithm, DocumentId, EntityRef, Extensions, TenantRef,
     WireTimestamp,
 };
-use ratatoskr_social_contracts::SocialSourceSnapshot;
 use sha2::{Digest as _, Sha256};
 use uuid::Uuid;
 
 use crate::analyzed_document::AnalyzedDocument;
 use crate::blob_registry::lock_and_verify;
+use crate::capture_operation::CaptureOperation;
 use crate::nul_text::without_nul;
 use crate::repository_analysis::repository_digest;
 use crate::run_driver::{DriveFailure, Rejected, RunDriver};
@@ -27,13 +29,17 @@ use crate::{
     AnalysisIdentity, BlobError, BlobStore, Database, DeferReason, EventCause, EventOutboxError,
     FamilyValidationError, GenerationRequest, LlmProvider, NoteAnalysis, NoteRevision,
     PersistenceError, ProviderError, RepositoryAnalysis, RepositoryAnalysisAdmission,
-    RepositoryAnalysisConsumer, RepositoryAnalysisError, SocialAnalysis, SourceInbox,
-    SourceInboxError, SourceReference, archive_generation_request,
-    archive_project_generation_request, note_context_version, note_generation_request,
-    repository_generation_request, social_generation_request, validate_archive_analysis,
-    validate_archive_project_analysis, validate_note_analysis, validate_repository_analysis,
-    validate_social_analysis,
+    RepositoryAnalysisConsumer, RepositoryAnalysisError, SourceInbox, SourceInboxError,
+    SourceReference, archive_generation_request, archive_project_generation_request,
+    note_context_version, note_generation_request, repository_generation_request,
+    validate_archive_analysis, validate_archive_project_analysis, validate_note_analysis,
+    validate_repository_analysis,
 };
+
+/// The owner of a repository, whether the analysed revision has a README or not.
+const REPOSITORY_OWNER: &str = "ratatoskr-github";
+/// The context of a source whose snapshot arrives in an event.
+const SNAPSHOT_OWNER: &str = "ratatoskr-knowledge";
 
 /// Authorized byte resolver for a GitHub-owned README reference.
 ///
@@ -93,6 +99,18 @@ pub enum FamilyPipelineError {
     /// Another executor holds the analysis run or advanced it; a later delivery may succeed.
     #[error("the family analysis run is held by another executor")]
     Conflict,
+    /// The post has no text, so there is nothing to analyse.
+    #[error("the post has no text to analyse")]
+    NoText,
+    /// The source has no current revision: its owner removed it.
+    #[error("the source was removed")]
+    Removed,
+    /// The user cancelled the operation that this drive works for. The run keeps its state.
+    #[error("the operation was cancelled")]
+    Cancelled,
+    /// The end of the operation could not be reported.
+    #[error(transparent)]
+    Report(#[from] EventOutboxError),
 }
 
 impl FamilyPipelineError {
@@ -110,11 +128,14 @@ impl FamilyPipelineError {
             Self::Blob(error) => error.is_permanent(),
             Self::Provider(error) => error.is_permanent(),
             Self::Inbox(error) => error.is_permanent(),
+            Self::Report(error) => error.is_permanent(),
             Self::Invalid
+            | Self::NoText
+            | Self::Removed
             | Self::Contract(_)
             | Self::Source
             | Self::RepositorySource(RepositoryReadmeError::Integrity) => true,
-            Self::Timeout | Self::Conflict | Self::RepositorySource(_) => false,
+            Self::Timeout | Self::Conflict | Self::Cancelled | Self::RepositorySource(_) => false,
         }
     }
 
@@ -136,8 +157,8 @@ impl From<DriveFailure> for FamilyPipelineError {
             DriveFailure::Provider(error) => Self::Provider(error),
             DriveFailure::Invalid => Self::Invalid,
             DriveFailure::Timeout => Self::Timeout,
-            // A family drive works for no operation, so it never sees a cancel.
-            DriveFailure::Conflict | DriveFailure::Cancelled => Self::Conflict,
+            DriveFailure::Conflict => Self::Conflict,
+            DriveFailure::Cancelled => Self::Cancelled,
         }
     }
 }
@@ -184,6 +205,7 @@ pub struct FamilyPipeline<'a, P> {
     provider: &'a P,
     blobs: &'a BlobStore,
     provider_timeout: std::time::Duration,
+    operation: Option<&'a CaptureOperation>,
 }
 
 impl<'a, P: LlmProvider> FamilyPipeline<'a, P> {
@@ -201,74 +223,8 @@ impl<'a, P: LlmProvider> FamilyPipeline<'a, P> {
             provider,
             blobs,
             provider_timeout,
+            operation: None,
         }
-    }
-
-    /// Executes one social delivery already claimed by the durable inbox.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`FamilyPipelineError`] for absent inbox state, provider, validation, or persistence failure.
-    pub async fn execute_social_event(
-        &self,
-        inbox: &SourceInbox<'_>,
-        event_id: Uuid,
-    ) -> Result<SocialAnalysis, FamilyPipelineError> {
-        let snapshot = inbox.social_snapshot(event_id).await?;
-        self.execute_social(&snapshot).await
-    }
-
-    /// Executes one social snapshot revision idempotently.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`FamilyPipelineError`] for provider, validation, or persistence failure.
-    pub async fn execute_social(
-        &self,
-        snapshot: &SocialSourceSnapshot,
-    ) -> Result<SocialAnalysis, FamilyPipelineError> {
-        let source = self
-            .snapshot_source(
-                snapshot.owner,
-                &snapshot.social_source_id.to_string(),
-                snapshot.content_digest.clone(),
-                snapshot,
-                "",
-            )
-            .await?;
-        let run = self
-            .create_run(
-                source,
-                "social_analysis_v1",
-                "social_prompt_v1",
-                "social_context_v1",
-            )
-            .await?;
-        let request = social_generation_request(snapshot)?;
-        let value = self
-            .execute_value(
-                run,
-                request,
-                SearchFields {
-                    title: format!("{} post", snapshot.platform.as_str()),
-                    lead: snapshot
-                        .text
-                        .as_ref()
-                        .map_or_else(String::new, |text| text.as_str().to_owned()),
-                    body: snapshot
-                        .text
-                        .as_ref()
-                        .map_or_else(String::new, |text| text.as_str().to_owned()),
-                },
-                AnalyzedDocument::of_social(snapshot),
-                |value| {
-                    validate_social_analysis(value, snapshot).and_then(|analysis| {
-                        serde_json::to_value(analysis).map_err(|_| FamilyValidationError::Decode)
-                    })
-                },
-            )
-            .await?;
-        serde_json::from_value(value).map_err(FamilyPipelineError::Contract)
     }
 
     /// Executes one archive delivery already claimed by the durable inbox.
@@ -322,6 +278,7 @@ impl<'a, P: LlmProvider> FamilyPipeline<'a, P> {
     ) -> Result<crate::ArchiveAnalysis, FamilyPipelineError> {
         let source = self
             .snapshot_source(
+                SNAPSHOT_OWNER,
                 conversation.owner,
                 &conversation.ai_conversation_id.to_string(),
                 conversation.content_digest.clone(),
@@ -375,6 +332,7 @@ impl<'a, P: LlmProvider> FamilyPipeline<'a, P> {
         let project = &source.project;
         let source_ref = self
             .snapshot_source(
+                SNAPSHOT_OWNER,
                 source.provenance.owner,
                 &project.ai_project_id.to_string(),
                 source.content_digest,
@@ -520,6 +478,7 @@ impl<'a, P: LlmProvider> FamilyPipeline<'a, P> {
             ReadmeRevision::Absent { .. } => {
                 let source = self
                     .snapshot_source(
+                        REPOSITORY_OWNER,
                         request.owner,
                         &request.repository_id.to_string(),
                         repository_digest(request)?,
@@ -578,8 +537,10 @@ impl<'a, P: LlmProvider> FamilyPipeline<'a, P> {
         })
     }
 
+    /// Registers a snapshot that Knowledge stores of a source of `owner_context`.
     async fn snapshot_source<T: serde::Serialize>(
         &self,
+        owner_context: &str,
         tenant: TenantRef,
         source_id: &str,
         digest: ContentDigest,
@@ -594,7 +555,7 @@ impl<'a, P: LlmProvider> FamilyPipeline<'a, P> {
             .register_snapshot_source(
                 &SourceReference {
                     tenant,
-                    owner_context: "ratatoskr-knowledge".to_owned(),
+                    owner_context: owner_context.to_owned(),
                     ai_archive_id: ai_archive_id.to_owned(),
                     document_id,
                     content_digest: digest,
@@ -681,7 +642,7 @@ impl<'a, P: LlmProvider> FamilyPipeline<'a, P> {
             blobs: self.blobs,
             provider_timeout: self.provider_timeout,
             model_policy: "family_default_v1",
-            operation: None,
+            operation: self.operation,
         };
         let fields = &fields;
         let document = &serde_json::to_value(document)?;
@@ -806,7 +767,7 @@ struct SearchFields {
 }
 
 fn verify_readme(reference: &BlobRef, bytes: &[u8]) -> Result<(), RepositoryReadmeError> {
-    if reference.owner_service.as_str() != "ratatoskr-github"
+    if reference.owner_service.as_str() != REPOSITORY_OWNER
         || reference.media_type.as_str() != "text/markdown"
         || reference.length_bytes
             != u64::try_from(bytes.len()).map_err(|_| RepositoryReadmeError::Integrity)?

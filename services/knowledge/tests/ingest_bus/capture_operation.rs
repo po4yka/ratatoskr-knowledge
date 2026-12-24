@@ -17,15 +17,15 @@ use ratatoskr_service_runtime::Backoff;
 use tokio::sync::Semaphore;
 
 use crate::fixtures::{
-    ARTICLE_ANALYSIS, EVENT_A, EVENT_B, OTHER_OWNER, OWNER, cancel_command, envelope,
-    extracted_document, response,
+    ARTICLE_ANALYSIS, EVENT_A, EVENT_B, OTHER_OWNER, OWNER, SOCIAL_ANALYSIS, cancel_command,
+    envelope, extracted_document, response,
 };
 use crate::harness::{BROKER, Harness};
 use crate::ingest_support::{TestResult, eventually};
 
-const FIRST: &str = "018f0000-0000-7000-8000-00000000ca01";
-const SECOND: &str = "018f0000-0000-7000-8000-00000000ca02";
-const NOTIFICATIONS: &str = "evt.platform.notification.raised.v1";
+pub(crate) const FIRST: &str = "018f0000-0000-7000-8000-00000000ca01";
+pub(crate) const SECOND: &str = "018f0000-0000-7000-8000-00000000ca02";
+pub(crate) const NOTIFICATIONS: &str = "evt.platform.notification.raised.v1";
 const REPORTS: &str = "evt.platform.operation.reported.v1";
 
 /// Publishes the extracted document as the capture `operation` hands it over.
@@ -51,7 +51,7 @@ async fn publish_document(
 }
 
 /// Publishes the cancel command of `operation` as Platform sends it.
-async fn cancel(harness: &Harness, operation: &str, tenant: &str) -> TestResult {
+pub(crate) async fn cancel(harness: &Harness, operation: &str, tenant: &str) -> TestResult {
     let command_id = uuid::Uuid::now_v7().to_string();
     harness
         .publish(
@@ -63,7 +63,9 @@ async fn cancel(harness: &Harness, operation: &str, tenant: &str) -> TestResult 
 }
 
 /// Every report on the bus, after its envelope and its status rules were checked.
-async fn reports(harness: &Harness) -> Result<Vec<OperationReported>, Box<dyn std::error::Error>> {
+pub(crate) async fn reports(
+    harness: &Harness,
+) -> Result<Vec<OperationReported>, Box<dyn std::error::Error>> {
     let mut found = Vec::new();
     for (envelope, _) in harness.facts_on(REPORTS).await? {
         assert_eq!(envelope.producer.as_str(), "ratatoskr-knowledge");
@@ -86,7 +88,7 @@ async fn reports(harness: &Harness) -> Result<Vec<OperationReported>, Box<dyn st
 }
 
 /// Waits for `count` reports and returns them.
-async fn reported(
+pub(crate) async fn reported(
     harness: &Harness,
     count: usize,
 ) -> Result<Vec<OperationReported>, Box<dyn std::error::Error>> {
@@ -98,7 +100,7 @@ async fn reported(
 }
 
 /// The reported analysis reference and the warning codes.
-fn outcome(report: &OperationReported) -> (Vec<String>, Vec<String>) {
+pub(crate) fn outcome(report: &OperationReported) -> (Vec<String>, Vec<String>) {
     (
         report
             .results
@@ -114,11 +116,11 @@ fn outcome(report: &OperationReported) -> (Vec<String>, Vec<String>) {
 }
 
 /// The outcome of a report that has no result and warns with `code`.
-fn warned(code: &str) -> (Vec<String>, Vec<String>) {
+pub(crate) fn warned(code: &str) -> (Vec<String>, Vec<String>) {
     (Vec::new(), vec![code.to_owned()])
 }
 
-async fn stored_analysis(harness: &Harness) -> Result<String, sqlx::Error> {
+pub(crate) async fn stored_analysis(harness: &Harness) -> Result<String, sqlx::Error> {
     let id: uuid::Uuid =
         sqlx::query_scalar("select latest_output_id from knowledge.search_documents")
             .fetch_one(harness.database.database.pool())
@@ -126,7 +128,7 @@ async fn stored_analysis(harness: &Harness) -> Result<String, sqlx::Error> {
     Ok(format!("knowledge.analysis analysis:{id}"))
 }
 
-fn scripted(
+pub(crate) fn scripted(
     outcomes: impl IntoIterator<Item = Result<ProviderResponse, ProviderError>>,
 ) -> Arc<ScriptedProvider> {
     Arc::new(ScriptedProvider::new(outcomes))
@@ -134,13 +136,13 @@ fn scripted(
 
 /// Holds every call until the test lets it answer.
 #[derive(Debug)]
-struct Held {
-    calls: AtomicUsize,
-    release: Semaphore,
+pub(crate) struct Held {
+    pub(crate) calls: AtomicUsize,
+    pub(crate) release: Semaphore,
 }
 
 impl Held {
-    fn new() -> Arc<Self> {
+    pub(crate) fn new() -> Arc<Self> {
         Arc::new(Self {
             calls: AtomicUsize::new(0),
             release: Semaphore::new(0),
@@ -158,15 +160,18 @@ impl LlmProvider for Held {
 
     fn generate_json(
         &self,
-        _request: GenerationRequest,
+        request: GenerationRequest,
     ) -> impl Future<Output = Result<ProviderResponse, ProviderFailure>> + Send {
         self.calls.fetch_add(1, Ordering::SeqCst);
-        async {
+        async move {
             match self.release.acquire().await {
                 Ok(permit) => permit.forget(),
                 Err(_) => return Err(ProviderFailure::from(ProviderError::Internal)),
             }
-            Ok(response(ARTICLE_ANALYSIS))
+            Ok(response(match request.prompt_version.as_str() {
+                "social_prompt_v1" => SOCIAL_ANALYSIS,
+                _ => ARTICLE_ANALYSIS,
+            }))
         }
     }
 }

@@ -537,7 +537,14 @@ impl Database {
     ) -> Result<SourceRevision, PersistenceError> {
         let owner =
             BlobOwner::parse(&source.owner_context).map_err(|_| PersistenceError::InvalidSource)?;
-        if owner.as_str() != source.source_blob.owner_service.as_str() {
+        // A snapshot is a blob of Knowledge whoever owns the source, for example a repository
+        // without a README.
+        let blob_owner = if held.is_some() {
+            "ratatoskr-knowledge"
+        } else {
+            owner.as_str()
+        };
+        if source.source_blob.owner_service.as_str() != blob_owner {
             return Err(PersistenceError::InvalidSource);
         }
         let algorithm = match source.content_digest.algorithm {

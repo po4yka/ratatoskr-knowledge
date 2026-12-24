@@ -16,6 +16,9 @@ answers with exactly one terminal fact. The Catalog and GitHub services see the 
 - A present README is read only through its immutable `BlobRef`. It must belong to `ratatoskr-github`, be
   `text/markdown`, and match the length and the SHA-256 digest of the reference. An absent README is an
   explicit state of the request.
+- The source belongs to the owner context `ratatoskr-github`, with a README and without one, so one
+  [deletion](privacy-deletion.md) of the repository removes every revision. Without a README, Knowledge stores the
+  request itself as the snapshot of the source, and the deletion erases that blob too.
 - Knowledge never queries a Catalog table and never fetches a README URL.
 
 ## Result

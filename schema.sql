@@ -854,6 +854,8 @@ create table if not exists knowledge.deferred_deliveries (
     tenant_ref      text        not null,
     source_id       text        not null,
     archive_id      text,
+    -- The operation of the user who waits for the analysis.
+    operation_id    uuid,
     envelope        bytea       not null,
     reason          text        not null,
     attempts        integer     not null default 0,

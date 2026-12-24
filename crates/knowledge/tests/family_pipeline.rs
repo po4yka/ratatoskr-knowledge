@@ -14,7 +14,7 @@ use std::time::Duration;
 
 use ratatoskr_ai_archive_contracts::{AiArchiveProvenance, AiArchiveSubject};
 use ratatoskr_github_contracts::{
-    ReadmeRevision, RepositoryAnalysisAttributes, RepositoryAnalysisContract,
+    ReadmeAbsenceReason, ReadmeRevision, RepositoryAnalysisAttributes, RepositoryAnalysisContract,
     RepositoryAnalysisRequested, RepositoryAnalysisRevision, RepositoryFullName,
 };
 use ratatoskr_identifiers::{
@@ -28,7 +28,7 @@ use ratatoskr_knowledge::{
     FamilyPipeline, FamilyPipelineError, OpenRouterProvider, OpenRouterSettings, ProviderError,
     ProviderResponse, ProviderSecret, ProviderUsage, RateLimiter, RepositoryReadmeError,
     RepositoryReadmeResolver, RetryPolicy, ScriptedProvider, SearchQuery, SourceInbox,
-    SpendControls, TokenPrices, search_page,
+    SpendControls, TokenPrices, delete_source, search_page,
 };
 use sha2::{Digest as _, Sha256};
 
@@ -687,6 +687,60 @@ async fn a_provider_response_above_the_response_cap_is_cut_before_it_is_stored()
         "a stored file of {largest} bytes is above the provider response cap"
     );
     database.cleanup().await?;
+    Ok(())
+}
+
+/// A deletion names a repository by its owner, whether the analysed revision had a README or not.
+#[tokio::test]
+async fn deleting_a_repository_removes_its_revisions_with_and_without_a_readme()
+-> Result<(), Box<dyn std::error::Error>> {
+    let readme = b"# Project\nA Rust library.\n".to_vec();
+    let with_readme = repository_request(&readme)?;
+    let mut without_readme = with_readme.clone();
+    without_readme.request_id =
+        RepositoryAnalysisRequestId::parse("018f0000-0000-7000-8000-000000000703")?;
+    without_readme.idempotency_key = digest('c')?;
+    without_readme.source_revision.readme = ReadmeRevision::Absent {
+        reason: ReadmeAbsenceReason::NotFound,
+    };
+    let database = TestDatabase::create().await?;
+    let root = temp_root("repository-deletion");
+    let blobs = BlobStore::new(&root, 65_536);
+    let provider = ScriptedProvider::new([
+        Ok(response(
+            r#"{"summary":"A Rust library.","topics":["rust"],"evidence_excerpt":"Rust library","readme_evidence":"present"}"#,
+        )),
+        Ok(response(
+            r#"{"summary":"A project.","topics":["rust"],"evidence_excerpt":"owner/project","readme_evidence":"absent"}"#,
+        )),
+    ]);
+    let pipeline = FamilyPipeline::new(
+        &database.database,
+        &provider,
+        &blobs,
+        Duration::from_secs(5),
+    );
+    let resolver = StaticReadme { bytes: readme };
+    for request in [&with_readme, &without_readme] {
+        pipeline
+            .execute_repository(request, &cause(), &resolver)
+            .await?;
+    }
+    let receipt = delete_source(
+        &database.database,
+        &blobs,
+        &with_readme.owner.to_string(),
+        "ratatoskr-github",
+        &with_readme.repository_id.to_string(),
+    )
+    .await?;
+    let left: i64 = sqlx::query_scalar("select count(*) from knowledge.source_refs")
+        .fetch_one(database.database.pool())
+        .await?;
+    assert_eq!((left, search_document_count(&database).await?), (0, 0));
+    // Two answers, and the snapshot that stands in for the README that does not exist.
+    assert_eq!(receipt.blob_digests_removed.len(), 3);
+    tokio::fs::remove_dir_all(root).await?;
     Ok(())
 }
 

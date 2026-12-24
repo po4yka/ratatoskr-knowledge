@@ -151,7 +151,21 @@ async fn only_old_deliveries_that_nothing_needs_are_deleted() -> TestResult {
     )
     .execute(pool)
     .await?;
-    assert_eq!(inbox.delete_old(week, 10).await?, 2);
+    // The analysis of the replaced one waits for a budget, and still sees to the current revision.
+    sqlx::query(
+        "insert into knowledge.deferred_deliveries
+             (event_id, family, tenant_ref, source_id, envelope, reason, next_attempt_at)
+         values ($1, 'social', 'user:a', 'post', ''::bytea, 'budget', now())",
+    )
+    .bind(replaced)
+    .execute(pool)
+    .await?;
+    assert_eq!(inbox.delete_old(week, 10).await?, 1);
+    assert_eq!(receipts(&database).await?, [replaced, head, removal]);
+    sqlx::query("delete from knowledge.deferred_deliveries")
+        .execute(pool)
+        .await?;
+    assert_eq!(inbox.delete_old(week, 10).await?, 1);
     assert_eq!(receipts(&database).await?, [head, removal]);
 
     // A message that comes back after its row is gone is older than the head and changes nothing.

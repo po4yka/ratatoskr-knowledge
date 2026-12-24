@@ -303,6 +303,44 @@ async fn a_repository_is_shown_once_and_keeps_its_place_without_a_readme() -> Te
     Ok(())
 }
 
+/// The Catalog sends a new request when a repository gets an earlier revision again.
+#[tokio::test]
+async fn a_repository_that_returns_to_a_revision_shows_its_first_analysis_again() -> TestResult {
+    for readme in [true, false] {
+        let library = Library::create().await?;
+        let document = repository_document()?;
+        let a = repository(1, readme)?;
+        library.analyse_repository(&a, true).await??;
+        let first = library.only(document).await?;
+        library
+            .analyse_repository(&repository(2, true)?, true)
+            .await??;
+        let second = library.only(document).await?;
+        assert_ne!(second, first);
+        set_favorite(library.pool(), OWNER, second, true).await?;
+
+        let mut again = repository(3, readme)?;
+        again.source_revision = a.source_revision;
+        again.repository_attributes = a.repository_attributes;
+        library.analyse_repository(&again, true).await??;
+        assert_eq!(library.only(document).await?, first, "B is gone");
+        assert!(library.kept(first).await?.1, "the favorite follows");
+        let calls: i64 = sqlx::query_scalar("select count(*) from knowledge.analysis_attempts")
+            .fetch_one(library.pool())
+            .await?;
+        assert_eq!(calls, 2, "the return to A makes no call");
+        let open: i64 = sqlx::query_scalar(
+            "select count(*) from knowledge.repository_analysis_requests
+             where state <> 'completed'",
+        )
+        .fetch_one(library.pool())
+        .await?;
+        assert_eq!(open, 0, "each request has its terminal fact");
+        library.database.cleanup().await?;
+    }
+    Ok(())
+}
+
 #[tokio::test]
 async fn an_older_request_that_finishes_late_takes_nothing() -> TestResult {
     let library = Library::create().await?;

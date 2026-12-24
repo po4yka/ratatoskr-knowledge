@@ -10,6 +10,12 @@ How Knowledge analyses one normalized post of X, Threads or Instagram, and what 
 - One family, version and source input has at most one analysis identity. A newer snapshot creates one new
   identity. A redelivery creates no second run and no second spend.
 
+- The acquisition says how the post came, for example `sent_link`. It changes nothing in the analysis.
+- A post without text, or with only white space, is accepted as the current revision and not analysed: no run, no
+  provider call and no search entry.
+- `operation_id` in the fact means that a user waits for the post. Knowledge ends that operation once, as [the operation
+  of a capture](knowledge-ingest.md#the-operation-of-a-capture) says, also for a post without text or a removed one.
+
 ## Grounding
 
 - The family has its own versioned prompt, context builder and schema. The provider sees the platform, the
