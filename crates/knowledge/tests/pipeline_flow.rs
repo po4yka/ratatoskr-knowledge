@@ -57,6 +57,7 @@ async fn cancelled_mid_request_keeps_durable_state_and_replays_once()
     handle.abort();
     let joined = handle.await;
     assert!(joined.is_err(), "the task should have been cancelled");
+    run_is_free(&database, run_id).await?;
 
     let (state, outcome): (String, String) = sqlx::query_as(
         "select runs.state, attempts.outcome
@@ -104,6 +105,30 @@ async fn cancelled_mid_request_keeps_durable_state_and_replays_once()
 
     database.cleanup().await?;
     Ok(())
+}
+
+/// Waits until the server noticed that the connection of an aborted executor is gone. Until then
+/// the lock of the run is held, and a replay is told to come back later.
+async fn run_is_free(
+    database: &TestDatabase,
+    run_id: uuid::Uuid,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    loop {
+        // The lock is of the transaction, so the check itself never keeps it.
+        let free: bool =
+            sqlx::query_scalar("select pg_try_advisory_xact_lock(hashtextextended($1::text, 0))")
+                .bind(run_id.to_string())
+                .fetch_one(database.database.pool())
+                .await?;
+        if free {
+            return Ok(());
+        }
+        if std::time::Instant::now() > deadline {
+            return Err("the aborted executor still holds the run".into());
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
 }
 
 // A second cancellation consumes the last ordinal; the next replay must fail
@@ -155,6 +180,7 @@ async fn exhausted_cancellation_replay_fails_explicitly() -> Result<(), Box<dyn 
     }
     second_handle.abort();
     let _ignored = second_handle.await;
+    run_is_free(&database, second_run_id).await?;
 
     let healthy_again =
         FakeTransport::start(vec![FakeReply::bytes(200, valid_envelope_bytes())]).await?;

@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use ratatoskr_knowledge::{
     GenerationRequest, LlmProvider, ProviderError, ProviderFailure, ProviderIdentity,
-    ProviderResponse, ScriptedProvider,
+    ProviderResponse, ScriptedProvider, read_analysis,
 };
 use ratatoskr_knowledge_service::IngestFamily;
 use ratatoskr_operation_contracts::{OperationReported, OperationStatus};
@@ -111,6 +111,11 @@ fn outcome(report: &OperationReported) -> (Vec<String>, Vec<String>) {
     )
 }
 
+/// The outcome of a report that has no result and warns with `code`.
+fn warned(code: &str) -> (Vec<String>, Vec<String>) {
+    (Vec::new(), vec![code.to_owned()])
+}
+
 async fn stored_analysis(harness: &Harness) -> Result<String, sqlx::Error> {
     let id: uuid::Uuid =
         sqlx::query_scalar("select latest_output_id from knowledge.search_documents")
@@ -181,6 +186,11 @@ async fn a_capture_ends_with_its_analysis_and_a_repeated_one_with_the_same() -> 
         assert_eq!(outcome(report), (vec![analysis.clone()], Vec::new()));
     }
     assert_eq!(provider.call_count()?, 1);
+    // A client opens the analysis with the id of the report.
+    let target = found[0].results[0].target.to_string();
+    let id = target.strip_prefix("analysis:").ok_or("no analysis id")?;
+    let read = read_analysis(&harness.database.database, OWNER, id.parse()?).await?;
+    assert_eq!(read.family, "article");
     worker.stop().await?;
     harness.database.cleanup().await?;
     Ok(())
@@ -205,30 +215,110 @@ async fn a_document_without_an_operation_reports_nothing() -> TestResult {
 async fn an_analysis_that_failed_for_good_ends_the_capture_in_part() -> TestResult {
     let _serial = BROKER.lock().await;
     let harness = Harness::start().await?;
-    let worker = harness.spawn(scripted([Err(ProviderError::Permanent)]));
+    let provider = scripted([Err(ProviderError::Permanent)]);
+    let worker = harness.spawn(Arc::clone(&provider));
     publish_document(&harness, EVENT_A, Some(FIRST)).await?;
-    let found = reported(&harness, 1).await?;
-    assert_eq!(found[0].status, OperationStatus::PartiallySucceeded);
-    assert_eq!(
-        outcome(&found[0]),
-        (Vec::new(), vec!["knowledge.analysis.failed".to_owned()])
-    );
+    // A repeated capture meets the same end, and nobody pays for another call.
+    publish_document(&harness, EVENT_B, Some(SECOND)).await?;
+    for report in reported(&harness, 2).await? {
+        assert_eq!(report.status, OperationStatus::PartiallySucceeded);
+        assert_eq!(
+            outcome(&report),
+            warned("knowledge.analysis.provider_refused")
+        );
+    }
+    assert_eq!(provider.call_count()?, 1);
     worker.stop().await?;
     harness.database.cleanup().await?;
     Ok(())
 }
 
 #[tokio::test]
-async fn a_document_that_cannot_be_analysed_ends_the_capture_in_part() -> TestResult {
+async fn an_answer_that_stays_invalid_ends_the_capture_in_part() -> TestResult {
+    let _serial = BROKER.lock().await;
+    let harness = Harness::start().await?;
+    let worker = harness.spawn(scripted([Ok(response("{}")), Ok(response("{}"))]));
+    publish_document(&harness, EVENT_A, Some(FIRST)).await?;
+    let found = reported(&harness, 1).await?;
+    assert_eq!(found[0].status, OperationStatus::PartiallySucceeded);
+    assert_eq!(
+        outcome(&found[0]),
+        warned("knowledge.analysis.answer_invalid")
+    );
+    worker.stop().await?;
+    harness.database.cleanup().await?;
+    Ok(())
+}
+
+/// The run and the code of its end.
+async fn run_end(harness: &Harness) -> Result<(String, Option<String>), sqlx::Error> {
+    sqlx::query_as("select state, failure_code from knowledge.analysis_runs")
+        .fetch_one(harness.database.database.pool())
+        .await
+}
+
+/// The run ends with the reason of the refusal. When an operator raises the limit, the next capture
+/// of the same document is analysed.
+#[tokio::test]
+async fn a_document_that_does_not_fit_ends_its_run_until_the_limit_is_raised() -> TestResult {
     let _serial = BROKER.lock().await;
     let harness = Harness::start().await?;
     let mut config = harness.config();
     config.limits.context_characters = 10;
-    let provider = scripted([]);
+    let provider = scripted([Ok(response(ARTICLE_ANALYSIS))]);
     let worker = harness.spawn_with(config, Arc::clone(&provider));
     publish_document(&harness, EVENT_A, Some(FIRST)).await?;
     let found = reported(&harness, 1).await?;
     assert_eq!(found[0].status, OperationStatus::PartiallySucceeded);
+    assert_eq!(
+        outcome(&found[0]),
+        warned("knowledge.analysis.document_too_large")
+    );
+    assert_eq!(
+        run_end(&harness).await?,
+        ("failed".to_owned(), Some("document_too_large".to_owned()))
+    );
+    assert_eq!(provider.call_count()?, 0);
+    worker.stop().await?;
+
+    let worker = harness.spawn(Arc::clone(&provider));
+    publish_document(&harness, EVENT_B, Some(SECOND)).await?;
+    let found = reported(&harness, 2).await?;
+    assert_eq!(found[1].status, OperationStatus::Succeeded);
+    assert_eq!(run_end(&harness).await?.1, None);
+    worker.stop().await?;
+    harness.database.cleanup().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_document_without_content_ends_its_run() -> TestResult {
+    let _serial = BROKER.lock().await;
+    let harness = Harness::start().await?;
+    let provider = scripted([]);
+    let worker = harness.spawn(Arc::clone(&provider));
+    let mut payload = extracted_document()?;
+    payload["document"]["blocks"] = serde_json::json!([]);
+    payload["operation_id"] = serde_json::json!(FIRST);
+    let bytes = envelope(
+        EVENT_A,
+        "content.document.extracted.v1",
+        "ratatoskr-extractor",
+        Some(OWNER),
+        &payload,
+    );
+    harness
+        .publish("evt.content.document.extracted.v1", EVENT_A, bytes)
+        .await?;
+    let found = reported(&harness, 1).await?;
+    assert_eq!(
+        outcome(&found[0]),
+        warned("knowledge.analysis.document_empty")
+    );
+    assert_eq!(
+        run_end(&harness).await?,
+        ("failed".to_owned(), Some("document_empty".to_owned()))
+    );
     assert_eq!(provider.call_count()?, 0);
     worker.stop().await?;
     harness.database.cleanup().await?;
@@ -254,10 +344,7 @@ async fn a_long_wait_ends_the_capture_and_the_analysis_still_comes() -> TestResu
     harness.settled(IngestFamily::Documents, 3).await?;
     let found = reported(&harness, 1).await?;
     assert_eq!(found[0].status, OperationStatus::PartiallySucceeded);
-    assert_eq!(
-        outcome(&found[0]),
-        (Vec::new(), vec!["knowledge.analysis.deferred".to_owned()])
-    );
+    assert_eq!(outcome(&found[0]), warned("knowledge.analysis.deferred"));
     worker.stop().await?;
     harness.database.cleanup().await?;
     Ok(())

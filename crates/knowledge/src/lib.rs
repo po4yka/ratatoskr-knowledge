@@ -79,7 +79,9 @@ pub use article::{
 };
 pub use blob_store::{BlobError, BlobStore};
 pub use budget::{BudgetError, BudgetLedger, BudgetLimits, BudgetWindow, TokenPrices};
-pub use capture_operation::{CaptureEnd, CaptureOperation, CaptureOperations, ReportCause};
+pub use capture_operation::{
+    AnalysisFailure, CaptureEnd, CaptureOperation, CaptureOperations, ReportCause,
+};
 pub use channel_digest_recap::{
     DigestManifestAttemptError, DigestManifestAttemptOutcome, DigestManifestError,
     DigestManifestRequest, DigestSourceClient, DigestSourceClientError, DigestSourceClientSettings,

@@ -64,10 +64,7 @@ fn a_document_of_which_no_block_fits_has_no_context() -> Result<(), Box<dyn std:
         Err(ContextError::NoBlockFits)
     );
     document.blocks.clear();
-    assert_eq!(
-        prepare_context(&document, 200),
-        Err(ContextError::NoBlockFits)
-    );
+    assert_eq!(prepare_context(&document, 200), Err(ContextError::Empty));
     Ok(())
 }
 

@@ -12,7 +12,7 @@ only `knowledge.*` objects:
   equal digest reuses the first row; Knowledge's own snapshots keep the identity key, which
   includes the archive id;
 - `analysis_runs` stores the complete source, contract, prompt, context-builder, and model-policy
-  identity plus its monotonic state;
+  identity plus its monotonic state, and the `failure_code` of a document that was refused before a call;
 - `analysis_attempts` stores the ordered calls of a run, at most two per delivery and ten spent per run
   (a call that failed transiently or that an operator must fix is not spent), with a closed reason and
   outcome vocabulary, safe request metadata, token counts, validation code, adapter identity, concrete

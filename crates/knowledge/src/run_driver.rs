@@ -617,19 +617,27 @@ impl<P: LlmProvider> RunDriver<'_, P> {
     }
 
     /// Reopens a failed run whose last call failed transiently, or reports why it cannot be.
+    ///
+    /// A failed run without a call is one whose document was refused. The caller could build its
+    /// request now, so the reason of the refusal is gone.
     async fn reopen(&self, run_id: Uuid, snapshot: &Snapshot) -> Result<(), DriveFailure> {
         let outcome = snapshot
             .newest
             .as_ref()
             .map(|newest| newest.outcome.as_str());
+        let recoverable = match outcome {
+            None => true,
+            Some("transient_failure") => snapshot.spent < i64::from(MAX_RUN_ATTEMPTS),
+            Some(_) => false,
+        };
+        if recoverable {
+            return if self.database.reopen_failed_run(run_id).await? {
+                Ok(())
+            } else {
+                Err(DriveFailure::Conflict)
+            };
+        }
         match outcome {
-            Some("transient_failure") if snapshot.spent < i64::from(MAX_RUN_ATTEMPTS) => {
-                if self.database.reopen_failed_run(run_id).await? {
-                    Ok(())
-                } else {
-                    Err(DriveFailure::Conflict)
-                }
-            }
             Some("permanent_failure") => Err(ProviderError::Permanent.into()),
             Some("invalid" | "response_received" | "accepted") => Err(DriveFailure::Invalid),
             _ => Err(PersistenceError::AttemptBudgetExhausted.into()),
