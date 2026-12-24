@@ -136,7 +136,8 @@ impl From<DriveFailure> for FamilyPipelineError {
             DriveFailure::Provider(error) => Self::Provider(error),
             DriveFailure::Invalid => Self::Invalid,
             DriveFailure::Timeout => Self::Timeout,
-            DriveFailure::Conflict => Self::Conflict,
+            // A family drive works for no operation, so it never sees a cancel.
+            DriveFailure::Conflict | DriveFailure::Cancelled => Self::Conflict,
         }
     }
 }
@@ -680,6 +681,7 @@ impl<'a, P: LlmProvider> FamilyPipeline<'a, P> {
             blobs: self.blobs,
             provider_timeout: self.provider_timeout,
             model_policy: "family_default_v1",
+            operation: None,
         };
         let fields = &fields;
         let document = &serde_json::to_value(document)?;

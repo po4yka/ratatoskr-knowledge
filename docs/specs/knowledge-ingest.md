@@ -16,6 +16,10 @@ The stream is `ratatoskr_events`. Edge creates the durables; Knowledge verifies 
 | `ratatoskr_knowledge_notes_files` | `evt.notes.file.changed.v1` | `ratatoskr-notes` |
 | `ratatoskr_knowledge_notes_vaults` | `evt.notes.vault.>` | `ratatoskr-notes` |
 
+The stream `ratatoskr_commands` holds one more durable, `ratatoskr_knowledge_operation_cancels`, with the subject
+`cmd.platform.operation.cancel_requested.v1`, the producer `ratatoskr-platform` and an ack wait of 30 seconds. It
+is read whenever the ingest is enabled, so the ingest is not ready without it.
+
 - Every NATS connection uses the inbox prefix `_INBOX_knowledge`. The Knowledge stanza of the broker ACL
   allows a subscription to that prefix and to nothing else, so a client on the default `_INBOX` gets no reply.
 
@@ -32,6 +36,35 @@ Tests: `services/knowledge/tests/ingest_bus/authorized.rs`.
   entry. When it has another `document_id`, the search entry keeps the first one.
 - Two tenants with the same digest keep their own rows. A snapshot that Knowledge owns keeps its full
   identity, so two archives can hold the same digest.
+
+## The operation of a capture
+
+- `operation_id` in `content.document.extracted.v1` hands the operation of a capture over. Knowledge then ends it
+  with one `platform.operation.reported.v1`. An event without the field is reported nowhere, and Knowledge never
+  takes an operation from the correlation or the causation.
+
+| What happened | Status | Result or warning |
+|---|---|---|
+| The analysis is accepted, also when it existed before | `succeeded` | `knowledge.analysis`, `analysis:<uuid>` |
+| The analysis failed for good | `partially_succeeded` | warning `knowledge.analysis.failed` |
+| The analysis waits for a spend budget or an operator | `partially_succeeded` | warning `knowledge.analysis.deferred` |
+| The operation was cancelled | `cancelled` | none |
+
+- The id in `analysis:<uuid>` is the one that search returns and the [analysis read](analysis-read.md) takes.
+- A deferred analysis still comes: the delivery is redelivered as before, and its end is not reported again.
+- Any other failure that a later delivery can fix leaves the operation running.
+- A cancel is recorded in `knowledge.capture_operations`. The delivery of the cancelled operation makes no further
+  provider call. A call in flight is not aborted: its answer is stored, not used, and the operation ends after it.
+- When no call runs, the cancel is confirmed at once and not at the next delivery.
+- A cancel stops its own operation and not the run. Another capture of the same document continues the run, and
+  uses a stored answer without a second call.
+- A cancel that arrives before the document is recorded and not reported. When the document arrives, it is
+  registered, no call is made, and `cancelled` is reported.
+- A cancel of an operation that Knowledge does not know is recorded and not answered, because another service may
+  run it. A cancel after the report, or for another owner, changes nothing.
+- The report and the row that says it was made commit together, so a redelivery reports nothing twice.
+
+Tests: `services/knowledge/tests/ingest_bus/capture_operation.rs`.
 
 ## Order of revisions
 
@@ -107,7 +140,8 @@ Tests: `services/knowledge/tests/ingest_bus/resume.rs`, `crates/knowledge/tests/
 
 ## Outgoing facts
 
-- Each completion or failure fact, the two channel recap facts and the deletion acknowledgement are rows of
+- Each completion or failure fact, the two channel recap facts, the deletion acknowledgement and the report of an
+  operation are rows of
   `knowledge.outbox`, written in the transaction of the state change as a complete event envelope.
 - The message id is derived from a natural key of the fact, such as the run or the acknowledged event. A second
   settle therefore adds no row, and a repeated publication carries the same id and is dropped by the broker.

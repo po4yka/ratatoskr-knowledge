@@ -22,6 +22,9 @@
 //!
 //! Each drive makes at most two provider calls: the first, and one retry after a transient
 //! failure or one repair after invalid output.
+//!
+//! A drive that works for the operation of a capture looks for a cancel before each call and before
+//! it uses an answer. It then stops and leaves the run where it is, for another capture.
 
 use std::future::Future;
 use std::time::{Duration, Instant};
@@ -29,6 +32,7 @@ use std::time::{Duration, Instant};
 use ratatoskr_identifiers::BlobRef;
 use uuid::Uuid;
 
+use crate::capture_operation::{CaptureOperation, CaptureOperations};
 use crate::nul_text::holds_nul;
 use crate::run_lock::RunLock;
 use crate::runs::{AttemptUpdate, MAX_RUN_ATTEMPTS};
@@ -66,6 +70,9 @@ pub(crate) enum DriveFailure {
     /// Another executor holds the run or advanced it; a later delivery may succeed.
     #[error("the analysis run is held by another executor")]
     Conflict,
+    /// The user cancelled the operation that this drive works for. The run keeps its state.
+    #[error("the operation was cancelled")]
+    Cancelled,
 }
 
 /// A validator's refusal of one provider response.
@@ -86,6 +93,8 @@ pub(crate) struct RunDriver<'a, P> {
     pub(crate) provider_timeout: Duration,
     /// Model policy recorded on every attempt of this pipeline.
     pub(crate) model_policy: &'static str,
+    /// The operation whose cancel stops this drive, when a capture handed one over.
+    pub(crate) operation: Option<&'a CaptureOperation>,
 }
 
 /// What the durable state of a run says.
@@ -275,6 +284,7 @@ impl<P: LlmProvider> RunDriver<'_, P> {
         S: Fn(serde_json::Value, BlobRef) -> F,
         F: Future<Output = Result<(), DriveFailure>>,
     {
+        self.stop_if_cancelled().await?;
         let ordinal = self.start_attempt(run_id, reason).await?;
         let started = Instant::now();
         let generated = tokio::time::timeout(
@@ -295,6 +305,19 @@ impl<P: LlmProvider> RunDriver<'_, P> {
         };
         self.accept_response(call, &response, validate, persist)
             .await
+    }
+
+    async fn stop_if_cancelled(&self) -> Result<(), DriveFailure> {
+        match self.operation {
+            Some(operation)
+                if CaptureOperations::new(self.database)
+                    .is_cancelled(operation)
+                    .await? =>
+            {
+                Err(DriveFailure::Cancelled)
+            }
+            _ => Ok(()),
+        }
     }
 
     async fn start_attempt(
@@ -409,6 +432,8 @@ impl<P: LlmProvider> RunDriver<'_, P> {
             RunState::ResponseReceived,
         )
         .await?;
+        // The answer is stored and paid for, so another capture of the document can still use it.
+        self.stop_if_cancelled().await?;
         let rejected = match validate(&response.bytes) {
             Ok(value) => {
                 self.record_response(call, &raw, response, AttemptOutcome::Accepted, None)

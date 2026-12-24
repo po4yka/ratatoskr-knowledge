@@ -1,0 +1,273 @@
+//! The operation of a capture, which lasts until the analysis of its document ends.
+//!
+//! The extractor hands an operation over with `operation_id` in `content.document.extracted.v1`.
+//! From then on Knowledge ends it: one row for each operation holds the run it waits for, a cancel
+//! that was asked for and the one status that was reported. The row and the report commit together.
+//!
+//! A cancel stops the delivery of its own operation and not the run. Another capture of the same
+//! document has its own delivery, which drives the run on.
+
+use ratatoskr_event_envelope::{CommandEnvelope, EventEnvelope};
+use ratatoskr_identifiers::{EntityRef, OperationId, TenantRef};
+use ratatoskr_operation_contracts::OperationReported;
+use uuid::Uuid;
+
+use crate::run_lock::RunLock;
+use crate::{Database, EventOutbox, EventOutboxError, OutboxFact, OutboxSubject, PersistenceError};
+
+/// One operation that a capture handed to Knowledge, or that a user asked to cancel.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CaptureOperation {
+    /// The operation that Platform issued.
+    pub operation_id: OperationId,
+    /// The owner of the operation.
+    pub tenant: TenantRef,
+}
+
+/// The message that a report answers.
+#[derive(Debug, Clone)]
+pub struct ReportCause {
+    correlation_id: EntityRef,
+    causation_id: EntityRef,
+}
+
+impl ReportCause {
+    /// The document event that is being processed.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`EventOutboxError::InvalidFact`] if the reference cannot be formed.
+    pub fn of_event(envelope: &EventEnvelope) -> Result<Self, EventOutboxError> {
+        Self::new(
+            &envelope.correlation_id,
+            &format!("event:{}", envelope.event_id.0),
+        )
+    }
+
+    /// The cancel command that is being processed.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`EventOutboxError::InvalidFact`] if the reference cannot be formed.
+    pub fn of_command(envelope: &CommandEnvelope) -> Result<Self, EventOutboxError> {
+        Self::new(
+            &envelope.correlation_id,
+            &format!("command:{}", envelope.command_id.0),
+        )
+    }
+
+    fn new(correlation_id: &EntityRef, causation: &str) -> Result<Self, EventOutboxError> {
+        Ok(Self {
+            correlation_id: correlation_id.clone(),
+            causation_id: EntityRef::parse(causation).map_err(|_| EventOutboxError::InvalidFact)?,
+        })
+    }
+}
+
+/// How the analysis of a capture ended for its operation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CaptureEnd {
+    /// The document has an accepted analysis.
+    Analysed,
+    /// The analysis failed for good; the document stays.
+    Failed,
+    /// The analysis waits for a budget or an operator, which has no near end. It still comes.
+    Deferred,
+    /// The user cancelled the operation.
+    Cancelled,
+}
+
+impl CaptureEnd {
+    const fn status(self) -> &'static str {
+        match self {
+            Self::Analysed => "succeeded",
+            Self::Failed | Self::Deferred => "partially_succeeded",
+            Self::Cancelled => "cancelled",
+        }
+    }
+
+    fn warnings(self) -> serde_json::Value {
+        match self {
+            Self::Analysed | Self::Cancelled => serde_json::json!([]),
+            Self::Failed => serde_json::json!([{
+                "code": "knowledge.analysis.failed",
+                "message": "The document is stored, but it could not be analysed."
+            }]),
+            Self::Deferred => serde_json::json!([{
+                "code": "knowledge.analysis.deferred",
+                "message": "The document is stored. Its analysis is deferred and comes later."
+            }]),
+        }
+    }
+}
+
+/// The operations that wait for an analysis, over Knowledge's owned storage.
+#[derive(Debug)]
+pub struct CaptureOperations<'a> {
+    database: &'a Database,
+}
+
+impl<'a> CaptureOperations<'a> {
+    /// Creates the store over the process-owned database.
+    #[must_use]
+    pub const fn new(database: &'a Database) -> Self {
+        Self { database }
+    }
+
+    /// Records that `operation` waits for `run_id`. Returns whether it was already cancelled.
+    ///
+    /// # Errors
+    ///
+    /// A persistence error when the row cannot be written.
+    pub(crate) async fn wait_for(
+        &self,
+        operation: &CaptureOperation,
+        run_id: Uuid,
+    ) -> Result<bool, PersistenceError> {
+        sqlx::query_scalar(
+            "insert into knowledge.capture_operations (tenant_ref, operation_id, run_id)
+             values ($1, $2, $3)
+             on conflict (tenant_ref, operation_id) do update set run_id = excluded.run_id
+             returning cancel_requested_at is not null",
+        )
+        .bind(operation.tenant.to_string())
+        .bind(operation.operation_id.0)
+        .bind(run_id)
+        .fetch_one(self.database.pool())
+        .await
+        .map_err(PersistenceError::Query)
+    }
+
+    /// Whether a cancel of `operation` was recorded.
+    ///
+    /// # Errors
+    ///
+    /// A persistence error when the row cannot be read.
+    pub(crate) async fn is_cancelled(
+        &self,
+        operation: &CaptureOperation,
+    ) -> Result<bool, PersistenceError> {
+        sqlx::query_scalar(
+            "select exists (select 1 from knowledge.capture_operations
+             where tenant_ref = $1 and operation_id = $2 and cancel_requested_at is not null)",
+        )
+        .bind(operation.tenant.to_string())
+        .bind(operation.operation_id.0)
+        .fetch_one(self.database.pool())
+        .await
+        .map_err(PersistenceError::Query)
+    }
+
+    /// Records a cancel, and reports it when no call is running for the operation.
+    ///
+    /// An operation whose document did not arrive yet is recorded and not reported: it may belong
+    /// to another service. A cancel after the report changes nothing. While a call runs, the
+    /// delivery that made it reports the end.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`EventOutboxError`] when the cancel or the report cannot be written.
+    pub async fn cancel(
+        &self,
+        operation: &CaptureOperation,
+        cause: &ReportCause,
+    ) -> Result<(), EventOutboxError> {
+        let recorded: Option<(Option<Uuid>,)> = sqlx::query_as(
+            "insert into knowledge.capture_operations as o
+                 (tenant_ref, operation_id, cancel_requested_at)
+             values ($1, $2, now())
+             on conflict (tenant_ref, operation_id) do update
+                 set cancel_requested_at = coalesce(o.cancel_requested_at, now())
+                 where o.reported_status is null
+             returning run_id",
+        )
+        .bind(operation.tenant.to_string())
+        .bind(operation.operation_id.0)
+        .fetch_optional(self.database.pool())
+        .await
+        .map_err(PersistenceError::Query)?;
+        let Some((Some(run_id),)) = recorded else {
+            return Ok(());
+        };
+        // The executor of a run holds this lock, and looks for a cancel after it lets go.
+        let Some(lock) = RunLock::acquire(self.database, run_id).await? else {
+            return Ok(());
+        };
+        let reported = self.report(operation, CaptureEnd::Cancelled, cause).await;
+        lock.release().await;
+        reported
+    }
+
+    /// Ends `operation` with one report. A second report of the same operation is dropped.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`EventOutboxError`] when the report cannot be written.
+    pub async fn report(
+        &self,
+        operation: &CaptureOperation,
+        end: CaptureEnd,
+        cause: &ReportCause,
+    ) -> Result<(), EventOutboxError> {
+        let tenant = operation.tenant.to_string();
+        let operation_id = operation.operation_id.0;
+        let outbox = EventOutbox::new(self.database);
+        let mut transaction = outbox.begin().await?;
+        let first = sqlx::query(
+            "insert into knowledge.capture_operations as o
+                 (tenant_ref, operation_id, reported_status)
+             values ($1, $2, $3)
+             on conflict (tenant_ref, operation_id) do update
+                 set reported_status = excluded.reported_status
+                 where o.reported_status is null",
+        )
+        .bind(&tenant)
+        .bind(operation_id)
+        .bind(end.status())
+        .execute(&mut *transaction)
+        .await
+        .map_err(PersistenceError::Query)?;
+        if first.rows_affected() == 0 {
+            return Ok(());
+        }
+        let mut results = Vec::new();
+        if end == CaptureEnd::Analysed {
+            let output: Uuid = sqlx::query_scalar(
+                "select a.output_id from knowledge.capture_operations o
+                 join knowledge.analysis_outputs a on a.run_id = o.run_id and a.accepted
+                 where o.tenant_ref = $1 and o.operation_id = $2",
+            )
+            .bind(&tenant)
+            .bind(operation_id)
+            .fetch_one(&mut *transaction)
+            .await
+            .map_err(PersistenceError::Query)?;
+            results.push(serde_json::json!({
+                "result_kind": "knowledge.analysis",
+                "target": format!("analysis:{output}"),
+            }));
+        }
+        let report: OperationReported = serde_json::from_value(serde_json::json!({
+            "operation_id": operation.operation_id,
+            "status": end.status(),
+            "results": results,
+            "warnings": end.warnings(),
+        }))
+        .map_err(|_| EventOutboxError::InvalidFact)?;
+        report
+            .validate()
+            .map_err(|_| EventOutboxError::InvalidFact)?;
+        let fact = OutboxFact {
+            subject: OutboxSubject::OperationReported,
+            tenant: operation.tenant,
+            aggregate_id: EntityRef::parse(&format!("operation:{operation_id}"))
+                .map_err(|_| EventOutboxError::InvalidFact)?,
+            correlation_id: cause.correlation_id.clone(),
+            causation_id: Some(cause.causation_id.clone()),
+            payload: serde_json::to_value(&report).map_err(|_| EventOutboxError::InvalidFact)?,
+            dedupe_key: format!("operation:{tenant}:{operation_id}"),
+        };
+        EventOutbox::enqueue_in(&mut transaction, &fact).await?;
+        outbox.commit(transaction).await
+    }
+}

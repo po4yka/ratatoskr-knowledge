@@ -155,6 +155,7 @@ create table if not exists knowledge.deletion_records (
     channel_recap_rows_deleted integer not null default 0,
     notes_files_deleted integer not null default 0,
     notes_disconnections_deleted integer not null default 0,
+    capture_operations_deleted integer not null default 0,
     blob_digests_removed integer not null,
     completed_at timestamptz not null default now(),
     constraint deletion_records_scope_check check (scope in ('tenant', 'source', 'archive'))
@@ -785,9 +786,28 @@ create table if not exists knowledge.outbox (
         'evt.knowledge.repository_analysis.failed.v1',
         'evt.knowledge.deletion.acknowledged.v1',
         'evt.knowledge.channel_digest_recap.completed.v1',
-        'evt.knowledge.channel_digest_recap.failed.v1'
+        'evt.knowledge.channel_digest_recap.failed.v1',
+        'evt.platform.operation.reported.v1'
     ))
 );
+
+-- One row for each operation that a capture handed over or that a user cancelled. The run is absent
+-- until the document arrives, and again after the source of the run was deleted. A report ends the
+-- operation, and its row stays so that a redelivery reports nothing twice.
+create table if not exists knowledge.capture_operations (
+    tenant_ref          text        not null,
+    operation_id        uuid        not null,
+    run_id              uuid        references knowledge.analysis_runs(run_id) on delete set null,
+    cancel_requested_at timestamptz,
+    reported_status     text,
+    created_at          timestamptz not null default now(),
+    primary key (tenant_ref, operation_id),
+    constraint capture_operations_reported_status_check
+        check (reported_status in ('succeeded', 'partially_succeeded', 'cancelled'))
+);
+
+create index if not exists capture_operations_run_idx
+    on knowledge.capture_operations (run_id) where run_id is not null;
 
 create index if not exists outbox_unpublished_idx on knowledge.outbox (position)
     where published_at is null and undeliverable_at is null;

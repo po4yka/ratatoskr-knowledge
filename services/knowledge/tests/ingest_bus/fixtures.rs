@@ -170,9 +170,25 @@ pub(crate) fn extracted_document() -> Result<serde_json::Value, Box<dyn std::err
             media_type: MediaType::parse("application/json")?,
             length_bytes: 256,
         },
+        operation_id: None,
         extensions: Extensions::new(),
     };
     Ok(serde_json::to_value(payload)?)
+}
+
+/// The cancel command of `operation` as Platform sends it.
+pub(crate) fn cancel_command(operation: &str, tenant: &str) -> Result<Vec<u8>, serde_json::Error> {
+    serde_json::to_vec(&serde_json::json!({
+        "command_id": uuid::Uuid::now_v7(),
+        "command_type": "platform.operation.cancel_requested.v1",
+        "issued_at": "2026-08-27T06:00:00Z",
+        "producer": "ratatoskr-platform",
+        "aggregate_id": format!("operation:{operation}"),
+        "correlation_id": format!("operation:{operation}"),
+        "tenant_id": tenant,
+        "schema_version": 1,
+        "payload": {"operation_id": operation},
+    }))
 }
 
 /// A repository-analysis request for `owner`.

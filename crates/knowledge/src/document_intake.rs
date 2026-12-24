@@ -3,13 +3,14 @@
 
 use ratatoskr_document_contracts::{ContentDocumentExtracted, Document};
 use ratatoskr_event_envelope::{EventEnvelope, EventPayload as _};
-use ratatoskr_identifiers::DocumentId;
+use ratatoskr_identifiers::{DocumentId, TenantRef};
 
 use crate::nul_text::clean_strings;
 use crate::{
-    AnalysisIdentity, ArticlePipeline, ArticleValidationError, BlobStore, ContextError, Database,
-    LlmProvider, PersistenceError, PipelineError, SourceReference, build_generation_request,
-    prepare_context,
+    AnalysisIdentity, ArticlePipeline, ArticleValidationError, BlobStore, CaptureEnd,
+    CaptureOperation, CaptureOperations, ContextError, Database, EventOutboxError, LlmProvider,
+    PersistenceError, PipelineError, ProviderError, ReportCause, SourceReference,
+    build_generation_request, prepare_context,
 };
 
 const PRODUCER: &str = "ratatoskr-extractor";
@@ -21,6 +22,9 @@ pub enum DocumentIntakeOutcome {
     Analysed,
     /// The same document revision already had an analysis; no provider call was made.
     AlreadyAnalysed,
+    /// The operation of the capture was cancelled: the document is registered and no further
+    /// provider call was made for it.
+    Cancelled,
 }
 
 /// Why an extracted-document event was refused or could not be completed.
@@ -51,6 +55,9 @@ pub enum DocumentIntakeError {
     /// The article analysis failed.
     #[error(transparent)]
     Analysis(#[from] PipelineError),
+    /// The end of the operation could not be queued.
+    #[error(transparent)]
+    Report(#[from] EventOutboxError),
 }
 
 impl DocumentIntakeError {
@@ -70,6 +77,7 @@ impl DocumentIntakeError {
             | Self::Request(_) => true,
             Self::Persistence(error) => error.is_permanent(),
             Self::Analysis(error) => error.is_permanent(),
+            Self::Report(error) => error.is_permanent(),
         }
     }
 
@@ -78,6 +86,16 @@ impl DocumentIntakeError {
     #[must_use]
     pub const fn needs_operator(&self) -> bool {
         matches!(self, Self::Analysis(error) if error.needs_operator())
+    }
+
+    /// Whether the analysis waits for something without a near end: an operator or the next window
+    /// of a spent budget.
+    const fn is_deferred(&self) -> bool {
+        self.needs_operator()
+            || matches!(
+                self,
+                Self::Analysis(PipelineError::Provider(ProviderError::BudgetExhausted))
+            )
     }
 }
 
@@ -110,6 +128,10 @@ impl<'a> DocumentIntake<'a> {
     /// IR blob as its provenance, the run identity is fixed by the document revision, and a
     /// redelivery of a document that already has its analysis makes no provider call.
     ///
+    /// When the capture handed its operation over, the call that ends the analysis also ends the
+    /// operation. A failure that a later delivery may repair leaves the operation running, except
+    /// for a wait without a near end, which ends it with a warning.
+    ///
     /// # Errors
     ///
     /// Returns [`DocumentIntakeError`] when the envelope is refused or the analysis fails.
@@ -134,6 +156,55 @@ impl<'a> DocumentIntake<'a> {
         payload
             .validate()
             .map_err(|_| DocumentIntakeError::InvalidPayload)?;
+        let Some(operation_id) = payload.operation_id else {
+            return self.analyse(tenant, &payload, None, provider, blobs).await;
+        };
+        let operation = CaptureOperation {
+            operation_id,
+            tenant,
+        };
+        let outcome = self
+            .analyse(tenant, &payload, Some(&operation), provider, blobs)
+            .await;
+        self.end_operation(&operation, envelope, outcome).await
+    }
+
+    /// Reports the end of `operation` when `outcome` is one.
+    async fn end_operation(
+        &self,
+        operation: &CaptureOperation,
+        envelope: &EventEnvelope,
+        outcome: Result<DocumentIntakeOutcome, DocumentIntakeError>,
+    ) -> Result<DocumentIntakeOutcome, DocumentIntakeError> {
+        let operations = CaptureOperations::new(self.database);
+        let cause = ReportCause::of_event(envelope)?;
+        let end = match &outcome {
+            Ok(DocumentIntakeOutcome::Cancelled) => CaptureEnd::Cancelled,
+            Ok(_) => CaptureEnd::Analysed,
+            // The run is free now, so a cancel that came during the last call is confirmed here
+            // and not at the next delivery.
+            Err(_) if operations.is_cancelled(operation).await? => {
+                operations
+                    .report(operation, CaptureEnd::Cancelled, &cause)
+                    .await?;
+                return Ok(DocumentIntakeOutcome::Cancelled);
+            }
+            Err(error) if error.is_deferred() => CaptureEnd::Deferred,
+            Err(error) if error.is_permanent() => CaptureEnd::Failed,
+            Err(_) => return outcome,
+        };
+        operations.report(operation, end, &cause).await?;
+        outcome
+    }
+
+    async fn analyse<P: LlmProvider>(
+        &self,
+        tenant: TenantRef,
+        payload: &ContentDocumentExtracted,
+        operation: Option<&CaptureOperation>,
+        provider: &P,
+        blobs: &BlobStore,
+    ) -> Result<DocumentIntakeOutcome, DocumentIntakeError> {
         let source = self
             .database
             .register_source(&SourceReference {
@@ -155,6 +226,13 @@ impl<'a> DocumentIntake<'a> {
                 model_policy: "family_default_v1".to_owned(),
             })
             .await?;
+        if let Some(operation) = operation
+            && CaptureOperations::new(self.database)
+                .wait_for(operation, run.id)
+                .await?
+        {
+            return Ok(DocumentIntakeOutcome::Cancelled);
+        }
         let state: String =
             sqlx::query_scalar("select state from knowledge.analysis_runs where run_id = $1")
                 .bind(run.id)
@@ -179,10 +257,15 @@ impl<'a> DocumentIntake<'a> {
             DocumentId::parse(&stored_document_id).map_err(|_| PersistenceError::InvalidSource)?;
         let context = prepare_context(&document, self.context_characters)?;
         let request = build_generation_request(&context)?;
-        ArticlePipeline::new(self.database, provider, blobs, self.provider_timeout)
+        match ArticlePipeline::new(self.database, provider, blobs, self.provider_timeout)
+            .for_operation(operation)
             .execute(run.id, request, &context, &document)
-            .await?;
-        Ok(DocumentIntakeOutcome::Analysed)
+            .await
+        {
+            Ok(_) => Ok(DocumentIntakeOutcome::Analysed),
+            Err(PipelineError::Cancelled) => Ok(DocumentIntakeOutcome::Cancelled),
+            Err(error) => Err(error.into()),
+        }
     }
 }
 

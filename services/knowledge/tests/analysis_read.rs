@@ -134,7 +134,7 @@ fn article(blocks: &[DocumentBlock], revision: char) -> TestResult<EventEnvelope
         "tenant_id": OWNER,
         "schema_version": 1,
         "payload": ContentDocumentExtracted {
-            document, document_blob, extensions: Extensions::new(),
+            document, document_blob, operation_id: None, extensions: Extensions::new(),
         }
     }))?)
 }

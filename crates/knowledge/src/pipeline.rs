@@ -10,8 +10,9 @@ use crate::search::{
     record_search_projection_input,
 };
 use crate::{
-    ArticleAnalysis, ArticleValidationError, BlobError, BlobStore, Database, GenerationRequest,
-    LlmProvider, PersistenceError, PreparedContext, ProviderError, ValidationClass,
+    ArticleAnalysis, ArticleValidationError, BlobError, BlobStore, CaptureOperation, Database,
+    GenerationRequest, LlmProvider, PersistenceError, PreparedContext, ProviderError,
+    ValidationClass,
 };
 
 /// First-slice article pipeline failure with no source or response content.
@@ -36,6 +37,9 @@ pub enum PipelineError {
     /// Another executor holds the run or advanced it; a later delivery may succeed.
     #[error("the analysis run is held by another executor")]
     Conflict,
+    /// The user cancelled the operation that the analysis worked for.
+    #[error("the operation was cancelled")]
+    Cancelled,
 }
 
 impl PipelineError {
@@ -51,7 +55,7 @@ impl PipelineError {
             Self::Provider(error) => error.is_permanent(),
             Self::Blob(error) => error.is_permanent(),
             Self::Invalid => true,
-            Self::Timeout | Self::Conflict => false,
+            Self::Timeout | Self::Conflict | Self::Cancelled => false,
         }
     }
 
@@ -72,6 +76,7 @@ impl From<DriveFailure> for PipelineError {
             DriveFailure::Invalid => Self::Invalid,
             DriveFailure::Timeout => Self::Timeout,
             DriveFailure::Conflict => Self::Conflict,
+            DriveFailure::Cancelled => Self::Cancelled,
         }
     }
 }
@@ -83,6 +88,7 @@ pub struct ArticlePipeline<'a, P> {
     provider: &'a P,
     blobs: &'a BlobStore,
     provider_timeout: std::time::Duration,
+    operation: Option<&'a CaptureOperation>,
 }
 
 impl<'a, P: LlmProvider> ArticlePipeline<'a, P> {
@@ -99,7 +105,15 @@ impl<'a, P: LlmProvider> ArticlePipeline<'a, P> {
             provider,
             blobs,
             provider_timeout,
+            operation: None,
         }
+    }
+
+    /// Stops before the next provider call once `operation` is cancelled.
+    #[must_use]
+    pub const fn for_operation(mut self, operation: Option<&'a CaptureOperation>) -> Self {
+        self.operation = operation;
+        self
     }
 
     /// Executes one article analysis identity, resuming the run from its durable state.
@@ -123,6 +137,7 @@ impl<'a, P: LlmProvider> ArticlePipeline<'a, P> {
             blobs: self.blobs,
             provider_timeout: self.provider_timeout,
             model_policy: "fake_default_v1",
+            operation: self.operation,
         };
         let value = driver
             .drive(
