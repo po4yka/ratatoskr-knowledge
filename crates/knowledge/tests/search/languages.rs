@@ -6,6 +6,7 @@ use ratatoskr_knowledge::{
     EmbeddingResponse, HybridRetriever, RankingPath, SearchPage, SearchQuery, search_page,
 };
 
+use crate::fixture_vector;
 use crate::search_support::{fixed_provider, project_row};
 
 /// The page of the text path and of the hybrid path; without vectors both are the same matches.
@@ -15,10 +16,8 @@ async fn both_paths(
     text: &str,
 ) -> Result<[SearchPage; 2], Box<dyn std::error::Error>> {
     let query = SearchQuery::new(tenant, text, 10, 0)?;
-    let mut vector = vec![0.0; 1536];
-    vector[0] = 1.0;
     let retriever = HybridRetriever::new(fixed_provider(Ok(EmbeddingResponse {
-        vectors: vec![vector],
+        vectors: vec![fixture_vector(&[(0, 1.0)]).to_vec()],
         input_tokens: 1,
     })));
     let (hybrid, path) = retriever.page(database.database.pool(), &query).await?;
