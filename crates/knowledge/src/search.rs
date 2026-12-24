@@ -624,6 +624,9 @@ where
 }
 
 /// Cover-density ranking over the weighted projection columns.
+///
+/// The text search configuration must be the one of `search_documents.search_vector`: `russian`,
+/// which stems a word of ASCII letters as English and every other word as Russian.
 async fn rank_matches<'e, E>(executor: E, query: &SearchQuery) -> Result<SearchPage, SearchError>
 where
     E: sqlx::Executor<'e, Database = sqlx::Postgres>,
@@ -636,20 +639,20 @@ where
                 s.document_id,
                 s.title,
                 ts_headline(
-                    'english',
+                    'russian',
                     s.lead || ' ' || s.body,
-                    websearch_to_tsquery('english', $2),
+                    websearch_to_tsquery('russian', $2),
                     'StartSel=<b>, StopSel=</b>, MaxWords=16, MinWords=6, MaxFragments=0'
                 ),
-                ts_rank_cd(s.search_vector, websearch_to_tsquery('english', $2))
+                ts_rank_cd(s.search_vector, websearch_to_tsquery('russian', $2))
          from knowledge.search_documents s
          left join knowledge.analysis_user_states us
            on us.tenant_ref = s.tenant_ref
           and us.output_id = s.latest_output_id
          where s.tenant_ref = $1
            and ($3::text is null or coalesce(us.read_state, 'unread') = $3)
-           and s.search_vector @@ websearch_to_tsquery('english', $2)
-         order by ts_rank_cd(s.search_vector, websearch_to_tsquery('english', $2)) desc,
+           and s.search_vector @@ websearch_to_tsquery('russian', $2)
+         order by ts_rank_cd(s.search_vector, websearch_to_tsquery('russian', $2)) desc,
                   s.updated_at desc,
                   s.search_document_id desc
          limit $4 offset $5",
