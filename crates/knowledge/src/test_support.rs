@@ -77,6 +77,8 @@ pub struct RecordedRequest {
     pub headers: BTreeMap<String, String>,
     /// Received body byte count.
     pub body_bytes: usize,
+    /// Received body.
+    pub body: Vec<u8>,
 }
 
 /// Loopback HTTP/1.1 fake provider transport for offline tests.
@@ -196,6 +198,7 @@ async fn serve(
                     authorization,
                     headers,
                     body_bytes: body.len(),
+                    body,
                 });
             let reply = scripted
                 .lock()

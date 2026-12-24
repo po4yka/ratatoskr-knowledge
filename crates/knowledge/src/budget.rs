@@ -67,16 +67,32 @@ impl TokenPrices {
 }
 
 /// Knowledge-owned durable usage ledger backing the spend ceilings.
+///
+/// Inference and embeddings have separate ceilings, and one provider can serve both, so a ledger
+/// reads and writes the rows of one purpose.
 #[derive(Debug, Clone)]
 pub struct BudgetLedger {
     pool: PgPool,
+    purpose: &'static str,
 }
 
 impl BudgetLedger {
-    /// Creates a ledger over the owned database pool.
+    /// Creates the inference ledger over the owned database pool.
     #[must_use]
     pub const fn new(pool: PgPool) -> Self {
-        Self { pool }
+        Self {
+            pool,
+            purpose: "inference",
+        }
+    }
+
+    /// The embeddings ledger over the same database.
+    #[must_use]
+    pub fn for_embeddings(self) -> Self {
+        Self {
+            purpose: "embeddings",
+            ..self
+        }
     }
 
     /// Records one response's actual usage and estimated cost.
@@ -98,8 +114,8 @@ impl BudgetLedger {
         sqlx::query(
             "insert into knowledge.provider_usage (
                 usage_id, provider, model, input_tokens, output_tokens,
-                estimated_cost_micro_usd
-             ) values ($1, $2, $3, $4, $5, $6)",
+                estimated_cost_micro_usd, purpose
+             ) values ($1, $2, $3, $4, $5, $6, $7)",
         )
         .bind(Uuid::now_v7())
         .bind(provider)
@@ -107,6 +123,7 @@ impl BudgetLedger {
         .bind(input_tokens)
         .bind(output_tokens)
         .bind(cost)
+        .bind(self.purpose)
         .execute(&self.pool)
         .await
         .map_err(BudgetError::Query)?;
@@ -129,9 +146,10 @@ impl BudgetLedger {
                     "select coalesce(sum(input_tokens + output_tokens), 0)::bigint,
                             coalesce(sum(estimated_cost_micro_usd), 0)::bigint
                      from knowledge.provider_usage
-                     where provider = $1 and recorded_at >= date_trunc('day', now())",
+                     where provider = $1 and purpose = $2 and recorded_at >= date_trunc('day', now())",
                 )
                 .bind(provider)
+                .bind(self.purpose)
                 .fetch_one(&self.pool)
                 .await
             }
@@ -140,9 +158,10 @@ impl BudgetLedger {
                     "select coalesce(sum(input_tokens + output_tokens), 0)::bigint,
                             coalesce(sum(estimated_cost_micro_usd), 0)::bigint
                      from knowledge.provider_usage
-                     where provider = $1 and recorded_at >= date_trunc('month', now())",
+                     where provider = $1 and purpose = $2 and recorded_at >= date_trunc('month', now())",
                 )
                 .bind(provider)
+                .bind(self.purpose)
                 .fetch_one(&self.pool)
                 .await
             }

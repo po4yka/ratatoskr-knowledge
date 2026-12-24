@@ -26,6 +26,13 @@ RATATOSKR__BLOBS__NOTES_ROOT=/mnt/nvme/ratatoskr/blobs/ratatoskr-notes
 RATATOSKR__PROVIDER__OPENROUTER__API_KEY=CHANGE-ME
 RATATOSKR__PROVIDER__OPENROUTER__MODEL=openai/gpt-oss-20b
 
+# Embeddings are DORMANT without a key: search is then text only. One provider is active: openai,
+# openrouter or gemini. The model must support 1536 dimensions. After a change of the provider or the
+# model run `ratatoskr-knowledge-service reindex-embeddings` once; text search works meanwhile.
+#RATATOSKR__PROVIDER__EMBEDDINGS__PROVIDER=openrouter
+#RATATOSKR__PROVIDER__EMBEDDINGS__API_KEY=CHANGE-ME
+#RATATOSKR__PROVIDER__EMBEDDINGS__MODEL=openai/text-embedding-3-small
+
 # Ingest is DORMANT unless this is true: with it unset, documents, social facts, AI-archive facts
 # and repository requests are never consumed and nothing is analysed. This example enables it.
 # One seed serves the ingest and the channel recap workers; the broker identity is

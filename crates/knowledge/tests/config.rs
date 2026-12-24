@@ -1,6 +1,6 @@
 //! Configuration boundary tests.
 
-use ratatoskr_knowledge::Config;
+use ratatoskr_knowledge::{Config, EmbeddingsBackend};
 
 #[test]
 fn defaults_are_finite_and_security_cannot_be_disabled() -> Result<(), serde_json::Error> {
@@ -171,6 +171,7 @@ fn embeddings_configuration_parses_strictly() -> Result<(), Box<dyn std::error::
     assert_eq!(defaults.limits.chunk_overlap_characters, 200);
 
     let configured = Config::from_environment([
+        ("RATATOSKR__PROVIDER__EMBEDDINGS__PROVIDER", "openrouter"),
         (
             "RATATOSKR__PROVIDER__EMBEDDINGS__API_KEY",
             "sk-embed-LEAKME",
@@ -222,6 +223,7 @@ fn embeddings_configuration_parses_strictly() -> Result<(), Box<dyn std::error::
         .embeddings
         .as_ref()
         .ok_or("embeddings provider must be configured")?;
+    assert_eq!(embeddings.backend, EmbeddingsBackend::OpenRouter);
     assert_eq!(embeddings.model, "text-embedding-3-small");
     assert_eq!(embeddings.api_key.expose_secret(), "sk-embed-LEAKME");
     assert_eq!(embeddings.base_url, "http://127.0.0.1:8080/v1");
@@ -254,10 +256,13 @@ fn embeddings_configuration_rejects_invalid_settings() {
     let encoded = serde_json::to_string(&Config::default()).unwrap();
     assert!(!encoded.contains("sk-embed-LEAKME"));
 
-    let missing_model = Config::from_environment([(
-        "RATATOSKR__PROVIDER__EMBEDDINGS__API_KEY",
-        "sk-embed-LEAKME",
-    )]);
+    let missing_model = Config::from_environment([
+        ("RATATOSKR__PROVIDER__EMBEDDINGS__PROVIDER", "openai"),
+        (
+            "RATATOSKR__PROVIDER__EMBEDDINGS__API_KEY",
+            "sk-embed-LEAKME",
+        ),
+    ]);
     let missing_diagnostic = missing_model
         .expect_err("model must be required with a credential")
         .to_string();
@@ -275,6 +280,7 @@ fn embeddings_configuration_rejects_invalid_settings() {
     }
 
     let plain_text = Config::from_environment([
+        ("RATATOSKR__PROVIDER__EMBEDDINGS__PROVIDER", "openai"),
         (
             "RATATOSKR__PROVIDER__EMBEDDINGS__API_KEY",
             "sk-embed-LEAKME",
@@ -311,6 +317,65 @@ fn embeddings_configuration_rejects_invalid_settings() {
         .expect_err("dimensions must equal the storage dimensionality")
         .to_string();
     assert!(dimensions_diagnostic.contains("RATATOSKR__PROVIDER__EMBEDDINGS__DIMENSIONS"));
+}
+
+/// Exactly one provider is active, and each has the API root that its documentation names.
+#[test]
+fn the_embeddings_provider_is_chosen_by_name() -> Result<(), Box<dyn std::error::Error>> {
+    let with = |provider: Option<&str>, model: &str| {
+        let mut entries = vec![
+            (
+                "RATATOSKR__PROVIDER__EMBEDDINGS__API_KEY",
+                "sk-embed-LEAKME".to_owned(),
+            ),
+            ("RATATOSKR__PROVIDER__EMBEDDINGS__MODEL", model.to_owned()),
+        ];
+        entries.extend(
+            provider.map(|name| ("RATATOSKR__PROVIDER__EMBEDDINGS__PROVIDER", name.to_owned())),
+        );
+        Config::from_environment(entries)
+    };
+    for (name, model, base_url) in [
+        (
+            "openai",
+            "text-embedding-3-small",
+            "https://api.openai.com/v1",
+        ),
+        (
+            "openrouter",
+            "openai/text-embedding-3-small",
+            "https://openrouter.ai/api/v1",
+        ),
+        (
+            "gemini",
+            "gemini-embedding-2",
+            "https://generativelanguage.googleapis.com/v1beta",
+        ),
+    ] {
+        let embeddings = with(Some(name), model)?
+            .provider
+            .embeddings
+            .ok_or("embeddings provider must be configured")?;
+        assert_eq!(embeddings.backend.as_str(), name);
+        assert_eq!(embeddings.base_url, base_url);
+    }
+
+    for (provider, model, key) in [
+        (None, "text-embedding-3-small", "EMBEDDINGS__PROVIDER"),
+        (Some("cohere"), "embed-v4", "EMBEDDINGS__PROVIDER"),
+        (
+            Some("gemini"),
+            "models/gemini-embedding-2",
+            "EMBEDDINGS__MODEL",
+        ),
+    ] {
+        let diagnostic = with(provider, model)
+            .expect_err("the combination must be refused")
+            .to_string();
+        assert!(diagnostic.contains(key), "{diagnostic}");
+        assert!(!diagnostic.contains("LEAKME"));
+    }
+    Ok(())
 }
 
 /// XR-021 CONTRACTS.md S09: the ingest section is dormant by default and accepted when complete.

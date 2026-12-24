@@ -6,6 +6,9 @@ use serde::Serialize;
 
 use crate::ProviderSecret;
 use crate::config_api::{ApiConfig, apply_api_entry, validate_listeners};
+use crate::config_embeddings::{
+    EmbeddingsProviderConfig, EmbeddingsProviderDraft, apply_embeddings_entry,
+};
 use crate::config_ingest::{IngestConfig, apply_ingest_entry, validate_ingest};
 use crate::config_recap::{apply_channel_recap_entry, validate_channel_recap};
 use crate::result_reader_secret::ResultReaderSecret;
@@ -175,26 +178,9 @@ pub struct ProviderConfig {
     /// `OpenRouter` chat-completions adapter settings.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub openrouter: Option<OpenRouterProviderConfig>,
-    /// OpenAI-compatible embeddings adapter settings.
+    /// Settings of the one active embeddings provider.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub embeddings: Option<EmbeddingsProviderConfig>,
-}
-
-#[derive(Debug, Clone, Serialize)]
-/// One OpenAI-compatible embeddings adapter's environment-derived settings.
-pub struct EmbeddingsProviderConfig {
-    /// Credential that redacts itself everywhere but the authorization header.
-    pub api_key: ProviderSecret,
-    /// Concrete upstream embeddings model id.
-    pub model: String,
-    /// Embeddings root URL; HTTPS or loopback plain text only.
-    pub base_url: String,
-    /// Vector dimensionality; must equal [`EMBEDDING_STORAGE_DIMENSIONS`].
-    pub dimensions: i32,
-    /// Opaque reviewed label recorded with every embedding row.
-    pub prompt_version: String,
-    /// Input-token price in micro-US dollars per million tokens.
-    pub input_micro_usd_per_mtoken: u64,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -486,42 +472,6 @@ fn apply_limits_entry(limits: &mut Limits, key: &str, value: &str) -> Result<(),
     Ok(())
 }
 
-fn apply_embeddings_entry(
-    draft: &mut EmbeddingsProviderDraft,
-    key: &str,
-    value: &str,
-) -> Result<(), ConfigError> {
-    match key {
-        "RATATOSKR__PROVIDER__EMBEDDINGS__API_KEY" => {
-            if value.is_empty() {
-                return Err(ConfigError::new(key, "must be a non-empty credential"));
-            }
-            draft.api_key = Some(value.to_owned());
-        }
-        "RATATOSKR__PROVIDER__EMBEDDINGS__MODEL" => {
-            validate_model_id(key, value)?;
-            draft.model = Some(value.to_owned());
-        }
-        "RATATOSKR__PROVIDER__EMBEDDINGS__BASE_URL" => {
-            draft.base_url = Some(value.to_owned());
-        }
-        "RATATOSKR__PROVIDER__EMBEDDINGS__DIMENSIONS" => {
-            draft.dimensions = Some(parse_positive(key, value)?);
-        }
-        "RATATOSKR__PROVIDER__EMBEDDINGS__PROMPT_VERSION" => {
-            if value.is_empty() {
-                return Err(ConfigError::new(key, "must be a non-empty label"));
-            }
-            draft.prompt_version = Some(value.to_owned());
-        }
-        "RATATOSKR__PROVIDER__EMBEDDINGS__INPUT_MICRO_USD_PER_MTOKEN" => {
-            draft.input_price = Some(parse_nonnegative(key, value)?);
-        }
-        _ => return Err(ConfigError::new(key, "is not recognized")),
-    }
-    Ok(())
-}
-
 #[derive(Debug, Default)]
 struct ProviderDraft {
     api_key: Option<String>,
@@ -556,52 +506,7 @@ impl ProviderDraft {
     }
 }
 
-#[derive(Debug, Default)]
-struct EmbeddingsProviderDraft {
-    api_key: Option<String>,
-    model: Option<String>,
-    base_url: Option<String>,
-    dimensions: Option<i32>,
-    prompt_version: Option<String>,
-    input_price: Option<u64>,
-}
-
-impl EmbeddingsProviderDraft {
-    fn finish(self) -> Result<Option<EmbeddingsProviderConfig>, ConfigError> {
-        const DIMENSIONS_KEY: &str = "RATATOSKR__PROVIDER__EMBEDDINGS__DIMENSIONS";
-        let dimensions = self.dimensions.unwrap_or(EMBEDDING_STORAGE_DIMENSIONS);
-        if dimensions != EMBEDDING_STORAGE_DIMENSIONS {
-            return Err(ConfigError::new(
-                DIMENSIONS_KEY,
-                "must equal the storage dimensionality",
-            ));
-        }
-        let Some(api_key) = self.api_key else {
-            return Ok(None);
-        };
-        let Some(model) = self.model else {
-            return Err(ConfigError::new(
-                "RATATOSKR__PROVIDER__EMBEDDINGS__MODEL",
-                "is required when an API key is configured",
-            ));
-        };
-        let base_url = self
-            .base_url
-            .unwrap_or_else(|| "https://api.openai.com/v1".to_owned());
-        validate_base_url("RATATOSKR__PROVIDER__EMBEDDINGS__BASE_URL", &base_url)?;
-        let prompt_version = self.prompt_version.unwrap_or_else(|| "none.v1".to_owned());
-        Ok(Some(EmbeddingsProviderConfig {
-            api_key: ProviderSecret::new(api_key),
-            model,
-            base_url,
-            dimensions,
-            prompt_version,
-            input_micro_usd_per_mtoken: self.input_price.unwrap_or_default(),
-        }))
-    }
-}
-
-fn validate_base_url(key: &str, base_url: &str) -> Result<(), ConfigError> {
+pub(crate) fn validate_base_url(key: &str, base_url: &str) -> Result<(), ConfigError> {
     let parsed =
         reqwest::Url::parse(base_url).map_err(|_| ConfigError::new(key, "must be a valid URL"))?;
     let loopback_host = parsed
@@ -617,7 +522,7 @@ fn validate_base_url(key: &str, base_url: &str) -> Result<(), ConfigError> {
     }
 }
 
-fn validate_model_id(key: &str, value: &str) -> Result<(), ConfigError> {
+pub(crate) fn validate_model_id(key: &str, value: &str) -> Result<(), ConfigError> {
     let printable = !value.is_empty()
         && value.len() <= 128
         && value.bytes().all(|byte| (33..=126).contains(&byte));
@@ -644,7 +549,7 @@ where
     Ok(parsed)
 }
 
-fn parse_nonnegative(key: &str, value: &str) -> Result<u64, ConfigError> {
+pub(crate) fn parse_nonnegative(key: &str, value: &str) -> Result<u64, ConfigError> {
     value
         .parse::<u64>()
         .map_err(|_| ConfigError::new(key, "must be a non-negative integer"))

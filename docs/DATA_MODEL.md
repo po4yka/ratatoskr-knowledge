@@ -20,7 +20,7 @@ only `knowledge.*` objects:
   `BlobRef`;
 - `analysis_outputs` stores the accepted typed JSON, its raw-response reference and the exact document that
   was analyzed, as ordered blocks ([analysis read](specs/analysis-read.md));
-- `provider_usage` records one row per real provider response with provider, model, input and output
+- `provider_usage` records one row per real provider response with purpose (inference or embeddings), provider, model, input and output
   tokens, estimated cost in micro-US dollars, and recording time, indexed for UTC day and month
   windows that back the pre-call spend ceilings.
 - `channel_recap_inbox` deduplicates transport and semantic owner/run/manifest requests;

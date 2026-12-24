@@ -27,6 +27,8 @@ without stored input is counted as skipped.
   changes them.
 - The old vectors of a source are deleted only in the transaction that stores their replacements. Analyses and
   outputs stay byte-identical.
+- After a change of the embeddings provider or model, `reindex-embeddings` without a scope is the full reindex.
+  Text search works during the job, and each source returns to vector search when it commits.
 - The job fails before it opens the database when there is no usable embeddings configuration.
 
 ## Output
