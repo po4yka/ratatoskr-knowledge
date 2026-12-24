@@ -34,7 +34,8 @@ only `knowledge.*` objects:
 - `source_analysis_inbox` and `source_analysis_heads` claim social and AI-archive deliveries and keep
   the head of each source (the delivery with the greatest `(observed_at, event id)`; superseded
   revisions keep their analyses but leave `search_documents` and `search_projection_inputs` when the
-  head revision is analysed); `ai_archive_object_inbox` keeps import, project and artifact receipts;
+  head revision is analysed); `ai_archive_object_inbox` keeps import, project and artifact receipts.
+  A delivery that is no head and no tombstone is deleted after 8 days;
   `ai_archive_tombstones` and `social_tombstones` are the ordering guards that stop a delayed older
   delivery from resurrecting a deleted source;
 - `repository_analysis_requests` keeps one pending request per idempotency digest together with the

@@ -370,6 +370,40 @@ pub async fn set_read_state(
     parse_read_state(&stored)
 }
 
+/// Replaces one accepted analysis's favorite flag.
+///
+/// # Errors
+/// Returns a scoped absence for a foreign or unaccepted analysis.
+pub async fn set_favorite(
+    pool: &PgPool,
+    tenant: &str,
+    output: Uuid,
+    favorite: bool,
+) -> Result<bool, UserContentError> {
+    let stored: Option<bool> = sqlx::query_scalar(
+        "insert into knowledge.analysis_user_states (tenant_ref, output_id, favorite)
+         select $1, $2, $3
+         where exists (
+             select 1
+             from knowledge.analysis_outputs o
+             join knowledge.analysis_runs r on r.run_id = o.run_id
+             join knowledge.source_refs s on s.source_ref_id = r.source_ref_id
+             where o.output_id = $2 and o.accepted and s.tenant_ref = $1
+         )
+         on conflict (tenant_ref, output_id) do update set
+             favorite = excluded.favorite,
+             updated_at = now()
+         returning favorite",
+    )
+    .bind(tenant)
+    .bind(output)
+    .bind(favorite)
+    .fetch_optional(pool)
+    .await
+    .map_err(UserContentError::Database)?;
+    stored.ok_or(UserContentError::NotFound)
+}
+
 /// Persists bounded typed feedback without mutating the analysis.
 ///
 /// # Errors

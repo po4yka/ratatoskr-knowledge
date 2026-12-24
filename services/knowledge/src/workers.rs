@@ -16,6 +16,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::cancels::{CancelProcessor, cancel_consumer};
 use crate::channel_recap::{RecapProcessor, recap_consumer};
+use crate::inbox_cleanup::clean_up_inbox;
 use crate::ingest::{FamilyProcessor, IngestContext, IngestFamily, ingest_consumer};
 use crate::outbox_gauge::watch_outbox;
 use crate::provider_runtime::IngestProvider;
@@ -181,6 +182,7 @@ impl BusWorkers {
             RelaySettings::default(),
         ));
         if let Some(context) = ingest {
+            clean_up_inbox(&mut workers, self.database.clone());
             workers.spawn_consumer(
                 client.clone(),
                 cancel_consumer(),
