@@ -1807,6 +1807,7 @@ name = "ratatoskr-knowledge"
 version = "0.1.0"
 dependencies = [
  "hex",
+ "jiff",
  "jsonschema",
  "pgvector",
  "ratatoskr-ai-archive-contracts",
