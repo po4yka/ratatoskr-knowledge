@@ -207,13 +207,8 @@ async fn another_tenant_cannot_change_or_see_anything() -> TestResult {
             assert!(matches!(refused, Err(UserContentError::NotFound)));
         }
     }
-    assert!(list_tags(pool, STRANGER, page()?).await?.items.is_empty());
-    assert!(
-        list_collections(pool, STRANGER, page()?)
-            .await?
-            .items
-            .is_empty()
-    );
+    assert_eq!(list_tags(pool, STRANGER, page()?).await?.items, []);
+    assert_eq!(list_collections(pool, STRANGER, page()?).await?.items, []);
     assert_eq!(
         list_tags(pool, OWNER, page()?).await?.items[0].item_count,
         1
@@ -267,12 +262,7 @@ async fn the_items_of_a_collection_are_paged_and_a_deletion_keeps_the_analyses()
     assert_eq!((summary.collection_id, summary.item_count), (collection, 3));
 
     delete_collection(pool, OWNER, collection).await?;
-    assert!(
-        list_collections(pool, OWNER, page()?)
-            .await?
-            .items
-            .is_empty()
-    );
+    assert_eq!(list_collections(pool, OWNER, page()?).await?.items, []);
     assert_eq!(analyses(pool).await?, 3);
     database.cleanup().await?;
     Ok(())
