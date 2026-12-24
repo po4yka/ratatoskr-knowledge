@@ -29,6 +29,7 @@ use std::time::{Duration, Instant};
 use ratatoskr_identifiers::BlobRef;
 use uuid::Uuid;
 
+use crate::nul_text::holds_nul;
 use crate::run_lock::RunLock;
 use crate::runs::{AttemptUpdate, MAX_RUN_ATTEMPTS};
 use crate::{
@@ -170,6 +171,15 @@ impl<P: LlmProvider> RunDriver<'_, P> {
         let lock = RunLock::acquire(self.database, run_id)
             .await?
             .ok_or(DriveFailure::Conflict)?;
+        // The database can never store such a value, so it is an invalid answer and not a failure
+        // of the database that a later delivery would meet again.
+        let validate = |bytes: &[u8]| match validate(bytes) {
+            Ok(value) if holds_nul(&value) => Err(Rejected {
+                code: "nul_character",
+                class: Some(ValidationClass::Schema),
+            }),
+            outcome => outcome,
+        };
         let outcome = self
             .drive_locked(run_id, request, &validate, &persist)
             .await;

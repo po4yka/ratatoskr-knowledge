@@ -1,10 +1,11 @@
 //! Intake of `content.document.extracted.v1` facts into article analysis (XR-021 CONTRACTS.md
 //! S09).
 
-use ratatoskr_document_contracts::ContentDocumentExtracted;
+use ratatoskr_document_contracts::{ContentDocumentExtracted, Document};
 use ratatoskr_event_envelope::{EventEnvelope, EventPayload as _};
 use ratatoskr_identifiers::DocumentId;
 
+use crate::nul_text::clean_strings;
 use crate::{
     AnalysisIdentity, ArticlePipeline, ArticleValidationError, BlobStore, ContextError, Database,
     LlmProvider, PersistenceError, PipelineError, SourceReference, build_generation_request,
@@ -173,7 +174,7 @@ impl<'a> DocumentIntake<'a> {
         .fetch_one(self.database.pool())
         .await
         .map_err(PersistenceError::Query)?;
-        let mut document = payload.document.clone();
+        let mut document = without_nul_text(&payload.document)?;
         document.document_id =
             DocumentId::parse(&stored_document_id).map_err(|_| PersistenceError::InvalidSource)?;
         let context = prepare_context(&document, self.context_characters)?;
@@ -183,4 +184,11 @@ impl<'a> DocumentIntake<'a> {
             .await?;
         Ok(DocumentIntakeOutcome::Analysed)
     }
+}
+
+/// The document that is analysed, searched and stored: the text of the fact without U+0000.
+fn without_nul_text(document: &Document) -> Result<Document, DocumentIntakeError> {
+    let mut value = serde_json::to_value(document).map_err(PersistenceError::Encode)?;
+    clean_strings(&mut value);
+    serde_json::from_value(value).map_err(|_| DocumentIntakeError::InvalidPayload)
 }

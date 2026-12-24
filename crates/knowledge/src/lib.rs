@@ -46,6 +46,7 @@ mod http_client;
 mod indexer;
 mod note_analysis;
 mod notes_inbox;
+mod nul_text;
 mod openrouter;
 mod pipeline;
 mod provider;

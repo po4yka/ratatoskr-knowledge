@@ -44,6 +44,10 @@ pub enum ContextError {
     /// The finite budget cannot hold required document identity fields.
     #[error("the context character budget is too small")]
     BudgetTooSmall,
+    /// No block of the document fits the budget, or the document has none. An analysis has to cite a
+    /// block of its context, so no answer of a provider could be valid.
+    #[error("no block of the document fits the context character budget")]
+    NoBlockFits,
     /// The document has more blocks than the shared index type can address.
     #[error("the document has too many blocks")]
     TooManyBlocks,
@@ -73,7 +77,7 @@ pub fn build_generation_request(
 ///
 /// # Errors
 ///
-/// Returns [`ContextError`] when the budget cannot hold required metadata.
+/// Returns [`ContextError`] when the budget cannot hold the required metadata or not one block.
 pub fn prepare_context(
     document: &Document,
     character_budget: usize,
@@ -117,6 +121,9 @@ pub fn prepare_context(
         }
     }
 
+    if included_block_indexes.is_empty() {
+        return Err(ContextError::NoBlockFits);
+    }
     let truncated = !omitted_block_indexes.is_empty();
     Ok(PreparedContext {
         source,

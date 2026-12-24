@@ -64,6 +64,9 @@ UTC), `result` and `citations`. It is at most 262144 bytes.
 - An item or a row is never cut. If one alone does not fit a page, the document cannot be read, and the answer is 502
   `analysis_integrity`.
 - `language` of a code block is the string that the page declared. A caller must escape it.
+- U+0000 in an article, a note or a README is a space in the document. PostgreSQL cannot store that character. The
+  replacement happens before the context is built, so the model, the citations and search have the same text. The
+  content digest stays the digest that the source owner published.
 - The title is the title at the time of the analysis. The title in search can be newer, for example after a note was
   renamed.
 - The document goes with its output in a [deletion](privacy-deletion.md).
