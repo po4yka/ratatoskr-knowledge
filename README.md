@@ -64,7 +64,7 @@ persists the evidence and result, and makes the result searchable.
   `notes.vault.disconnected.v1` removes the derived state of the file or of every file of the
   connection; `knowledge.notes_files` orders the changes of one file by connection sequence, so an
   older change never recreates a removed file (changeset OBS-023). Completion and
-  failure facts are committed to `knowledge.event_outbox` in the transaction that produced them and
+  failure facts are committed to `knowledge.outbox` in the transaction that produced them and
   published once to `evt.knowledge.*`;
 - a channel-recap chain that conforms to the channel-digests manifest contract (the path and the
   three headers come from the contract crate, the bytes are verified by the contract type), asks
@@ -99,7 +99,7 @@ analysis_attempts
 analysis_outputs
 provider_usage
 repository_analysis_requests
-event_outbox
+outbox
 social_tombstones
 blob_erasure_queue
 source_analysis_inbox
@@ -125,7 +125,6 @@ channel_recap_runs
 channel_recap_manifests
 channel_recap_attempts
 channel_recap_results
-channel_recap_outbox
 ```
 
 Source bytes stay with the source-owning service. Knowledge stores the immutable Document IR
@@ -196,13 +195,11 @@ RATATOSKR__CHANNEL_RECAP__BUS_STREAM
 RATATOSKR__CHANNEL_RECAP__BUS_DURABLE
 RATATOSKR__CHANNEL_RECAP__BUS_SUBJECT
 RATATOSKR__CHANNEL_RECAP__BUS_CREDENTIALS_FILE
-RATATOSKR__CHANNEL_RECAP__FETCH_BATCH
 RATATOSKR__CHANNEL_RECAP__ACK_WAIT_SECONDS
 RATATOSKR__INGEST__ENABLED
 RATATOSKR__INGEST__PROVIDER_MODE
 RATATOSKR__INGEST__BUS_ENDPOINT
 RATATOSKR__INGEST__BUS_CREDENTIALS_FILE
-RATATOSKR__INGEST__FETCH_BATCH
 RATATOSKR__INGEST__ACK_WAIT_SECONDS
 RATATOSKR__INGEST__GITHUB_README_BASE_URL
 RATATOSKR__INGEST__GITHUB_README_SERVICE_SECRET
@@ -241,10 +238,11 @@ ready. When channel recap is enabled it additionally requires the recap worker's
 the exact pre-provisioned durable: a missing or different durable is Knowledge's own
 misconfiguration. It does not require the digest source. Whether the channel-digests API answers an
 authenticated `GET /ready` is reported by the gauge `knowledge_channel_recap_source_up` (1 or 0), so
-ingest and search keep serving while it is down. The recap worker does not pull commands while the
-source is down, so they wait on the durable; it probes again after 1 second, doubling to 30
-seconds, and logs one warning when the source becomes unreachable and one line when it answers
-again. `SIGINT` or `SIGTERM` makes readiness fail, drains the consumer, and joins it within the
+ingest and search keep serving while it is down. A recap command that arrives while the source is
+down returns to the durable before a run starts, and is delivered again after the redelivery delay.
+A separate probe asks the source every 5 seconds, or after 1 second doubling to 30 seconds while it
+is down, and logs one warning when the source becomes unreachable and one line when it answers
+again. `SIGINT` or `SIGTERM` makes readiness fail; each worker then finishes its message within the
 configured shutdown bound. Readiness also requires both listeners bound.
 
 The recap provider mode defaults to `openrouter`, which requires the
@@ -320,7 +318,7 @@ redelivered and nothing is acknowledged. A tombstone for a subject Knowledge nev
 (nothing to delete, the tombstone is recorded), and one whose subject belongs only to another owner is
 `refused` with the refusal `foreign_subject`, terminated, and its data stays for an operator to look
 at. A message that cannot be attributed (undecodable, wrong producer, no tenant) is terminated and
-not acknowledged. The outbox row is keyed `deletion_ack:<acknowledged event id>`; a repeat of an
+not acknowledged. The message id is derived from the acknowledged event id; a repeat of an
 applied fact re-arms the row (it is published again, under the same message id) when it was last
 published more than one minute earlier, which is how an acknowledgement the stream dropped is
 produced again when the producer re-sends. A repeat inside the minute changes nothing. The broker
@@ -344,10 +342,12 @@ The provider failure classes recorded on an attempt, and what the ingest worker 
 | other 4xx, malformed envelope | `request_invalid` | permanent | no, rejected at the first delivery |
 | response above `RATATOSKR__LIMITS__RAW_RESPONSE_BYTES` | `size_limit` | permanent | no, rejected at the first delivery |
 
-`knowledge.analysis.completed.v1`, `knowledge.ai_archive_analysis.completed.v1` and the two
-repository facts are rows of `knowledge.event_outbox`, committed with the state change that produced
-them and published to `evt.<subject>` with `Nats-Msg-Id` equal to the outbox id, so a crash between
-the broker's acknowledgement and the `published_at` update republishes a message the broker drops.
+`knowledge.analysis.completed.v1`, `knowledge.ai_archive_analysis.completed.v1`, the two
+repository facts, the two channel recap facts and the deletion acknowledgement are rows of
+`knowledge.outbox`, committed with the state change that produced them. The relay publishes each to
+`evt.<type>` with `Nats-Msg-Id` equal to the message id, so a crash between the broker's
+acknowledgement and the `published_at` update republishes a message the broker drops. A fact that is
+larger than the broker accepts is marked `undeliverable_at` and does not hold back the others.
 A note change reads its bytes from `RATATOSKR__BLOBS__NOTES_ROOT`, the notes blob root that
 `ratatoskr-notes` owns, read-only. Knowledge refuses a note above `RATATOSKR__LIMITS__BLOB_BYTES`
 (class `note_too_large`) and checks the length and the SHA-256 digest of the bytes against the
@@ -360,9 +360,12 @@ A file that is not `text/markdown` is acknowledged with no run, and a note renam
 type leaves the search. The note analysis is `note_analysis_v1` with the prompt `note_prompt_v1`;
 the fixture provider does not answer it. `RATATOSKR__BLOBS__NOTES_ROOT` must be an absolute path.
 
-`/ready` additionally requires the six consumers to be verified and connected and the publisher not
-to have failed for more than 30 seconds. If a worker task ends for any reason before shutdown, the
-process begins drain and exits non-zero.
+The ingest and recap workers share one connection and one outbox relay
+(`ratatoskr-service-runtime`), so when both are enabled their `BUS_ENDPOINT` and
+`BUS_CREDENTIALS_FILE` keys must be equal. `/ready` additionally requires every enabled consumer to
+be verified and connected and the relay to be able to publish. The process waits for a bus that is
+down at startup. A worker that ends for any reason before shutdown is logged, makes readiness fail
+and starts again after a delay; the process keeps running.
 
 `RATATOSKR__INGEST__PROVIDER_MODE=fixture` is accepted only with a loopback broker. It answers the
 article analysis with the document's first paragraph so a captured URL is searchable without an

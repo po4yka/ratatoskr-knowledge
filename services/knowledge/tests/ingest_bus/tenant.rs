@@ -25,7 +25,7 @@ const WRITTEN_BY_ADMISSION: &[&str] = &[
     "ai_archive_object_inbox",
     "social_tombstones",
     "search_documents",
-    "event_outbox",
+    "outbox",
 ];
 
 /// Publishes the five mismatched deliveries: the payload owner is `OWNER`, the envelope names

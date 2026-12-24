@@ -1,6 +1,6 @@
 //! Deletion of the channel recap state of a tenant (XR-021 CONTRACTS.md R2-06).
 //!
-//! The six `channel_recap_*` tables carry the tenant as `owner_ref` and hold user-derived content:
+//! The five `channel_recap_*` tables carry the tenant as `owner_ref` and hold user-derived content:
 //! the verified manifest of post bodies, the raw model responses by blob reference and the recap
 //! result. A tenant scope deletes every row of the tenant in foreign-key order inside the deletion's
 //! transaction and queues the raw-response digests of the deleted attempts for erasure. A source or
@@ -13,8 +13,7 @@ use crate::{DeletionError, DeletionScope};
 const KNOWLEDGE_OWNER: &str = "ratatoskr-knowledge";
 
 /// Tables in the order their rows must go: each references the one after it.
-const DELETION_ORDER: [&str; 6] = [
-    "channel_recap_outbox",
+const DELETION_ORDER: [&str; 5] = [
     "channel_recap_results",
     "channel_recap_attempts",
     "channel_recap_manifests",
@@ -24,7 +23,7 @@ const DELETION_ORDER: [&str; 6] = [
 
 /// Queues the tenant's recap raw-response digests, then deletes its recap rows.
 ///
-/// Returns the number of deleted rows over all six tables. A source or archive scope deletes
+/// Returns the number of deleted rows over all five tables. A source or archive scope deletes
 /// nothing.
 pub(crate) async fn delete_recap_state(
     transaction: &mut sqlx::Transaction<'_, sqlx::Postgres>,

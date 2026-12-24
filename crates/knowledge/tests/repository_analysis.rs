@@ -7,10 +7,11 @@
     reason = "assertions and synthetic fixture construction in a test binary"
 )]
 
+use ratatoskr_event_envelope::EventEnvelope;
 use ratatoskr_github_contracts::{
     AnalysisFailureCode, ReadmeAbsenceReason, ReadmeRevision, RepositoryAnalysisAttributes,
-    RepositoryAnalysisContract, RepositoryAnalysisRequested, RepositoryAnalysisRevision,
-    RepositoryFullName,
+    RepositoryAnalysisCompleted, RepositoryAnalysisContract, RepositoryAnalysisFailed,
+    RepositoryAnalysisRequested, RepositoryAnalysisRevision, RepositoryFullName,
 };
 use ratatoskr_identifiers::{
     ContentDigest, DigestAlgorithm, DigestHex, EntityRef, Extensions, RepositoryAnalysisRequestId,
@@ -21,16 +22,18 @@ use ratatoskr_knowledge::{
     EventCause, RepositoryAnalysisAdmission, RepositoryAnalysisConsumer, RepositoryAnalysisError,
 };
 
-/// Columns of one `knowledge.event_outbox` row as the test reads them back.
-type OutboxColumns = (
-    String,
-    String,
-    String,
-    String,
-    String,
-    Option<String>,
-    serde_json::Value,
-);
+/// The envelopes that wait in the outbox, with the subject and the message id of their rows.
+async fn queued(
+    database: &TestDatabase,
+) -> Result<Vec<(String, uuid::Uuid, EventEnvelope)>, Box<dyn std::error::Error>> {
+    let rows: Vec<(String, uuid::Uuid, serde_json::Value)> =
+        sqlx::query_as("select subject, message_id, payload from knowledge.outbox")
+            .fetch_all(database.database.pool())
+            .await?;
+    rows.into_iter()
+        .map(|(subject, id, payload)| Ok((subject, id, serde_json::from_value(payload)?)))
+        .collect()
+}
 
 /// A redelivered immutable request creates one durable pending record.
 #[tokio::test]
@@ -178,36 +181,27 @@ async fn completion_fact_is_durable_in_the_outbox_when_the_request_settles()
     // The returned fact is dropped on purpose: the durable row alone must carry it.
     drop(consumer.complete(&request, result.clone()).await?);
 
-    let rows: Vec<OutboxColumns> = sqlx::query_as(
-        "select subject, dedupe_key, tenant_ref, aggregate_id, correlation_id, causation_id,
-                    payload
-             from knowledge.event_outbox",
-    )
-    .fetch_all(database.database.pool())
-    .await?;
+    let rows = queued(&database).await?;
     assert_eq!(rows.len(), 1, "exactly one outbox row is committed");
-    let (subject, dedupe_key, tenant_ref, aggregate_id, correlation_id, causation_id, payload) =
-        &rows[0];
-    assert_eq!(subject, "knowledge.repository_analysis.completed.v1");
+    let (subject, message_id, envelope) = &rows[0];
+    assert_eq!(subject, "evt.knowledge.repository_analysis.completed.v1");
+    assert_eq!(&envelope.event_id.0, message_id);
+    assert_eq!(envelope.tenant_id, Some(request.owner));
     assert_eq!(
-        dedupe_key,
-        &format!("repo:{}:completed", request.request_id)
-    );
-    assert_eq!(tenant_ref, &request.owner.to_string());
-    assert_eq!(
-        aggregate_id,
-        &format!("repository:{}", request.repository_id)
+        envelope.aggregate_id.to_wire(),
+        format!("repository:{}", request.repository_id)
     );
     assert_eq!(
-        correlation_id,
+        envelope.correlation_id.to_wire(),
         "operation:018f0000-0000-7000-8000-000000000902"
     );
     assert_eq!(
-        causation_id.as_deref(),
-        Some("event:018f0000-0000-7000-8000-000000000901")
+        envelope.causation_id.as_ref().map(EntityRef::to_wire),
+        Some("event:018f0000-0000-7000-8000-000000000901".to_owned())
     );
-    assert_eq!(payload["request_id"], request.request_id.to_string());
-    assert_eq!(payload["analysis_result_ref"], result.to_wire());
+    let payload = envelope.payload_as::<RepositoryAnalysisCompleted>()?;
+    assert_eq!(payload.request_id, request.request_id);
+    assert_eq!(payload.analysis_result_ref, result);
 
     assert!(
         consumer
@@ -218,7 +212,7 @@ async fn completion_fact_is_durable_in_the_outbox_when_the_request_settles()
             .await?
             .is_none()
     );
-    let after: i64 = sqlx::query_scalar("select count(*) from knowledge.event_outbox")
+    let after: i64 = sqlx::query_scalar("select count(*) from knowledge.outbox")
         .fetch_one(database.database.pool())
         .await?;
     assert_eq!(after, 1, "a repeated completion adds no row");
@@ -241,15 +235,16 @@ async fn failure_fact_is_durable_in_the_outbox_when_the_request_settles()
             .await?,
     );
 
-    let rows: Vec<(String, String, serde_json::Value)> =
-        sqlx::query_as("select subject, dedupe_key, payload from knowledge.event_outbox")
-            .fetch_all(database.database.pool())
-            .await?;
+    let rows = queued(&database).await?;
     assert_eq!(rows.len(), 1);
-    assert_eq!(rows[0].0, "knowledge.repository_analysis.failed.v1");
-    assert_eq!(rows[0].1, format!("repo:{}:failed", request.request_id));
-    assert_eq!(rows[0].2["failure_code"], "dependency_unavailable");
-    assert_eq!(rows[0].2["retryable"], true);
+    let (subject, _, envelope) = &rows[0];
+    assert_eq!(subject, "evt.knowledge.repository_analysis.failed.v1");
+    let payload = envelope.payload_as::<RepositoryAnalysisFailed>()?;
+    assert_eq!(
+        payload.failure_code,
+        AnalysisFailureCode::DependencyUnavailable
+    );
+    assert!(payload.retryable);
 
     assert!(
         consumer
@@ -257,7 +252,7 @@ async fn failure_fact_is_durable_in_the_outbox_when_the_request_settles()
             .await?
             .is_none()
     );
-    let after: i64 = sqlx::query_scalar("select count(*) from knowledge.event_outbox")
+    let after: i64 = sqlx::query_scalar("select count(*) from knowledge.outbox")
         .fetch_one(database.database.pool())
         .await?;
     assert_eq!(after, 1);

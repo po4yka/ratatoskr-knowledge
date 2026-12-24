@@ -116,8 +116,8 @@ pub struct DeletionCounts {
     pub notes_disconnections: u64,
     /// Deleted rows of the six `knowledge.channel_recap_*` tables.
     pub channel_recap_rows: u64,
-    /// Deleted `knowledge.event_outbox` rows.
-    pub event_outbox: u64,
+    /// Deleted `knowledge.outbox` rows.
+    pub outbox: u64,
 }
 
 /// Machine-readable confirmation returned by one deletion.
@@ -417,7 +417,7 @@ async fn run_child_first_deletion(
         social_tombstones: inbox_state.social_tombstones,
         notes_files: inbox_state.notes_files,
         notes_disconnections: inbox_state.notes_disconnections,
-        event_outbox: inbox_state.event_outbox,
+        outbox: inbox_state.outbox,
         channel_recap_rows,
     };
     insert_audit_row(&mut *transaction, deletion_id, scope, &counts).await?;

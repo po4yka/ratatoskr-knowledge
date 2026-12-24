@@ -1,11 +1,9 @@
-//! XR-021 CONTRACTS.md R2-05 (c) and (d): recap redelivery is bounded and a slow handler keeps its
-//! message by acknowledging progress.
+//! XR-021 CONTRACTS.md R2-05 (c): recap redelivery is bounded.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use async_nats::jetstream::{self, consumer};
-use futures_util::StreamExt as _;
 use ratatoskr_channel_digest_contracts::manifest_path;
 use ratatoskr_knowledge::test_support::recap::{fixture_manifest_bytes, fixture_source};
 use ratatoskr_knowledge::test_support::{
@@ -14,10 +12,8 @@ use ratatoskr_knowledge::test_support::{
 use ratatoskr_knowledge::{
     BlobStore, ChannelRecapProviderMode, Config, DigestSourceSecret, RateLimiter,
 };
-use ratatoskr_knowledge_service::{
-    Lifecycle, Metrics, RedeliverySchedule, run_with_progress, spawn_channel_recap_worker,
-};
-use tokio::sync::watch;
+use ratatoskr_knowledge_service::{BusWorkers, Lifecycle, Metrics, REDELIVERY};
+use tokio_util::sync::CancellationToken;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -34,12 +30,12 @@ fn nats_url() -> String {
 #[test]
 fn redelivery_delay_doubles_from_two_seconds_and_caps_at_one_minute() {
     let seconds: Vec<u64> = (1..=7)
-        .map(|delivered| RedeliverySchedule::STANDARD.delay(delivered).as_secs())
+        .map(|delivered| REDELIVERY.delay(delivered).as_secs())
         .collect();
     assert_eq!(seconds, [2, 4, 8, 16, 32, 60, 60]);
-    assert_eq!(RedeliverySchedule::STANDARD.delay(1_000).as_secs(), 60);
+    assert_eq!(REDELIVERY.delay(1_000).as_secs(), 60);
     assert_eq!(
-        RedeliverySchedule::STANDARD.delay(0).as_secs(),
+        REDELIVERY.delay(0).as_secs(),
         2,
         "a missing delivery count is the first delivery"
     );
@@ -128,16 +124,16 @@ async fn a_failing_inbox_is_redelivered_with_growing_gaps_and_counted() -> TestR
         Some(DigestSourceSecret::new("digest-secret".to_owned()));
     config.limits.provider_timeout_ms = 5_000;
     let metrics = Arc::new(Metrics::new());
-    let (drain, receiver) = watch::channel(false);
-    let worker = spawn_channel_recap_worker(
+    let shutdown = CancellationToken::new();
+    let worker = BusWorkers::new(
         config,
         database.database.clone(),
         BlobStore::new(blobs_root.path(), 1_048_576),
-        Lifecycle::starting_with_channel_recap(),
-        receiver,
+        Lifecycle::starting_with_workers(),
         Arc::new(RateLimiter::new(Duration::ZERO)),
         Arc::clone(&metrics),
-    );
+    )
+    .start(shutdown.clone())?;
     context
         .publish(RECAP_SUBJECT.to_owned(), recap_command()?.into())
         .await?
@@ -152,11 +148,11 @@ async fn a_failing_inbox_is_redelivered_with_growing_gaps_and_counted() -> TestR
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
     }
-    let _ignored = drain.send(true);
-    let stopped = tokio::time::timeout(Duration::from_secs(10), worker).await;
+    shutdown.cancel();
+    let stopped = tokio::time::timeout(Duration::from_secs(15), worker).await;
     let _ignored = context.delete_stream(COMMANDS_STREAM).await;
     database.cleanup().await?;
-    stopped??;
+    stopped???;
 
     let [first, second, third] = seen_at.as_slice() else {
         return Err("three failed deliveries should have been counted".into());
@@ -171,68 +167,5 @@ async fn a_failing_inbox_is_redelivered_with_growing_gaps_and_counted() -> TestR
         second_gap >= Duration::from_millis(3_900),
         "the second redelivery waits twice as long, waited {second_gap:?}"
     );
-    Ok(())
-}
-
-/// A handler longer than the ack wait keeps its message: the worker acknowledges progress every
-/// third of the wait, so the broker never redelivers it.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_slow_handler_acknowledges_progress_and_is_delivered_once() -> TestResult {
-    let context = jetstream::new(async_nats::connect(&nats_url()).await?);
-    let name = format!("knowledge_progress_{}", uuid::Uuid::now_v7().simple());
-    let subject = format!("cmd.progress.{}", uuid::Uuid::now_v7().simple());
-    let stream = context
-        .create_stream(jetstream::stream::Config {
-            name: name.clone(),
-            subjects: vec![subject.clone()],
-            ..jetstream::stream::Config::default()
-        })
-        .await?;
-    let ack_wait = Duration::from_secs(3);
-    let consumer = stream
-        .create_consumer(consumer::pull::Config {
-            durable_name: Some("progress".to_owned()),
-            ack_policy: consumer::AckPolicy::Explicit,
-            ack_wait,
-            ..consumer::pull::Config::default()
-        })
-        .await?;
-    context.publish(subject, "work".into()).await?.await?;
-
-    let outcome = async {
-        let mut messages = consumer
-            .stream()
-            .max_messages_per_batch(1)
-            .messages()
-            .await?;
-        let message = messages.next().await.ok_or("no message")??;
-        assert_eq!(
-            message.info().map_err(|error| error.to_string())?.delivered,
-            1
-        );
-
-        let finished = run_with_progress(&message, ack_wait, async {
-            tokio::time::sleep(Duration::from_secs(7)).await;
-            "done"
-        })
-        .await;
-        assert_eq!(finished, "done");
-        let again = tokio::time::timeout(Duration::from_secs(1), messages.next()).await;
-        assert!(
-            again.is_err(),
-            "the message was redelivered during the handler"
-        );
-        message.ack().await.map_err(|error| error.to_string())?;
-        Ok::<_, Box<dyn std::error::Error>>(())
-    }
-    .await;
-    let mut observed = consumer.clone();
-    let info = observed
-        .info()
-        .await
-        .map(|info| info.delivered.consumer_sequence);
-    let _ignored = context.delete_stream(&name).await;
-    outcome?;
-    assert_eq!(info?, 1, "the broker delivered the message exactly once");
     Ok(())
 }

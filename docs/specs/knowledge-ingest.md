@@ -107,10 +107,30 @@ Tests: `services/knowledge/tests/ingest_bus/resume.rs`, `crates/knowledge/tests/
 
 ## Outgoing facts
 
-- Each completion or failure fact is written to the outbox in the transaction of the state change. A second
-  settle adds no row, because the row has a stable dedupe key.
-- The outbox id is the message id. A row is marked published only after the broker acknowledged it, so a stop
-  before that loses nothing.
+- Each completion or failure fact, the two channel recap facts and the deletion acknowledgement are rows of
+  `knowledge.outbox`, written in the transaction of the state change as a complete event envelope.
+- The message id is derived from a natural key of the fact, such as the run or the acknowledged event. A second
+  settle therefore adds no row, and a repeated publication carries the same id and is dropped by the broker.
+- One relay publishes the rows. A row is marked published only after the broker acknowledged it, so a stop
+  before that loses nothing. Published rows are kept.
+- A fact that is larger than the broker accepts is marked undeliverable, and the later facts are published.
+
+Tests: `services/knowledge/tests/ingest_bus/runtime.rs`, `crates/knowledge/tests/event_outbox.rs`.
+
+## Connection and readiness
+
+- The ingest consumers, the recap consumer and the relay share one connection. When the ingest and the recap are both
+  enabled, their `BUS_ENDPOINT` and `BUS_CREDENTIALS_FILE` keys must be equal, and startup is refused otherwise.
+- A bus that is down at startup is no error. The process tries again after 1 second, doubling to 30 seconds, and is
+  not ready meanwhile. No fact is given up in that time.
+- Each consumer takes one message at a time and reports progress while its handler runs, so a slow analysis causes no
+  second delivery.
+- `/ready` fails while an enabled consumer is not connected to its durable, while a durable differs from its
+  expected settings, or while the relay cannot publish.
+- A worker that ends before the shutdown is logged and started again after a delay. The process does not end.
+- On `SIGINT` or `SIGTERM` each worker finishes its message within `RATATOSKR__LIMITS__SHUTDOWN_TIMEOUT_MS`.
+
+Tests: `services/knowledge/tests/ingest_outage.rs`, `crates/knowledge/tests/config.rs`.
 
 ## Visibility
 

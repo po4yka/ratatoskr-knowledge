@@ -131,15 +131,11 @@ async fn seed_social_tombstone(
 
 async fn seed_outbox(database: &TestDatabase, tenant: &str) -> Result<(), sqlx::Error> {
     sqlx::query(
-        "insert into knowledge.event_outbox
-             (outbox_id, subject, tenant_ref, aggregate_id, correlation_id, payload, dedupe_key)
-         values ($1, 'knowledge.analysis.completed.v1', $2,
-                 'social_source:018f0000-0000-7000-8000-000000000201',
-                 'operation:018f0000-0000-7000-8000-000000000902', '{}'::jsonb, $3)",
+        "insert into knowledge.outbox (message_id, subject, payload)
+         values ($1, 'evt.knowledge.analysis.completed.v1', jsonb_build_object('tenant_id', $2::text))",
     )
     .bind(Uuid::now_v7())
     .bind(tenant)
-    .bind(format!("seed:{}", Uuid::now_v7()))
     .execute(database.database.pool())
     .await
     .map(|_| ())
@@ -229,7 +225,7 @@ const STATE_TABLES: [&str; 7] = [
     "repository_analysis_requests",
     "ai_archive_tombstones",
     "social_tombstones",
-    "event_outbox",
+    "outbox",
 ];
 
 async fn rows(
@@ -237,9 +233,14 @@ async fn rows(
     table: &'static str,
     tenant: &str,
 ) -> Result<i64, sqlx::Error> {
+    let owner = if table == "outbox" {
+        "payload ->> 'tenant_id'"
+    } else {
+        "tenant_ref"
+    };
     // The table name is a `&'static str` from the fixed list above.
     sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
-        "select count(*) from knowledge.{table} where tenant_ref = $1"
+        "select count(*) from knowledge.{table} where {owner} = $1"
     )))
     .bind(tenant)
     .fetch_one(database.database.pool())
@@ -271,7 +272,7 @@ async fn delete_tenant_removes_all_content_bearing_state() -> Result<(), Box<dyn
         ("repository_analysis_requests", 1),
         ("ai_archive_tombstones", 1),
         ("social_tombstones", 1),
-        ("event_outbox", 1),
+        ("outbox", 1),
     ] {
         assert_eq!(
             rows(&database, table, U).await?,
@@ -288,14 +289,14 @@ async fn delete_tenant_removes_all_content_bearing_state() -> Result<(), Box<dyn
             repository_analysis_requests: 1,
             ai_archive_tombstones: 1,
             social_tombstones: 1,
-            event_outbox: 1,
+            outbox: 1,
             ..DeletionCounts::default()
         }
     );
     let audited: (i32, i32, i32, i32, i32, i32, i32) = sqlx::query_as(
         "select source_analysis_inbox_deleted, source_analysis_heads_deleted,
                 ai_archive_object_inbox_deleted, repository_analysis_requests_deleted,
-                ai_archive_tombstones_deleted, social_tombstones_deleted, event_outbox_deleted
+                ai_archive_tombstones_deleted, social_tombstones_deleted, outbox_deleted
          from knowledge.deletion_records where tenant_ref = $1",
     )
     .bind(T)

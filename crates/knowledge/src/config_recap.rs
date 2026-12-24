@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use crate::Config;
 use crate::config::{
     CHANNEL_RECAP_ACK_WAIT_SECONDS, ChannelRecapConfig, ChannelRecapProviderMode, ConfigError,
-    parse_positive, url_is_loopback,
+    url_is_loopback,
 };
 use crate::result_reader_secret::ResultReaderSecret;
 
@@ -52,9 +52,6 @@ pub(crate) fn apply_channel_recap_entry(
         "RATATOSKR__CHANNEL_RECAP__BUS_SUBJECT" => value.clone_into(&mut recap.bus_subject),
         "RATATOSKR__CHANNEL_RECAP__BUS_CREDENTIALS_FILE" => {
             recap.bus_credentials_file = Some(PathBuf::from(value));
-        }
-        "RATATOSKR__CHANNEL_RECAP__FETCH_BATCH" => {
-            recap.fetch_batch = parse_positive(key, value)?;
         }
         "RATATOSKR__CHANNEL_RECAP__ACK_WAIT_SECONDS" => {
             recap.ack_wait_seconds = value
@@ -109,12 +106,6 @@ pub(crate) fn validate_channel_recap(config: &Config) -> Result<(), ConfigError>
                 "must equal the canonical fleet value",
             ));
         }
-    }
-    if !(1..=256).contains(&recap.fetch_batch) {
-        return Err(ConfigError::new(
-            "RATATOSKR__CHANNEL_RECAP__FETCH_BATCH",
-            "must be between 1 and 256",
-        ));
     }
     validate_provider_mode(config, &bus)
 }

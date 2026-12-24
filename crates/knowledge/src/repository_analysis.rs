@@ -49,7 +49,7 @@ impl RepositoryAnalysisError {
         match self {
             Self::IdempotencyConflict
             | Self::Encode(_)
-            | Self::Outbox(EventOutboxError::InvalidRow) => true,
+            | Self::Outbox(EventOutboxError::InvalidFact) => true,
             Self::Persistence(error) | Self::Outbox(EventOutboxError::Persistence(error)) => {
                 error.is_permanent()
             }
@@ -308,7 +308,7 @@ impl<'a> RepositoryAnalysisConsumer<'a> {
         let cause = EventCause {
             event_id: cause_event_id,
             correlation_id: EntityRef::parse(&cause_correlation_id)
-                .map_err(|_| EventOutboxError::InvalidRow)?,
+                .map_err(|_| EventOutboxError::InvalidFact)?,
         };
         EventOutbox::enqueue_in(
             &mut transaction,
@@ -316,7 +316,7 @@ impl<'a> RepositoryAnalysisConsumer<'a> {
                 subject: terminal.subject,
                 tenant: request.owner,
                 aggregate_id: EntityRef::parse(&format!("repository:{}", request.repository_id))
-                    .map_err(|_| EventOutboxError::InvalidRow)?,
+                    .map_err(|_| EventOutboxError::InvalidFact)?,
                 correlation_id: cause.correlation_id.clone(),
                 causation_id: Some(cause.causation_ref()?),
                 payload: terminal.payload,

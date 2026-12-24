@@ -12,7 +12,7 @@ use ratatoskr_knowledge::{
 };
 
 const WORKSPACE_MANIFEST: &str = include_str!("../../../Cargo.toml");
-const CONTRACT_REVISION: &str = "a8f733d4b7b1b8fae583416450204c8672097d79";
+const CONTRACT_REVISION: &str = "6a51bcfeb44edb3f4fbf6bc6971d584b96bdbe52";
 
 mod channel_recap_support;
 
@@ -258,10 +258,9 @@ async fn channel_recap_terminal_state_cannot_regress() -> Result<(), Box<dyn std
         .fetch_one(database.database.pool())
         .await?;
     assert_eq!(run_count, 1);
-    let outbox_count: i64 =
-        sqlx::query_scalar("select count(*) from knowledge.channel_recap_outbox")
-            .fetch_one(database.database.pool())
-            .await?;
+    let outbox_count: i64 = sqlx::query_scalar("select count(*) from knowledge.outbox")
+        .fetch_one(database.database.pool())
+        .await?;
     assert_eq!(outbox_count, 1);
 
     let failed: KnowledgeChannelDigestRecapFailed = serde_json::from_value(serde_json::json!({

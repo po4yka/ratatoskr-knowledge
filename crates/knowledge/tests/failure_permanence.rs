@@ -182,7 +182,7 @@ fn an_inbox_or_deletion_failure_is_permanent_only_when_the_delivery_is() {
 
 #[test]
 fn an_outbox_row_that_is_not_representable_is_never_queued() {
-    assert!(EventOutboxError::InvalidRow.is_permanent());
+    assert!(EventOutboxError::InvalidFact.is_permanent());
     assert!(EventOutboxError::Persistence(PersistenceError::ValueOverflow).is_permanent());
     assert!(!EventOutboxError::Persistence(database_outage()).is_permanent());
 }

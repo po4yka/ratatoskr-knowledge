@@ -18,7 +18,7 @@ pub(crate) struct InboxStateCounts {
     pub(crate) repository_analysis_requests: u64,
     pub(crate) ai_archive_tombstones: u64,
     pub(crate) social_tombstones: u64,
-    pub(crate) event_outbox: u64,
+    pub(crate) outbox: u64,
     pub(crate) notes_files: u64,
     pub(crate) notes_disconnections: u64,
 }
@@ -105,7 +105,12 @@ async fn delete_tenant_state(
         delete_tenant_rows(transaction, "ai_archive_tombstones", tenant_ref).await?;
     let social_tombstones =
         delete_tenant_rows(transaction, "social_tombstones", tenant_ref).await?;
-    let event_outbox = delete_tenant_rows(transaction, "event_outbox", tenant_ref).await?;
+    let outbox = delete_one(
+        transaction,
+        "delete from knowledge.outbox where payload ->> 'tenant_id' = $1",
+        tenant_ref,
+    )
+    .await?;
     let notes_files = delete_tenant_rows(transaction, "notes_files", tenant_ref).await?;
     let notes_disconnections =
         delete_tenant_rows(transaction, "notes_disconnections", tenant_ref).await?;
@@ -116,7 +121,7 @@ async fn delete_tenant_state(
         repository_analysis_requests,
         ai_archive_tombstones,
         social_tombstones,
-        event_outbox,
+        outbox,
         notes_files,
         notes_disconnections,
     })
@@ -239,7 +244,7 @@ pub(crate) async fn inbox_state_survivors(
                     where tenant_ref = $1)
                  + (select count(*) from knowledge.ai_archive_tombstones where tenant_ref = $1)
                  + (select count(*) from knowledge.social_tombstones where tenant_ref = $1)
-                 + (select count(*) from knowledge.event_outbox where tenant_ref = $1)
+                 + (select count(*) from knowledge.outbox where payload ->> 'tenant_id' = $1)
                  + (select count(*) from knowledge.notes_files where tenant_ref = $1)
                  + (select count(*) from knowledge.notes_disconnections where tenant_ref = $1)",
             )

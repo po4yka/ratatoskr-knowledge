@@ -341,7 +341,6 @@ fn ingest_section_defaults_and_accepts_a_complete_configuration()
 -> Result<(), Box<dyn std::error::Error>> {
     let defaults = Config::default();
     assert!(!defaults.ingest.enabled);
-    assert_eq!(defaults.ingest.fetch_batch, 1);
     assert_eq!(defaults.ingest.ack_wait_seconds, 120);
 
     let accepted = Config::from_environment([
@@ -643,16 +642,48 @@ fn scripted_mode_requires_a_loopback_nats_endpoint() -> Result<(), Box<dyn std::
     Ok(())
 }
 
-/// XR-021 CONTRACTS.md R2-05 (d): a prefetched batch must not outlive the 30 second ack wait.
 #[test]
-fn recap_fetch_batch_defaults_to_one() {
-    let defaults = Config::default();
-    assert_eq!(defaults.channel_recap.fetch_batch, 1);
-    assert_eq!(defaults.channel_recap.ack_wait_seconds, 30);
+fn recap_ack_wait_defaults_to_thirty_seconds() {
+    assert_eq!(Config::default().channel_recap.ack_wait_seconds, 30);
+}
+
+/// Both workers use one connection, so two different buses cannot both be served.
+#[test]
+fn enabled_workers_must_name_the_same_bus() -> Result<(), Box<dyn std::error::Error>> {
+    let seed_file = concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml");
+    let both = [
+        ("RATATOSKR__INGEST__ENABLED", "true"),
+        ("RATATOSKR__INGEST__PROVIDER_MODE", "fixture"),
+        ("RATATOSKR__INGEST__GITHUB_README_SERVICE_SECRET", "LEAKME"),
+        ("RATATOSKR__CHANNEL_RECAP__ENABLED", "true"),
+        ("RATATOSKR__CHANNEL_RECAP__PROVIDER_MODE", "scripted"),
+        RECAP_SECRET,
+    ];
+    Config::from_environment(both)?;
+
+    for (key, extra) in [
+        (
+            "RATATOSKR__CHANNEL_RECAP__BUS_ENDPOINT",
+            ("RATATOSKR__INGEST__BUS_ENDPOINT", "nats://127.0.0.1:4333"),
+        ),
+        (
+            "RATATOSKR__CHANNEL_RECAP__BUS_CREDENTIALS_FILE",
+            ("RATATOSKR__INGEST__BUS_CREDENTIALS_FILE", seed_file),
+        ),
+    ] {
+        let mut entries = both.to_vec();
+        entries.push(extra);
+        let diagnostic = match Config::from_environment(entries) {
+            Ok(_) => return Err(format!("a different {key} was accepted").into()),
+            Err(error) => error.to_string(),
+        };
+        assert!(diagnostic.contains(key), "{diagnostic} should name {key}");
+    }
+    Ok(())
 }
 
 /// XR-021 CONTRACTS.md R3-09 and S04: Edge fixes the ingest durables at 120 seconds, and
-/// `verify_consumer` refuses any other value, so a plausible edit must fail at load and not leave a
+/// the consumer refuses any other value, so a plausible edit must fail at load and not leave a
 /// service that never starts consuming.
 #[test]
 fn ingest_ack_wait_other_than_120_is_refused() {

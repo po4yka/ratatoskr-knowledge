@@ -9,9 +9,10 @@ use ratatoskr_identifiers::WireTimestamp;
 use sha2::{Digest as _, Sha256};
 use std::time::Duration;
 
+use crate::channel_digest_recap_fact::RecapLinkage;
 use crate::{
-    ChannelDigestRecap, Database, PersistenceError, VerifiedDigestManifest,
-    channel_digest_recap_schema,
+    ChannelDigestRecap, Database, EventOutbox, OutboxSubject, PersistenceError,
+    VerifiedDigestManifest, channel_digest_recap_schema,
 };
 
 /// Completed, integrity-checked channel recap projection owned by Knowledge.
@@ -92,7 +93,7 @@ pub enum ChannelRecapRunState {
 }
 
 impl ChannelRecapRunState {
-    const fn as_str(self) -> &'static str {
+    pub(crate) const fn as_str(self) -> &'static str {
         match self {
             Self::Received => "received",
             Self::ManifestRetry => "manifest_retry",
@@ -149,7 +150,7 @@ pub(super) struct ManifestAttemptStatus {
 
 struct TerminalSettlement {
     terminal: ChannelRecapRunState,
-    subject: &'static str,
+    subject: OutboxSubject,
     payload: serde_json::Value,
     failure_code: Option<String>,
     result_id: Option<uuid::Uuid>,
@@ -444,7 +445,7 @@ impl<'a> ChannelRecapRunStore<'a> {
             expected,
             TerminalSettlement {
                 terminal: ChannelRecapRunState::Completed,
-                subject: "knowledge.channel_digest_recap.completed.v1",
+                subject: OutboxSubject::ChannelDigestRecapCompleted,
                 payload: serde_json::to_value(fact).map_err(ChannelRecapRunError::Encode)?,
                 failure_code: None,
                 result_id: Some(fact.digest_result_id.as_uuid()),
@@ -477,7 +478,7 @@ impl<'a> ChannelRecapRunStore<'a> {
             expected,
             TerminalSettlement {
                 terminal: ChannelRecapRunState::Failed,
-                subject: "knowledge.channel_digest_recap.failed.v1",
+                subject: OutboxSubject::ChannelDigestRecapFailed,
                 payload: serde_json::to_value(fact).map_err(ChannelRecapRunError::Encode)?,
                 failure_code: Some(failure_code),
                 result_id: None,
@@ -501,29 +502,15 @@ impl<'a> ChannelRecapRunStore<'a> {
             .begin()
             .await
             .map_err(PersistenceError::Query)?;
-        let linkage: Option<(String, uuid::Uuid, String)> = sqlx::query_as(
-            "select owner_ref, digest_run_id, manifest_digest_hex
-             from knowledge.channel_recap_runs where recap_run_id = $1 and state = $2",
-        )
-        .bind(recap_run_id)
-        .bind(expected.as_str())
-        .fetch_optional(&mut *transaction)
-        .await
-        .map_err(PersistenceError::Query)?;
-        let Some((owner_ref, digest_run_id, manifest_digest_hex)) = linkage else {
+        let linkage = RecapLinkage::load(&mut transaction, recap_run_id, expected).await?;
+        let Some(linkage) = linkage else {
             transaction
                 .rollback()
                 .await
                 .map_err(PersistenceError::Query)?;
             return Err(ChannelRecapRunError::StateConflict);
         };
-        let digest_run_id_text = digest_run_id.to_string();
-        if !settlement_matches_linkage(
-            &settlement,
-            &owner_ref,
-            &digest_run_id_text,
-            &manifest_digest_hex,
-        ) {
+        if !linkage.matches(&settlement.payload) {
             transaction
                 .rollback()
                 .await
@@ -567,18 +554,8 @@ impl<'a> ChannelRecapRunStore<'a> {
                 .map_err(PersistenceError::Query)?;
             return Err(ChannelRecapRunError::StateConflict);
         }
-        sqlx::query(
-            "insert into knowledge.channel_recap_outbox
-                 (outbox_id, recap_run_id, subject, payload)
-             values ($1, $2, $3, $4)",
-        )
-        .bind(uuid::Uuid::now_v7())
-        .bind(recap_run_id)
-        .bind(settlement.subject)
-        .bind(settlement.payload)
-        .execute(&mut *transaction)
-        .await
-        .map_err(PersistenceError::Query)?;
+        let fact = linkage.into_fact(recap_run_id, settlement.subject, settlement.payload)?;
+        EventOutbox::enqueue_in(&mut transaction, &fact).await?;
         transaction
             .commit()
             .await
@@ -604,30 +581,6 @@ async fn settlement_result_exists(
     .await
     .map_err(PersistenceError::Query)
     .map_err(ChannelRecapRunError::Persistence)
-}
-
-fn settlement_matches_linkage(
-    settlement: &TerminalSettlement,
-    owner_ref: &str,
-    digest_run_id: &str,
-    manifest_digest_hex: &str,
-) -> bool {
-    settlement
-        .payload
-        .get("owner")
-        .and_then(serde_json::Value::as_str)
-        == Some(owner_ref)
-        && settlement
-            .payload
-            .get("digest_run_id")
-            .and_then(serde_json::Value::as_str)
-            == Some(digest_run_id)
-        && settlement
-            .payload
-            .get("manifest_digest")
-            .and_then(|digest| digest.get("hex"))
-            .and_then(serde_json::Value::as_str)
-            == Some(manifest_digest_hex)
 }
 
 fn parse_run_state(state: &str) -> Result<ChannelRecapRunState, ChannelRecapRunError> {

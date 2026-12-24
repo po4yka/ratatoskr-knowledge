@@ -425,7 +425,7 @@ impl<P: LlmProvider> IngestContext<P> {
     }
 
     /// `knowledge.repository_analysis.requested.v1`: analyse with the GitHub README, settle.
-    pub(crate) async fn repository(&self, bytes: &[u8], delivered: i64) -> Outcome {
+    pub(crate) async fn repository(&self, bytes: &[u8], delivered: u32) -> Outcome {
         let (envelope, tenant) = match decode(bytes, REPOSITORY_PRODUCERS) {
             Ok(decoded) => decoded,
             Err(outcome) => return outcome,
@@ -489,7 +489,7 @@ enum RepositoryDisposition {
 /// empty balance, a withdrawn model and a spend-budget refusal are waited out instead, because the
 /// requester is told only by the terminal fact and GitHub never re-queues a request that settled
 /// as failed (XR-021 CONTRACTS.md R6-01).
-fn repository_disposition(error: &FamilyPipelineError, delivered: i64) -> RepositoryDisposition {
+fn repository_disposition(error: &FamilyPipelineError, delivered: u32) -> RepositoryDisposition {
     if error.needs_operator() {
         return RepositoryDisposition::Wait(OPERATOR_ACTION);
     }

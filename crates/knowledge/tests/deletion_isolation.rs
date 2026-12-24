@@ -368,8 +368,7 @@ async fn delete_source_collects_the_knowledge_owned_snapshot_blob()
     Ok(())
 }
 
-const RECAP_TABLES: [&str; 6] = [
-    "channel_recap_outbox",
+const RECAP_TABLES: [&str; 5] = [
     "channel_recap_results",
     "channel_recap_attempts",
     "channel_recap_manifests",
@@ -485,11 +484,8 @@ async fn delete_tenant_removes_channel_recap_state_of_that_tenant_only()
     .bind(run_a.run_id)
     .fetch_one(database.database.pool())
     .await?;
-    assert_eq!(recap_rows(&database, TENANT_A).await?, [1, 1, 2, 1, 1, 1]);
-    assert_eq!(
-        recap_rows(&database, FIXTURE_OWNER).await?,
-        [1, 1, 1, 1, 1, 1]
-    );
+    assert_eq!(recap_rows(&database, TENANT_A).await?, [1, 2, 1, 1, 1]);
+    assert_eq!(recap_rows(&database, FIXTURE_OWNER).await?, [1, 1, 1, 1, 1]);
 
     // Source and archive scope never touch a recap, which is not tied to one source document.
     delete_source(
@@ -511,19 +507,17 @@ async fn delete_tenant_removes_channel_recap_state_of_that_tenant_only()
     .await?;
     transaction.commit().await?;
     assert_eq!(archive.channel_recap_rows, 0);
-    assert_eq!(recap_rows(&database, TENANT_A).await?, [1, 1, 2, 1, 1, 1]);
-    assert_eq!(
-        recap_rows(&database, FIXTURE_OWNER).await?,
-        [1, 1, 1, 1, 1, 1]
-    );
+    assert_eq!(recap_rows(&database, TENANT_A).await?, [1, 2, 1, 1, 1]);
+    assert_eq!(recap_rows(&database, FIXTURE_OWNER).await?, [1, 1, 1, 1, 1]);
 
     let receipt = delete_tenant(&database.database, &blobs, TENANT_A).await?;
 
-    assert_eq!(receipt.counts.channel_recap_rows, 7);
-    assert_eq!(recap_rows(&database, TENANT_A).await?, [0; 6]);
+    assert_eq!(receipt.counts.channel_recap_rows, 6);
+    assert_eq!(receipt.counts.outbox, 1);
+    assert_eq!(recap_rows(&database, TENANT_A).await?, [0; 5]);
     assert_eq!(
         recap_rows(&database, FIXTURE_OWNER).await?,
-        [1, 1, 1, 1, 1, 1],
+        [1, 1, 1, 1, 1],
         "the other tenant's recap survives"
     );
     assert_eq!(
@@ -550,7 +544,7 @@ async fn delete_tenant_removes_channel_recap_state_of_that_tenant_only()
     .bind(TENANT_A)
     .fetch_one(database.database.pool())
     .await?;
-    assert_eq!(audited, 7, "the audit row carries the recap count");
+    assert_eq!(audited, 6, "the audit row carries the recap count");
     database.cleanup().await?;
     Ok(())
 }

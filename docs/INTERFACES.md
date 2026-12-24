@@ -82,7 +82,7 @@ read-through boundary for the channel-digest service, not a public analysis API.
   (which refuses anything but the canonical rendering) and checks owner, run, reference, window and
   counts against the request.
 - `ChannelRecapPipeline` uses the shared provider seam and two-call budget, stores raw bytes before
-  validation, and commits exactly one typed completion or safe failure through the recap outbox. The
+  validation, and commits exactly one typed completion or safe failure through the outbox. The
   model returns `ChannelRecapModelOutput` (headline, overview, topics, notable items, warnings);
   the pipeline composes the contract versions, language, manifest digest and coverage, adds the
   `context_omitted_sources` warning when sources were omitted, and validates the composed recap.
@@ -95,7 +95,7 @@ read-through boundary for the channel-digest service, not a public analysis API.
 - `DocumentIntake` registers an extracted document under the extractor's context with the
   extractor-owned Document IR blob as provenance, creates the run once and analyses it with the
   article pipeline.
-- `EventOutbox` is the transactional outbox of completion facts and of the deletion acknowledgement
+- `EventOutbox` writes completion facts and the deletion acknowledgement to the transactional outbox
   (`acknowledge_deletion` queues it, or produces it again when it was published more than the re-arm
   window ago); `RepositoryAnalysisConsumer`
   settles a request and queues its terminal fact in the same transaction.

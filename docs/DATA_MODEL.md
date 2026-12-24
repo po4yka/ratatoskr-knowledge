@@ -28,11 +28,9 @@ only `knowledge.*` objects:
 - `channel_recap_runs` carries monotonic manifest, context, provider, persistence, and terminal
   states plus the immutable analysis identity;
 - `channel_recap_manifests` stores the verified canonical manifest projection and its exact digest;
-- `channel_recap_attempts` records at most two raw-response-first provider attempts;
+- `channel_recap_attempts` records at most two raw-response-first provider attempts. One may end
+  `interrupted` when the process stopped while its provider call was in flight;
 - `channel_recap_results` stores one grounded typed recap and exact coverage;
-- `channel_recap_outbox` stores one completion or failure until JetStream acknowledges publication.
-  A recap attempt may end `interrupted` when the process stopped while its provider call was in
-  flight.
 - `source_analysis_inbox` and `source_analysis_heads` claim social and AI-archive deliveries and keep
   the head of each source (the delivery with the greatest `(observed_at, event id)`; superseded
   revisions keep their analyses but leave `search_documents` and `search_projection_inputs` when the
@@ -43,11 +41,11 @@ only `knowledge.*` objects:
   inbound event it came from, so its terminal fact carries the right correlation and causation;
 - `notes_files` orders the changes of one note file by connection sequence, and `notes_disconnections`
   records a removed vault connection, so a late change never recreates a removed note;
-- `event_outbox` holds the completion facts (`knowledge.analysis.completed.v1`,
-  `knowledge.ai_archive_analysis.completed.v1` and the two repository facts) and the deletion
-  acknowledgements, committed with the
-  state change that produced them, unique by a natural dedupe key, until JetStream acknowledges
-  publication;
+- `outbox` holds every message that Knowledge publishes, as a complete event envelope: the completion
+  and failure facts and the deletion acknowledgements, committed with the state change that produced
+  them. It is the outbox table of `ratatoskr-service-runtime` with one more constraint, the closed
+  list of subjects. `message_id` is derived from a natural key of the fact, so the same fact has one
+  row. A published row stays, because it stops a second publication of its fact;
 - `blob_erasure_queue` holds the Knowledge-owned digests of deleted rows until no row references
   them and the bytes are removed. Deletion never enumerates the blob root.
 

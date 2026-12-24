@@ -22,11 +22,8 @@ use ratatoskr_knowledge::{
     BlobStore, ChannelRecapProviderMode, ChannelRecapRunState, ChannelRecapRunStore, Config,
     DigestSourceSecret, IngestProviderMode, ProviderSecret, RateLimiter,
 };
-use ratatoskr_knowledge_service::{
-    EVENTS_STREAM, IngestFamily, Lifecycle, spawn_channel_recap_worker,
-    spawn_ingest_workers_with_provider,
-};
-use tokio::sync::watch;
+use ratatoskr_knowledge_service::{BusWorkers, EVENTS_STREAM, IngestFamily, Lifecycle};
+use tokio_util::sync::CancellationToken;
 
 use crate::fixtures::{
     ARCHIVE_ANALYSIS, ARTICLE_ANALYSIS, CAPTURED, CONTRACT_CONVERSATION, CONVERSATION_ADDED,
@@ -437,35 +434,28 @@ async fn every_knowledge_consumer_runs_and_acknowledges_under_the_pinned_identit
     .await?;
 
     let config = fabric.config(digest_source.address());
-    let lifecycle = Lifecycle::starting_with_channel_recap();
-    lifecycle.require_ingest();
+    let lifecycle = Lifecycle::starting_with_workers();
     lifecycle.mark_listener_bound(ratatoskr_knowledge_service::Listener::Operator);
     lifecycle.mark_listener_bound(ratatoskr_knowledge_service::Listener::Api);
     lifecycle.mark_ready();
-    let (drain, receiver) = watch::channel(false);
-    let recap_worker = spawn_channel_recap_worker(
-        config.clone(),
-        database.database.clone(),
-        blobs.clone(),
-        lifecycle.clone(),
-        receiver.clone(),
-        Arc::new(RateLimiter::new(Duration::ZERO)),
-        Arc::new(ratatoskr_knowledge_service::Metrics::new()),
-    );
-    let ingest_worker = spawn_ingest_workers_with_provider(
+    let shutdown = CancellationToken::new();
+    let workers = BusWorkers::new(
         config,
         database.database.clone(),
         blobs,
         lifecycle.clone(),
-        receiver,
+        Arc::new(RateLimiter::new(Duration::ZERO)),
+        Arc::new(ratatoskr_knowledge_service::Metrics::new()),
+    )
+    .start_with_provider(
+        shutdown.clone(),
         routed(&[
             ("article_prompt_v1", ARTICLE_ANALYSIS),
             ("social_prompt_v1", SOCIAL_ANALYSIS),
             ("archive_prompt_v1", ARCHIVE_ANALYSIS),
             ("repository_prompt_v1", REPOSITORY_ANALYSIS_ABSENT),
         ]),
-        Arc::new(ratatoskr_knowledge_service::Metrics::new()),
-    );
+    )?;
     eventually("both workers report ready under the identity", || async {
         Ok(lifecycle.is_ready())
     })
@@ -502,9 +492,8 @@ async fn every_knowledge_consumer_runs_and_acknowledges_under_the_pinned_identit
         "the process is still ready after it served every durable"
     );
 
-    let _ignored = drain.send(true);
-    tokio::time::timeout(Duration::from_secs(10), recap_worker).await??;
-    tokio::time::timeout(Duration::from_secs(10), ingest_worker).await??;
+    shutdown.cancel();
+    tokio::time::timeout(Duration::from_secs(15), workers).await???;
     database.cleanup().await?;
     Ok(())
 }
@@ -600,30 +589,23 @@ async fn knowledge_workers_complete_jetstream_requests_under_their_inbox_prefix(
     let blobs = BlobStore::new(blobs_root.path(), 1_048_576);
     let digest_source = HttpStub::start(vec![("/ready".to_owned(), 200, Vec::new())]).await?;
     let config = fabric.config(digest_source.address());
-    let lifecycle = Lifecycle::starting_with_channel_recap();
-    lifecycle.require_ingest();
+    let lifecycle = Lifecycle::starting_with_workers();
     lifecycle.mark_listener_bound(ratatoskr_knowledge_service::Listener::Operator);
     lifecycle.mark_listener_bound(ratatoskr_knowledge_service::Listener::Api);
     lifecycle.mark_ready();
-    let (drain, receiver) = watch::channel(false);
-    let recap_worker = spawn_channel_recap_worker(
-        config.clone(),
-        database.database.clone(),
-        blobs.clone(),
-        lifecycle.clone(),
-        receiver.clone(),
-        Arc::new(RateLimiter::new(Duration::ZERO)),
-        Arc::new(ratatoskr_knowledge_service::Metrics::new()),
-    );
-    let ingest_worker = spawn_ingest_workers_with_provider(
+    let shutdown = CancellationToken::new();
+    let workers = BusWorkers::new(
         config,
         database.database.clone(),
         blobs,
         lifecycle.clone(),
-        receiver,
-        routed(&[("article_prompt_v1", ARTICLE_ANALYSIS)]),
+        Arc::new(RateLimiter::new(Duration::ZERO)),
         Arc::new(ratatoskr_knowledge_service::Metrics::new()),
-    );
+    )
+    .start_with_provider(
+        shutdown.clone(),
+        routed(&[("article_prompt_v1", ARTICLE_ANALYSIS)]),
+    )?;
     eventually(
         "both workers verify their durables under the prefix",
         || async { Ok(lifecycle.is_ready()) },
@@ -649,9 +631,8 @@ async fn knowledge_workers_complete_jetstream_requests_under_their_inbox_prefix(
     })
     .await?;
 
-    let _ignored = drain.send(true);
-    tokio::time::timeout(Duration::from_secs(10), recap_worker).await??;
-    tokio::time::timeout(Duration::from_secs(10), ingest_worker).await??;
+    shutdown.cancel();
+    tokio::time::timeout(Duration::from_secs(15), workers).await???;
     database.cleanup().await?;
     Ok(())
 }

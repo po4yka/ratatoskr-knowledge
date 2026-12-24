@@ -80,8 +80,6 @@ pub struct ChannelRecapConfig {
     /// Optional absolute `NKey` seed file; loopback scripted profiles may use anonymous NATS.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub bus_credentials_file: Option<PathBuf>,
-    /// Maximum messages pulled per batch.
-    pub fetch_batch: u32,
     /// Exact durable acknowledgement deadline: always [`CHANNEL_RECAP_ACK_WAIT_SECONDS`] when
     /// loaded from the environment.
     pub ack_wait_seconds: u64,
@@ -627,7 +625,6 @@ impl Default for Config {
                 bus_durable: "ratatoskr_knowledge_channel_recap".to_owned(),
                 bus_subject: "cmd.knowledge.channel_digest_recap.requested.v1".to_owned(),
                 bus_credentials_file: None,
-                fetch_batch: 1,
                 ack_wait_seconds: CHANNEL_RECAP_ACK_WAIT_SECONDS,
             },
             ingest: IngestConfig::default(),

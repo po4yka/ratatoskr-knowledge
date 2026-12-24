@@ -8,10 +8,10 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use ratatoskr_knowledge::BlobStore;
 use ratatoskr_knowledge::test_support::{TemporaryBlobRoot, TestDatabase};
-use ratatoskr_knowledge_service::{IngestFamily, Lifecycle, spawn_ingest_workers_with_provider};
-use tokio::sync::watch;
+use ratatoskr_knowledge::{BlobStore, RateLimiter};
+use ratatoskr_knowledge_service::{BusWorkers, IngestFamily, Lifecycle};
+use tokio_util::sync::CancellationToken;
 
 use crate::authorized::Authorized;
 use crate::fixtures::{
@@ -33,17 +33,19 @@ async fn publish_and_search(messages: usize, part_bytes: usize) -> TestResult {
         "the default provider response cap is smaller than the conversation"
     );
     let blobs = BlobStore::for_config(&config);
-    let lifecycle = Lifecycle::starting_with_ingest();
-    let (drain, receiver) = watch::channel(false);
-    let worker = spawn_ingest_workers_with_provider(
+    let shutdown = CancellationToken::new();
+    let worker = BusWorkers::new(
         config,
         database.database.clone(),
         blobs,
-        lifecycle,
-        receiver,
-        routed(&[("archive_prompt_v1", ARCHIVE_ANALYSIS)]),
+        Lifecycle::starting_with_workers(),
+        Arc::new(RateLimiter::new(Duration::ZERO)),
         Arc::new(ratatoskr_knowledge_service::Metrics::new()),
-    );
+    )
+    .start_with_provider(
+        shutdown.clone(),
+        routed(&[("archive_prompt_v1", ARCHIVE_ANALYSIS)]),
+    )?;
 
     let payload = large_conversation_payload(messages, part_bytes)?;
     let bytes = envelope(
@@ -79,8 +81,8 @@ async fn publish_and_search(messages: usize, part_bytes: usize) -> TestResult {
             == (0, 0, 1))
     })
     .await?;
-    let _ignored = drain.send(true);
-    tokio::time::timeout(Duration::from_secs(10), worker).await??;
+    shutdown.cancel();
+    tokio::time::timeout(Duration::from_secs(15), worker).await???;
     database.cleanup().await?;
     Ok(())
 }

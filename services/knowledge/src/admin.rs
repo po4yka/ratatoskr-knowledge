@@ -6,17 +6,15 @@ use axum::http::{HeaderValue, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::Response;
 use axum::routing::get;
+use ratatoskr_service_runtime::Readiness;
 
 use crate::Metrics;
 
 const STORAGE_READY: u8 = 1;
-const CHANNEL_RECAP_REQUIRED: u8 = 2;
-const CHANNEL_RECAP_READY: u8 = 4;
-const DRAINING: u8 = 8;
-const INGEST_REQUIRED: u8 = 16;
-const INGEST_READY: u8 = 32;
-const OPERATOR_BOUND: u8 = 64;
-const API_BOUND: u8 = 128;
+const WORKERS_REQUIRED: u8 = 2;
+const DRAINING: u8 = 4;
+const OPERATOR_BOUND: u8 = 8;
+const API_BOUND: u8 = 16;
 
 /// One of the two HTTP listeners the readiness check waits for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -31,55 +29,34 @@ pub enum Listener {
 #[derive(Debug, Clone)]
 pub struct Lifecycle {
     state: Arc<AtomicU8>,
+    workers: Readiness,
 }
 
 impl Lifecycle {
-    /// Creates a starting lifecycle.
+    /// Creates a starting lifecycle of a process without bus workers.
     #[must_use]
     pub fn starting() -> Self {
-        Self {
-            state: Arc::new(AtomicU8::new(0)),
-        }
+        Self::with_state(0)
     }
 
-    /// Creates a starting lifecycle that will require recap dependencies.
+    /// Creates a starting lifecycle that is ready only while every bus worker is.
     #[must_use]
-    pub fn starting_with_channel_recap() -> Self {
+    pub fn starting_with_workers() -> Self {
+        Self::with_state(WORKERS_REQUIRED)
+    }
+
+    fn with_state(state: u8) -> Self {
         Self {
-            state: Arc::new(AtomicU8::new(CHANNEL_RECAP_REQUIRED)),
+            state: Arc::new(AtomicU8::new(state)),
+            workers: Readiness::new(),
         }
     }
 
-    /// Creates a starting lifecycle that will require the ingest consumers.
+    /// The readiness that the supervisor of the bus workers reports to. It is not ready until the
+    /// first worker is, so a process that still waits for the bus is not ready either.
     #[must_use]
-    pub fn starting_with_ingest() -> Self {
-        Self {
-            state: Arc::new(AtomicU8::new(INGEST_REQUIRED)),
-        }
-    }
-
-    /// Makes readiness depend on the ingest consumers as well.
-    pub fn require_ingest(&self) {
-        self.state.fetch_or(INGEST_REQUIRED, Ordering::AcqRel);
-    }
-
-    /// Records whether every ingest consumer is verified and the completion publisher is healthy.
-    pub fn set_ingest_ready(&self, ready: bool) {
-        if ready {
-            self.state.fetch_or(INGEST_READY, Ordering::AcqRel);
-        } else {
-            self.state.fetch_and(!INGEST_READY, Ordering::AcqRel);
-        }
-    }
-
-    /// Records whether the recap worker's bus connection and durable are verified. The digest
-    /// source is deliberately not part of it (XR-021 CONTRACTS.md R3-09).
-    pub fn set_channel_recap_ready(&self, ready: bool) {
-        if ready {
-            self.state.fetch_or(CHANNEL_RECAP_READY, Ordering::AcqRel);
-        } else {
-            self.state.fetch_and(!CHANNEL_RECAP_READY, Ordering::AcqRel);
-        }
+    pub fn workers(&self) -> Readiness {
+        self.workers.clone()
     }
 
     /// Records that one listener is bound; readiness waits for both.
@@ -102,7 +79,7 @@ impl Lifecycle {
     }
 
     /// Whether `/ready` would report ready: storage is up, both listeners are bound, no drain has
-    /// begun, and every required worker is ready.
+    /// begun, and every bus worker is ready.
     #[must_use]
     pub fn is_ready(&self) -> bool {
         let state = self.state.load(Ordering::Acquire);
@@ -110,8 +87,7 @@ impl Lifecycle {
             && state & OPERATOR_BOUND != 0
             && state & API_BOUND != 0
             && state & DRAINING == 0
-            && (state & CHANNEL_RECAP_REQUIRED == 0 || state & CHANNEL_RECAP_READY != 0)
-            && (state & INGEST_REQUIRED == 0 || state & INGEST_READY != 0)
+            && (state & WORKERS_REQUIRED == 0 || self.workers.is_ready())
     }
 }
 /// Shared state behind every operator-plane route.

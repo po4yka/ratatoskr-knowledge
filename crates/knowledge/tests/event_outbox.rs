@@ -3,7 +3,7 @@
 
 use std::time::Duration;
 
-use ratatoskr_event_envelope::EventPayload as _;
+use ratatoskr_event_envelope::{EventEnvelope, EventPayload as _};
 use ratatoskr_identifiers::{EntityRef, TenantRef};
 use ratatoskr_knowledge::test_support::TestDatabase;
 use ratatoskr_knowledge::{
@@ -44,7 +44,7 @@ async fn age_publication(
 ) -> Result<(), sqlx::Error> {
     // The interval is a `&'static str` literal chosen by the test.
     sqlx::query(sqlx::AssertSqlSafe(format!(
-        "update knowledge.event_outbox set published_at = now() - interval '{interval}'"
+        "update knowledge.outbox set published_at = now() - interval '{interval}'"
     )))
     .execute(database.database.pool())
     .await?;
@@ -54,20 +54,21 @@ async fn age_publication(
 async fn outbox_rows(database: &TestDatabase) -> Result<(i64, i64), sqlx::Error> {
     sqlx::query_as(
         "select count(*), count(*) filter (where published_at is null)
-         from knowledge.event_outbox",
+         from knowledge.outbox",
     )
     .fetch_one(database.database.pool())
     .await
 }
 
-#[test]
-fn the_deletion_acknowledgement_is_a_published_subject() {
-    let subject = OutboxSubject::parse("knowledge.deletion.acknowledged.v1");
-    assert_eq!(subject, Some(OutboxSubject::DeletionAcknowledged));
-    assert_eq!(
-        OutboxSubject::DeletionAcknowledged.as_str(),
-        KnowledgeDeletionAcknowledged::EVENT_TYPE
-    );
+/// The one queued message: its id, its subject and its envelope.
+async fn queued(
+    database: &TestDatabase,
+) -> Result<(uuid::Uuid, String, EventEnvelope), Box<dyn std::error::Error>> {
+    let (id, subject, payload): (uuid::Uuid, String, serde_json::Value) =
+        sqlx::query_as("select message_id, subject, payload from knowledge.outbox")
+            .fetch_one(database.database.pool())
+            .await?;
+    Ok((id, subject, serde_json::from_value(payload)?))
 }
 
 #[tokio::test]
@@ -80,15 +81,17 @@ async fn an_acknowledgement_is_stored_and_published_as_a_valid_envelope() -> Tes
         EnqueueOutcome::Inserted
     );
 
-    let rows = outbox.claim_unpublished(10).await?;
-    assert_eq!(rows.len(), 1);
-    let envelope = rows[0].envelope()?;
+    let (message_id, subject, envelope) = queued(&database).await?;
+    assert_eq!(
+        subject,
+        format!("evt.{}", KnowledgeDeletionAcknowledged::EVENT_TYPE)
+    );
     assert_eq!(
         envelope.event_type.to_wire(),
-        "knowledge.deletion.acknowledged.v1"
+        OutboxSubject::DeletionAcknowledged.as_str()
     );
     assert_eq!(envelope.producer.as_str(), "ratatoskr-knowledge");
-    assert_eq!(envelope.event_id.0, rows[0].outbox_id);
+    assert_eq!(envelope.event_id.0, message_id);
     assert_eq!(envelope.aggregate_id.to_wire(), SUBJECT);
     assert_eq!(envelope.correlation_id.to_wire(), CORRELATION);
     assert_eq!(
@@ -107,10 +110,13 @@ async fn an_acknowledgement_is_stored_and_published_as_a_valid_envelope() -> Tes
     assert_eq!(payload.subject.to_wire(), SUBJECT);
     assert_eq!(payload.outcome, DeletionAckOutcome::Applied);
     assert_eq!(payload.refusal, None);
-    let dedupe: String = sqlx::query_scalar("select dedupe_key from knowledge.event_outbox")
-        .fetch_one(database.database.pool())
+
+    // The id comes from the acknowledged event, so it is the same without the first row.
+    sqlx::query("delete from knowledge.outbox")
+        .execute(database.database.pool())
         .await?;
-    assert_eq!(dedupe, format!("deletion_ack:{TOMBSTONE_EVENT}"));
+    outbox.acknowledge_deletion(applied()?, REARM).await?;
+    assert_eq!(queued(&database).await?.0, message_id);
     database.cleanup().await?;
     Ok(())
 }
@@ -128,8 +134,9 @@ async fn a_foreign_subject_is_acknowledged_as_refused() -> TestResult {
 
     outbox.acknowledge_deletion(refused, REARM).await?;
 
-    let payload = outbox.claim_unpublished(10).await?[0]
-        .envelope()?
+    let payload = queued(&database)
+        .await?
+        .2
         .payload_as::<KnowledgeDeletionAcknowledged>()?;
     assert_eq!(payload.family, DeletionAckFamily::Social);
     assert_eq!(payload.outcome, DeletionAckOutcome::Refused);
@@ -152,8 +159,12 @@ async fn a_repeat_re_arms_only_a_row_published_longer_ago_than_the_window() -> T
         EnqueueOutcome::Unchanged,
         "an unpublished row is already on its way"
     );
-    let row = outbox.claim_unpublished(10).await?.remove(0);
-    outbox.mark_published(row.outbox_id).await?;
+    let (message_id, ..) = queued(&database).await?;
+    sqlx::query(
+        "update knowledge.outbox set published_at = now(), stream_sequence = 7, attempt_count = 3",
+    )
+    .execute(database.database.pool())
+    .await?;
 
     assert_eq!(
         outbox.acknowledge_deletion(applied()?, REARM).await?,
@@ -179,11 +190,19 @@ async fn a_repeat_re_arms_only_a_row_published_longer_ago_than_the_window() -> T
         (1, 1),
         "the same row is unpublished again"
     );
-    let rearmed = outbox.claim_unpublished(10).await?.remove(0);
     assert_eq!(
-        rearmed.outbox_id, row.outbox_id,
+        queued(&database).await?.0,
+        message_id,
         "the same id, so the same Nats-Msg-Id"
     );
+    let starts_again: bool = sqlx::query_scalar(
+        "select attempt_count = 0 and stream_sequence is null and next_attempt_at <= clock_timestamp()
+                and enqueued_at > clock_timestamp() - interval '1 minute'
+         from knowledge.outbox",
+    )
+    .fetch_one(database.database.pool())
+    .await?;
+    assert!(starts_again, "the relay treats it as a new message");
 
     assert_eq!(
         outbox.acknowledge_deletion(applied()?, REARM).await?,

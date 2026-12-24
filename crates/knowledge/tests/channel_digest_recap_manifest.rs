@@ -605,8 +605,9 @@ async fn manifest_retrieval_is_bounded_and_resumes_after_restart()
     assert_eq!(exhausted_transport.request_count()?, 2);
     let terminal: (String, i16, Option<String>, i64) = sqlx::query_as(
         "select state, manifest_attempt_count, failure_code,
-                (select count(*) from knowledge.channel_recap_outbox
-                 where recap_run_id = $1)
+                (select count(*) from knowledge.outbox
+                 where payload #>> '{payload,digest_run_id}' = (
+                 select digest_run_id::text from knowledge.channel_recap_runs where recap_run_id = $1))
          from knowledge.channel_recap_runs where recap_run_id = $1",
     )
     .bind(exhausted_run_id)
@@ -622,7 +623,8 @@ async fn manifest_retrieval_is_bounded_and_resumes_after_restart()
         )
     );
     let payload: serde_json::Value = sqlx::query_scalar(
-        "select payload from knowledge.channel_recap_outbox where recap_run_id = $1",
+        "select payload from knowledge.outbox where payload #>> '{payload,digest_run_id}' = (
+                 select digest_run_id::text from knowledge.channel_recap_runs where recap_run_id = $1)",
     )
     .bind(exhausted_run_id)
     .fetch_one(exhausted_database.database.pool())
@@ -713,8 +715,9 @@ async fn a_gone_manifest_settles_at_once_and_is_not_retried()
     assert_eq!(transport.request_count()?, 1, "no second request, no retry");
     let terminal: (String, i16, Option<String>, i64) = sqlx::query_as(
         "select state, manifest_attempt_count, failure_code,
-                (select count(*) from knowledge.channel_recap_outbox
-                 where recap_run_id = $1)
+                (select count(*) from knowledge.outbox
+                 where payload #>> '{payload,digest_run_id}' = (
+                 select digest_run_id::text from knowledge.channel_recap_runs where recap_run_id = $1))
          from knowledge.channel_recap_runs where recap_run_id = $1",
     )
     .bind(run_id)

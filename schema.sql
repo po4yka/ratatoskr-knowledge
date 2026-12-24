@@ -151,7 +151,7 @@ create table if not exists knowledge.deletion_records (
     repository_analysis_requests_deleted integer not null default 0,
     ai_archive_tombstones_deleted integer not null default 0,
     social_tombstones_deleted integer not null default 0,
-    event_outbox_deleted integer not null default 0,
+    outbox_deleted integer not null default 0,
     channel_recap_rows_deleted integer not null default 0,
     notes_files_deleted integer not null default 0,
     notes_disconnections_deleted integer not null default 0,
@@ -425,20 +425,6 @@ create table if not exists knowledge.channel_recap_results (
     constraint channel_recap_results_result_object_check check (jsonb_typeof(result) = 'object'),
     constraint channel_recap_results_coverage_object_check check (jsonb_typeof(coverage) = 'object'),
     constraint channel_recap_results_digest_check check (result_digest_hex ~ '^[0-9a-f]{64}$')
-);
-
-create table if not exists knowledge.channel_recap_outbox (
-    outbox_id uuid primary key,
-    recap_run_id uuid not null unique references knowledge.channel_recap_runs(recap_run_id),
-    subject text not null,
-    payload jsonb not null,
-    created_at timestamptz not null default now(),
-    published_at timestamptz,
-    constraint channel_recap_outbox_subject_check check (subject in (
-        'knowledge.channel_digest_recap.completed.v1',
-        'knowledge.channel_digest_recap.failed.v1'
-    )),
-    constraint channel_recap_outbox_payload_object_check check (jsonb_typeof(payload) = 'object')
 );
 
 -- Authoritative archive deletion facts are retained after their derived source snapshots are
@@ -761,34 +747,50 @@ create table if not exists knowledge.embedding_failures (
     )
 );
 
--- Completion facts are committed with the state change that produced them and published from here
--- (XR-021 CONTRACTS.md S09). The unique dedupe key makes enqueueing a redelivery idempotent; the
--- channel recap keeps its own outbox.
-create table if not exists knowledge.event_outbox (
-    outbox_id uuid primary key,
-    subject text not null,
-    tenant_ref text not null,
-    aggregate_id text not null,
-    correlation_id text not null,
-    causation_id text,
-    payload jsonb not null,
-    dedupe_key text not null,
-    created_at timestamptz not null default now(),
-    published_at timestamptz,
-    constraint event_outbox_subject_check check (subject in (
-        'knowledge.analysis.completed.v1',
-        'knowledge.ai_archive_analysis.completed.v1',
-        'knowledge.repository_analysis.completed.v1',
-        'knowledge.repository_analysis.failed.v1',
-        'knowledge.deletion.acknowledged.v1'
-    )),
-    constraint event_outbox_payload_object_check check (jsonb_typeof(payload) = 'object'),
-    constraint event_outbox_dedupe_key unique (dedupe_key)
+-- The outbox of ratatoskr-service-runtime (crates/service-runtime/sql/messaging.sql in
+-- ratatoskr-contracts), with one check of our own: the closed list of subjects. The payload is the
+-- whole envelope. The message id is derived from the natural identity of the fact, so a published
+-- row must stay: it is what drops the fact of a redelivery.
+create table if not exists knowledge.outbox (
+    message_id       uuid        primary key,
+    position         bigint      generated always as identity,
+    subject          text        not null,
+    payload          jsonb       not null,
+    enqueued_at      timestamptz not null default clock_timestamp(),
+    attempt_count    integer     not null default 0,
+    next_attempt_at  timestamptz not null default clock_timestamp(),
+    claimed_by       uuid,
+    claimed_until    timestamptz,
+    published_at     timestamptz,
+    stream_sequence  bigint,
+    last_error       text,
+    undeliverable_at timestamptz,
+
+    constraint outbox_subject_is_a_message_subject
+        check (subject ~ '^(cmd|evt)(\.[a-z][a-z0-9_-]*){2,}\.v[1-9][0-9]*$'),
+    constraint outbox_payload_is_an_object
+        check (jsonb_typeof(payload) = 'object'),
+    constraint outbox_attempt_count_is_not_negative
+        check (attempt_count >= 0),
+    constraint outbox_claim_is_whole
+        check ((claimed_by is null) = (claimed_until is null)),
+    constraint outbox_last_error_is_a_class
+        check (last_error ~ '^[a-z][a-z0-9_]{0,63}$'),
+    constraint outbox_has_one_final_state
+        check (published_at is null or undeliverable_at is null),
+    constraint outbox_subject_is_ours check (subject in (
+        'evt.knowledge.analysis.completed.v1',
+        'evt.knowledge.ai_archive_analysis.completed.v1',
+        'evt.knowledge.repository_analysis.completed.v1',
+        'evt.knowledge.repository_analysis.failed.v1',
+        'evt.knowledge.deletion.acknowledged.v1',
+        'evt.knowledge.channel_digest_recap.completed.v1',
+        'evt.knowledge.channel_digest_recap.failed.v1'
+    ))
 );
 
-create index if not exists event_outbox_unpublished_idx
-    on knowledge.event_outbox (created_at, outbox_id)
-    where published_at is null;
+create index if not exists outbox_unpublished_idx on knowledge.outbox (position)
+    where published_at is null and undeliverable_at is null;
 
 -- A removed social source is claimed once and kept as the ordering guard: an older capture that is
 -- delivered after the removal must not bring the source back.
