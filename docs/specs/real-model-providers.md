@@ -100,7 +100,7 @@ The fact alone decides, in one place (`AnalysisWork::of`). The length of the que
 | Fact | Work |
 |---|---|
 | AI archive conversation or project | archive |
-| Social post with `data_export`, `official_api` or `legacy_import`, and without an operation | archive |
+| Social post with `data_export` or `official_api`, and without an operation | archive |
 | Social post with an operation, or with another way of acquisition | new |
 | Document, note, repository request, channel recap | new |
 
