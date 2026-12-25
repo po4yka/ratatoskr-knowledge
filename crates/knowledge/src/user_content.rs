@@ -2,8 +2,10 @@
 
 mod follow;
 mod library;
+mod waiting;
 
 pub(crate) use follow::{follow_source, move_to_output};
+pub(crate) use waiting::{give_to_shown, wait_after_archive, wait_for_next_analysis};
 
 pub use library::{
     AnalysisTag, CollectionEntry, CollectionPage, CollectionSummary, TagSummary, UserContentList,
@@ -227,6 +229,17 @@ pub async fn merge_tags(
     }
     sqlx::query("insert into knowledge.analysis_taggings (tag_id,output_id,tenant_ref) select $1,output_id,tenant_ref from knowledge.analysis_taggings where tag_id=$2 and tenant_ref=$3 on conflict do nothing")
         .bind(destination).bind(source).bind(tenant).execute(&mut *tx).await.map_err(UserContentError::Database)?;
+    sqlx::query(
+        "insert into knowledge.waiting_taggings (tag_id, tenant_ref, source_id, created_at)
+         select $1, tenant_ref, source_id, created_at from knowledge.waiting_taggings
+         where tag_id = $2 and tenant_ref = $3 on conflict do nothing",
+    )
+    .bind(destination)
+    .bind(source)
+    .bind(tenant)
+    .execute(&mut *tx)
+    .await
+    .map_err(UserContentError::Database)?;
     sqlx::query("delete from knowledge.tags where tag_id=$1 and tenant_ref=$2")
         .bind(source)
         .bind(tenant)
@@ -275,13 +288,15 @@ pub async fn add_collection_item(
     let mut tx = pool.begin().await.map_err(UserContentError::Database)?;
     lock_collection(&mut tx, tenant, collection).await?;
     ensure_target(&mut tx, tenant, target).await?;
-    let count: u32 = count_items(&mut tx, collection).await?;
-    let position = position.unwrap_or(count);
-    if position > count {
-        return Err(UserContentError::Invalid);
-    }
-    sqlx::query("update knowledge.collection_items set position=position+1 where collection_id=$1 and position >= $2").bind(collection).bind(as_i32(position)?).execute(&mut *tx).await.map_err(UserContentError::Database)?;
-    insert_item(&mut tx, tenant, collection, target, position).await?;
+    let (listed, all) = count_items(&mut tx, collection).await?;
+    let position = position.unwrap_or(listed);
+    let place = if position == listed {
+        all
+    } else {
+        listed_place(&mut tx, collection, position).await?
+    };
+    sqlx::query("update knowledge.collection_items set position=position+1 where collection_id=$1 and position >= $2").bind(collection).bind(as_i32(place)?).execute(&mut *tx).await.map_err(UserContentError::Database)?;
+    insert_item(&mut tx, tenant, collection, target, place).await?;
     touch(&mut tx, collection).await?;
     tx.commit().await.map_err(UserContentError::Database)?;
     Ok(CollectionItem { position, target })
@@ -301,11 +316,7 @@ pub async fn move_collection_item(
     let mut tx = pool.begin().await.map_err(UserContentError::Database)?;
     lock_collection(&mut tx, tenant, collection).await?;
     let current = item_position(&mut tx, collection, target).await?;
-    let count = count_items(&mut tx, collection).await?;
-    let last = count.checked_sub(1).ok_or(UserContentError::NotFound)?;
-    if destination > last {
-        return Err(UserContentError::Invalid);
-    }
+    let destination = listed_place(&mut tx, collection, destination).await?;
     if current != destination {
         sqlx::query("update knowledge.collection_items set position=case when $3>$2 and position>$2 and position<=$3 then position-1 when $3<$2 and position>=$3 and position<$2 then position+1 else position end where collection_id=$1")
         .bind(collection).bind(as_i32(current)?).bind(as_i32(destination)?).execute(&mut *tx).await.map_err(UserContentError::Database)?;
@@ -610,18 +621,40 @@ async fn close_gaps(
     .map_err(UserContentError::Database)?;
     Ok(())
 }
+/// The items that a list shows, and all of them with the places that wait for an analysis.
 async fn count_items(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     collection: Uuid,
-) -> Result<u32, UserContentError> {
-    let count: i64 = sqlx::query_scalar(
-        "select count(*) from knowledge.collection_items where collection_id=$1",
+) -> Result<(u32, u32), UserContentError> {
+    let (listed, all): (i64, i64) = sqlx::query_as(
+        "select count(*) filter (where waiting_source_id is null), count(*)
+         from knowledge.collection_items where collection_id=$1",
     )
     .bind(collection)
     .fetch_one(&mut **tx)
     .await
     .map_err(UserContentError::Database)?;
-    u32::try_from(count).map_err(|_| UserContentError::DatabaseValue)
+    let count = |value| u32::try_from(value).map_err(|_| UserContentError::DatabaseValue);
+    Ok((count(listed)?, count(all)?))
+}
+/// The stored place of the item that a list shows at `position`. The places that wait for an
+/// analysis are between the items, and no list counts them.
+async fn listed_place(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    collection: Uuid,
+    position: u32,
+) -> Result<u32, UserContentError> {
+    let place: Option<i32> = sqlx::query_scalar(
+        "select position from knowledge.collection_items
+         where collection_id=$1 and waiting_source_id is null order by position limit 1 offset $2",
+    )
+    .bind(collection)
+    .bind(i64::from(position))
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(UserContentError::Database)?;
+    u32::try_from(place.ok_or(UserContentError::Invalid)?)
+        .map_err(|_| UserContentError::DatabaseValue)
 }
 async fn ensure_target(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,

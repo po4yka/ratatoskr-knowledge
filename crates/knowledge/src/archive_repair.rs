@@ -13,7 +13,8 @@ use sqlx::{Postgres, Transaction};
 use uuid::Uuid;
 
 use crate::deletion::{Spared, execute_deletion_except};
-use crate::user_content::move_to_output;
+use crate::search::lock_source;
+use crate::user_content::{move_to_output, wait_for_next_analysis};
 use crate::{DeletionScope, PersistenceError, SourceInboxError};
 
 const OWNER_CONTEXT: &str = "ratatoskr-knowledge";
@@ -42,7 +43,7 @@ pub(crate) type PreviousHead = (Uuid, String);
 ///
 /// The event ids decide what is between: a producer mints them in order, whatever the order of
 /// their arrival. An analysis of the same text with the same title stays. What the user keeps moves
-/// to an analysis that stays.
+/// to an analysis that stays, or waits for the next one.
 ///
 /// # Errors
 ///
@@ -205,12 +206,15 @@ async fn says_the_same(
 }
 
 /// Moves the tags, the favorite and the collection places of the analyses that go to the newest one
-/// with one of `digests`.
+/// with one of `digests`. When there is none they wait for the next analysis of the source.
 async fn keep_user_content(
     transaction: &mut Transaction<'_, Postgres>,
     fact: &ArchiveFact<'_>,
     digests: &[String],
 ) -> Result<(), SourceInboxError> {
+    lock_source(transaction, fact.tenant_ref, fact.source_id)
+        .await
+        .map_err(PersistenceError::Query)?;
     let outputs: Vec<(Uuid, bool)> = sqlx::query_as(
         "select output.output_id, revision.content_digest_hex = any($4) and output.accepted
          from knowledge.source_refs revision
@@ -227,16 +231,16 @@ async fn keep_user_content(
     .fetch_all(&mut **transaction)
     .await
     .map_err(PersistenceError::Query)?;
-    let Some(kept) = outputs.iter().find(|(_, stays)| *stays).map(|(id, _)| *id) else {
-        return Ok(());
-    };
+    let kept = outputs.iter().find(|(_, stays)| *stays).map(|(id, _)| *id);
     let others: Vec<Uuid> = outputs
         .into_iter()
         .map(|(id, _)| id)
-        .filter(|id| *id != kept)
+        .filter(|id| Some(*id) != kept)
         .collect();
-    move_to_output(transaction, kept, &others)
-        .await
-        .map_err(PersistenceError::Query)?;
+    match kept {
+        Some(kept) => move_to_output(transaction, kept, &others).await,
+        None => wait_for_next_analysis(transaction, fact.tenant_ref, fact.source_id, &others).await,
+    }
+    .map_err(PersistenceError::Query)?;
     Ok(())
 }

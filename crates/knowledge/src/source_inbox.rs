@@ -12,6 +12,7 @@ use crate::archive_repair::{
     ArchiveFact, PreviousHead, apply_delivered_repairs, remove_earlier_revisions,
 };
 use crate::social_removal::{capture_instant, removal_blocks};
+use crate::user_content::{give_to_shown, wait_after_archive};
 use crate::{Database, DeletionError, DeletionScope, PersistenceError, execute_deletion};
 
 /// Complete source fact for an archived conversation, including immutable import provenance.
@@ -356,16 +357,7 @@ impl<'a> SourceInbox<'a> {
             return Ok(SourceInboxAdmission::Duplicate);
         }
         record_tombstone(&mut transaction, event_id, tombstone).await?;
-        execute_deletion(&mut transaction, &deletion_scope).await?;
-        if matches!(deletion_scope, DeletionScope::Archive { .. }) {
-            apply_delivered_repairs(
-                &mut transaction,
-                event_id,
-                &delivery.tenant_ref,
-                tombstone.observed_at,
-            )
-            .await?;
-        }
+        delete_subject(&mut transaction, event_id, tombstone, &deletion_scope).await?;
         transaction
             .commit()
             .await
@@ -378,7 +370,8 @@ impl<'a> SourceInbox<'a> {
     ///
     /// The head of a source stays, because its analysis reads the stored snapshot. A delivery that
     /// waits in the database stays, because its handler has to know it again. The receipt of a
-    /// tombstone stays, because its producer repeats it until it sees the acknowledgement. `age`
+    /// tombstone stays, because its producer repeats it until it sees the acknowledgement. What the
+    /// user kept on a conversation that no repair brought back goes, and is counted too. `age`
     /// must exceed the 7 days for which the streams keep a message.
     ///
     /// # Errors
@@ -408,6 +401,15 @@ impl<'a> SourceInbox<'a> {
                  limit $2 for update skip locked)
              delete from knowledge.ai_archive_object_inbox gone using old
              where gone.event_id = old.event_id",
+            // A repair after an archive deletion is not older than the messages of the streams.
+            "with old as materialized (
+                 select w.tenant_ref, w.source_id from knowledge.waiting_sources w
+                 where w.waiting_since < now() - make_interval(secs => $1::double precision)
+                   and not exists (select 1 from knowledge.source_analysis_heads h
+                                   where h.tenant_ref = w.tenant_ref and h.source_id = w.source_id)
+                 limit $2 for update skip locked)
+             delete from knowledge.waiting_sources gone using old
+             where gone.tenant_ref = old.tenant_ref and gone.source_id = old.source_id",
         ] {
             deleted += sqlx::query(statement)
                 .bind(age.as_secs_f64())
@@ -583,6 +585,33 @@ impl<'a> SourceInbox<'a> {
     }
 }
 
+/// Deletes what a tombstone names. After an archive, what the user keeps on its sources waits for
+/// their repairs, and those that were delivered before the tombstone are applied.
+async fn delete_subject(
+    transaction: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    event_id: uuid::Uuid,
+    tombstone: &AiArchiveTombstone,
+    scope: &DeletionScope,
+) -> Result<(), SourceInboxError> {
+    let DeletionScope::Archive {
+        tenant_ref,
+        ai_archive_id,
+    } = scope
+    else {
+        execute_deletion(transaction, scope).await?;
+        return Ok(());
+    };
+    wait_after_archive(transaction, tenant_ref, ai_archive_id)
+        .await
+        .map_err(PersistenceError::Query)?;
+    execute_deletion(transaction, scope).await?;
+    apply_delivered_repairs(transaction, event_id, tenant_ref, tombstone.observed_at).await?;
+    give_to_shown(transaction, tenant_ref)
+        .await
+        .map_err(PersistenceError::Query)?;
+    Ok(())
+}
+
 async fn subject_belongs_only_to_another_tenant(
     transaction: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     scope: &DeletionScope,
@@ -613,7 +642,9 @@ async fn subject_belongs_only_to_another_tenant(
                  exists(select 1 from knowledge.source_refs
                         where owner_context = $1 and source_document_id = $2),
                  exists(select 1 from knowledge.source_refs
-                        where owner_context = $1 and source_document_id = $2 and tenant_ref = $3)",
+                        where owner_context = $1 and source_document_id = $2 and tenant_ref = $3)
+                 or exists(select 1 from knowledge.waiting_sources
+                           where tenant_ref = $3 and source_id = $2)",
             )
             .bind(owner_context)
             .bind(source_document_id)

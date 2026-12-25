@@ -3,11 +3,13 @@
 use sqlx::{Postgres, Transaction};
 use uuid::Uuid;
 
+use super::waiting::give_waiting;
+
 /// Moves the tags, the favorite and the collection places of every other accepted output of a
 /// source to the output that search shows for its `current` revision.
 ///
-/// The read state, the highlights and the feedback stay where they are. Without a shown output
-/// nothing moves. What the shown output has already, it keeps once, with its own place.
+/// What waited for an analysis of the source goes to that output too. The read state, the
+/// highlights and the feedback stay where they are. Without a shown output nothing moves. What the shown output has already, it keeps once, with its own place.
 ///
 /// # Errors
 ///
@@ -40,7 +42,8 @@ pub(crate) async fn follow_source(
     .bind(shown)
     .fetch_all(&mut **transaction)
     .await?;
-    move_to_output(transaction, shown, &others).await
+    move_to_output(transaction, shown, &others).await?;
+    give_waiting(transaction, shown).await
 }
 
 /// Moves the tags, the favorite and the collection places of `others` to the output `shown`.

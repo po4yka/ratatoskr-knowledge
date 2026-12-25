@@ -56,7 +56,9 @@ async fn owned_schema_applies_twice_without_cross_schema_objects()
             "source_analysis_heads",
             "source_analysis_inbox",
             "source_refs",
-            "tags"
+            "tags",
+            "waiting_sources",
+            "waiting_taggings"
         ]
     );
 

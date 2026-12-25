@@ -36,9 +36,28 @@ Edge calls these operations for the signed-in owner.
 - A change that names an older analysis is kept on that analysis, and moves with the next analysis of the source.
 - An item that names a source revision stays on that revision.
 - When the repair after an archive deletion [removes an analysis](ai-archive-analysis.md#deletion), the tag, the favorite
-  and the place move only to an earlier analysis of the text that is left. When there is none, they are deleted.
+  and the place move to an earlier analysis of the text that is left. When there is none, they wait.
 
 Test: `crates/knowledge/tests/library_follows_source.rs`.
+
+## Labels that wait for an analysis
+
+The tags, the favorite and the collection places of an archived conversation or project
+[wait](ai-archive-analysis.md#deletion) when the deletion of an archive removed the analysis that held them. They move to
+the next analysis that search shows for the source.
+
+- No list, count or search shows what waits. `item_count` of a tag or a collection counts only analyses, and items that
+  name a source revision. The positions of a collection are 0, 1, 2 and so on over the items that the list shows.
+- A waiting place stays between its neighbours. An added or moved item takes the place of the item that the list shows at
+  its position, and that item and the waiting places after it shift. An item that is added at the end comes after the
+  waiting places. When the analysis is there, the list shows it at the place that waited.
+- When the user adds the new analysis to the collection before it takes over the place, its own place stays.
+- The deletion of a tag or a collection deletes what waits in it. A merge of two tags moves the waiting taggings too.
+- The user cannot see or remove a single waiting label. A tag that is removed from the new analysis is gone.
+- What waits for a source that is gone is deleted.
+- An item that names a source revision does not wait. It goes with that revision.
+
+Test: `crates/knowledge/tests/waiting_labels.rs`.
 
 ## Routes
 

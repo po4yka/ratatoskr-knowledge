@@ -218,7 +218,8 @@ pub async fn list_collections(
     let rows: Vec<(Uuid, String, i64, i64)> = sqlx::query_as(
         "select c.collection_id, c.name,
                 (select count(*) from knowledge.collection_items i
-                 where i.collection_id = c.collection_id) as item_count,
+                 where i.collection_id = c.collection_id
+                   and i.waiting_source_id is null) as item_count,
                 (extract(epoch from c.updated_at) * 1000000)::bigint as updated_at
          from knowledge.collections c where c.tenant_ref = $1
          order by c.updated_at desc, c.collection_id desc limit $2 offset $3",
@@ -342,7 +343,8 @@ pub async fn list_collection_items(
 ) -> Result<CollectionPage, UserContentError> {
     let collection_row: Option<(String, i64)> = sqlx::query_as(
         "select c.name, (select count(*) from knowledge.collection_items i
-                         where i.collection_id = c.collection_id)
+                         where i.collection_id = c.collection_id
+                           and i.waiting_source_id is null)
          from knowledge.collections c where c.collection_id = $1 and c.tenant_ref = $2",
     )
     .bind(collection)
@@ -351,7 +353,8 @@ pub async fn list_collection_items(
     .await
     .map_err(UserContentError::Database)?;
     let (name, item_count) = collection_row.ok_or(UserContentError::NotFound)?;
-    // A deleted analysis leaves a gap until the next change, so the position is counted.
+    // A deleted analysis leaves a gap until the next change, and a place that waits for an analysis
+    // is not shown, so the position is counted.
     let rows: Vec<EntryRow> = sqlx::query_as(
         "select row_number() over (order by i.position) - 1, i.output_id, i.source_ref_id,
                 r.source_document_id,
@@ -368,7 +371,7 @@ pub async fn list_collection_items(
           and (i.output_id is null or d.latest_output_id = i.output_id)
          left join knowledge.analysis_user_states u
            on u.output_id = i.output_id and u.tenant_ref = i.tenant_ref
-         where i.collection_id = $1 and i.tenant_ref = $2
+         where i.collection_id = $1 and i.tenant_ref = $2 and i.waiting_source_id is null
          order by i.position limit $3 offset $4",
     )
     .bind(collection)

@@ -121,6 +121,8 @@ tags
 analysis_taggings
 collections
 collection_items
+waiting_sources
+waiting_taggings
 analysis_user_states
 highlights
 analysis_feedback
