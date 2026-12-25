@@ -357,28 +357,7 @@ impl<'a> SourceInbox<'a> {
             return Ok(SourceInboxAdmission::Duplicate);
         }
         record_tombstone(&mut transaction, event_id, tombstone).await?;
-        let archive = match &deletion_scope {
-            DeletionScope::Archive { ai_archive_id, .. } => Some(ai_archive_id),
-            _ => None,
-        };
-        if let Some(archive) = archive {
-            wait_after_archive(&mut transaction, &delivery.tenant_ref, archive)
-                .await
-                .map_err(PersistenceError::Query)?;
-        }
-        execute_deletion(&mut transaction, &deletion_scope).await?;
-        if archive.is_some() {
-            apply_delivered_repairs(
-                &mut transaction,
-                event_id,
-                &delivery.tenant_ref,
-                tombstone.observed_at,
-            )
-            .await?;
-            give_to_shown(&mut transaction, &delivery.tenant_ref)
-                .await
-                .map_err(PersistenceError::Query)?;
-        }
+        delete_subject(&mut transaction, event_id, tombstone, &deletion_scope).await?;
         transaction
             .commit()
             .await
@@ -604,6 +583,33 @@ impl<'a> SourceInbox<'a> {
             SourceInboxAdmission::AcceptedHistorical
         })
     }
+}
+
+/// Deletes what a tombstone names. After an archive, what the user keeps on its sources waits for
+/// their repairs, and those that were delivered before the tombstone are applied.
+async fn delete_subject(
+    transaction: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    event_id: uuid::Uuid,
+    tombstone: &AiArchiveTombstone,
+    scope: &DeletionScope,
+) -> Result<(), SourceInboxError> {
+    let DeletionScope::Archive {
+        tenant_ref,
+        ai_archive_id,
+    } = scope
+    else {
+        execute_deletion(transaction, scope).await?;
+        return Ok(());
+    };
+    wait_after_archive(transaction, tenant_ref, ai_archive_id)
+        .await
+        .map_err(PersistenceError::Query)?;
+    execute_deletion(transaction, scope).await?;
+    apply_delivered_repairs(transaction, event_id, tenant_ref, tombstone.observed_at).await?;
+    give_to_shown(transaction, tenant_ref)
+        .await
+        .map_err(PersistenceError::Query)?;
+    Ok(())
 }
 
 async fn subject_belongs_only_to_another_tenant(

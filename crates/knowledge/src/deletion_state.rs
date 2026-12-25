@@ -230,12 +230,12 @@ async fn delete_source_state(
         0
     };
     Ok(InboxStateCounts {
-        waiting_sources,
         source_analysis_inbox,
         source_analysis_heads,
         ai_archive_object_inbox,
         repository_analysis_requests,
         deferred_deliveries,
+        waiting_sources,
         ..InboxStateCounts::default()
     })
 }
