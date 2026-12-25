@@ -82,6 +82,55 @@ pub(crate) async fn remove_earlier_revisions(
     Ok(())
 }
 
+/// The event id, the source, the digest and the title of a delivered fact, and the head of its source.
+type DeliveredRepair = (Uuid, String, String, Option<String>, Uuid, String);
+
+/// Applies the repairs of an archive tombstone that were delivered before it: a tombstone that
+/// failed at first is retried, and its repairs are handled in between.
+///
+/// # Errors
+///
+/// Returns [`SourceInboxError`] when a read or a delete fails.
+pub(crate) async fn apply_delivered_repairs(
+    transaction: &mut Transaction<'_, Postgres>,
+    tombstone: Uuid,
+    tenant_ref: &str,
+    observed_at: WireTimestamp,
+) -> Result<(), SourceInboxError> {
+    let repairs: Vec<DeliveredRepair> = sqlx::query_as(
+        "select distinct on (i.source_id) i.event_id, i.source_id, i.content_digest_hex,
+                coalesce(i.snapshot #>> '{conversation,title}', i.snapshot #>> '{project,title}'),
+                h.inbox_event_id, h.content_digest_hex
+         from knowledge.source_analysis_inbox i
+         join knowledge.source_analysis_heads h
+           on h.family = i.family and h.tenant_ref = i.tenant_ref and h.source_id = i.source_id
+         where i.family = 'ai_archive' and i.tenant_ref = $1 and i.event_id > $2
+           and i.subject <> 'ai_archive.subject.tombstoned.v1'
+           and i.observed_at <= $3::timestamptz
+         order by i.source_id, i.event_id desc",
+    )
+    .bind(tenant_ref)
+    .bind(tombstone)
+    .bind(observed_at.to_string())
+    .fetch_all(&mut **transaction)
+    .await
+    .map_err(PersistenceError::Query)?;
+    for (event_id, source_id, digest_hex, title, head, head_digest) in repairs {
+        let fact = ArchiveFact {
+            event_id,
+            tenant_ref,
+            source_id: &source_id,
+            digest_hex: &digest_hex,
+            title: title.as_deref(),
+            // The query took only facts that were imported up to this instant.
+            imported_at: observed_at,
+        };
+        // As for a repair that a later fact overtook: the head stays with its analysis.
+        remove_earlier_revisions(transaction, Some((head, head_digest)), &fact, false).await?;
+    }
+    Ok(())
+}
+
 /// Whether the tenant deleted an archive after the event `since` and before the fact, and whether
 /// the fact repairs what such a deletion left.
 async fn deletion_before(

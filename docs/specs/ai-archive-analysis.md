@@ -67,7 +67,8 @@ waits for a higher limit.
   - A fact is a repair when the owner has a tombstone of an archive whose event id is between those of the previous
     head and the fact, and whose `observed_at` is not before the `imported_at` of the fact. A repair names an archive that
     was imported before the deletion, and a later import carries its own later time. Without a previous head, because
-    the tombstone took it, each earlier tombstone counts. The order of arrival does not matter.
+    the tombstone took it, each earlier tombstone counts. A tombstone that arrives after its repair, because it
+    failed at first, finds the repair among the stored deliveries and removes the same.
   - One transaction moves the head and removes the search entries, projection inputs, embeddings, analyses, attempts,
     waiting deliveries and inbox snapshots of the earlier revisions. The raw responses and the source snapshots are
     erased before the new analysis. Until that analysis is accepted, the conversation has no search entry.
