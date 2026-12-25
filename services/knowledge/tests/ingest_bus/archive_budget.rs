@@ -4,7 +4,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use ratatoskr_knowledge::{
-    BudgetLedger, BudgetLimits, ControlledProvider, RateLimiter, SpendControls, TokenPrices,
+    BudgetLedger, BudgetLimits, ControlledProvider, ProviderUsage, RateLimiter, SpendControls,
+    TokenPrices,
 };
 use ratatoskr_knowledge_service::IngestFamily;
 use ratatoskr_notification_contracts::NotificationRaised;
@@ -18,8 +19,24 @@ use crate::harness::{BROKER, Harness};
 use crate::ingest_support::{TestResult, eventually};
 
 const PLENTY: u64 = 1_000_000_000;
+/// A limit that is used, because [`use_limits`] recorded as many tokens for both kinds of work.
+const USED: u64 = 1_000_000;
 const OPERATION: &str = "018f0000-0000-7000-8000-000000000d01";
 const SYNCED: &str = "018f0000-0000-7000-8000-000000000e01";
+
+async fn use_limits(harness: &Harness) -> TestResult {
+    let ledger = BudgetLedger::new(harness.database.database.pool().clone());
+    let usage = ProviderUsage {
+        input_tokens: USED,
+        output_tokens: 0,
+    };
+    for ledger in [ledger.clone(), ledger.for_archives()] {
+        ledger
+            .record_usage("scripted_fake", "earlier", usage, 0)
+            .await?;
+    }
+    Ok(())
+}
 
 /// A provider that answers every family, behind the given daily token limits.
 fn provider(
@@ -116,7 +133,8 @@ async fn strings(
 }
 
 const WAITING: &str = "select work || ':' || family from knowledge.deferred_deliveries order by 1";
-const CHARGED: &str = "select purpose from knowledge.provider_usage order by 1";
+const CHARGED: &str =
+    "select purpose from knowledge.provider_usage where model <> 'earlier' order by 1";
 
 async fn budget_messages(harness: &Harness) -> Result<Vec<String>, Box<dyn std::error::Error>> {
     let facts = harness
@@ -134,7 +152,8 @@ async fn budget_messages(harness: &Harness) -> Result<Vec<String>, Box<dyn std::
 async fn new_work_is_analysed_while_the_archive_limit_is_used() -> TestResult {
     let _serial = BROKER.lock().await;
     let harness = Harness::start_fast().await?;
-    let worker = harness.spawn(provider(&harness, PLENTY, 1));
+    use_limits(&harness).await?;
+    let worker = harness.spawn(provider(&harness, PLENTY, USED));
     publish_archives(&harness).await?;
     harness.waiting(2).await?;
 
@@ -165,7 +184,8 @@ async fn new_work_is_analysed_while_the_archive_limit_is_used() -> TestResult {
 async fn archive_work_is_analysed_while_the_shared_limit_is_used() -> TestResult {
     let _serial = BROKER.lock().await;
     let harness = Harness::start_fast().await?;
-    let worker = harness.spawn(provider(&harness, 1, PLENTY));
+    use_limits(&harness).await?;
+    let worker = harness.spawn(provider(&harness, USED, PLENTY));
     publish_new_work(&harness).await?;
     harness.waiting(2).await?;
 
@@ -189,7 +209,8 @@ async fn archive_work_is_analysed_while_the_shared_limit_is_used() -> TestResult
 async fn a_link_to_a_waiting_archive_post_is_analysed_at_once() -> TestResult {
     let _serial = BROKER.lock().await;
     let harness = Harness::start_fast().await?;
-    let worker = harness.spawn(provider(&harness, PLENTY, 1));
+    use_limits(&harness).await?;
+    let worker = harness.spawn(provider(&harness, PLENTY, USED));
     let mut post = social_payload("2026-08-17T10:00:00Z")?;
     publish(&harness, EVENT_A, CAPTURED, "ratatoskr-x", &post).await?;
     harness.waiting(1).await?;
@@ -206,6 +227,33 @@ async fn a_link_to_a_waiting_archive_post_is_analysed_at_once() -> TestResult {
     harness.open_budget_window().await?;
     harness.waiting(0).await?;
     assert_eq!(strings(&harness, CHARGED).await?, ["inference"]);
+    worker.stop().await?;
+    harness.database.cleanup().await?;
+    Ok(())
+}
+
+/// The next window cannot admit it either, so it must not come back every day.
+#[tokio::test]
+async fn an_item_above_the_whole_limit_does_not_wait() -> TestResult {
+    let _serial = BROKER.lock().await;
+    let harness = Harness::start_fast().await?;
+    let worker = harness.spawn(provider(&harness, PLENTY, 1));
+    publish_archives(&harness).await?;
+
+    harness.settled(IngestFamily::AiArchive, 1).await?;
+    harness.settled(IngestFamily::Social, 1).await?;
+    harness.waiting(0).await?;
+    assert_eq!(
+        strings(
+            &harness,
+            "select r.state || ':' || a.outcome || ':' || a.error_class
+             from knowledge.analysis_runs r join knowledge.analysis_attempts a using (run_id)
+             order by 1"
+        )
+        .await?,
+        ["failed:permanent_failure:size_limit"; 2]
+    );
+    assert_eq!(budget_messages(&harness).await?, Vec::<String>::new());
     worker.stop().await?;
     harness.database.cleanup().await?;
     Ok(())

@@ -6,6 +6,7 @@
 mod analysis_read;
 mod analysis_work;
 mod analyzed_document;
+mod archive_context;
 mod archive_events;
 mod article;
 mod blob_registry;
@@ -79,6 +80,9 @@ pub use analysis_read::{
     read_analysis, read_analysis_document,
 };
 pub use analysis_work::AnalysisWork;
+pub use archive_context::{
+    ARCHIVE_CONTEXT_CHARACTERS, ArchiveContext, archive_context, archive_context_version,
+};
 pub use archive_events::{ArchiveEventAdmission, ArchiveEventConsumer, ArchiveEventError};
 pub use article::{
     ArticleAnalysis, ArticleValidationError, KeyPoint, article_analysis_schema,
@@ -167,11 +171,11 @@ pub use event_outbox::{
 pub use family_analysis::{
     ArchiveAnalysis, ArchiveDecision, ArchiveProjectAnalysis, FamilyValidationError,
     RepositoryAnalysis, RepositoryReadmeEvidence, SocialAnalysis, SocialConfidence,
-    archive_analysis_schema, archive_context, archive_generation_request,
-    archive_project_analysis_schema, archive_project_context, archive_project_generation_request,
-    repository_analysis_schema, repository_context, repository_generation_request,
-    social_analysis_schema, social_context, social_generation_request, validate_archive_analysis,
-    validate_archive_project_analysis, validate_repository_analysis, validate_social_analysis,
+    archive_analysis_schema, archive_generation_request, archive_project_analysis_schema,
+    archive_project_context, archive_project_generation_request, repository_analysis_schema,
+    repository_context, repository_generation_request, social_analysis_schema, social_context,
+    social_generation_request, validate_archive_analysis, validate_archive_project_analysis,
+    validate_repository_analysis, validate_social_analysis,
 };
 pub use family_pipeline::{
     ArchiveAnalysisExecution, FamilyPipeline, FamilyPipelineError, RepositoryAnalysisExecution,

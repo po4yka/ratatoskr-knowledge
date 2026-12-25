@@ -1,12 +1,10 @@
 //! Family-specific contracts and deterministic contexts for social and AI-archive analysis.
 
-use ratatoskr_ai_archive_contracts::{
-    AiAuthorRole, AiContentPart, AiConversation, AiMessage, AiProject,
-};
+use ratatoskr_ai_archive_contracts::{AiAuthorRole, AiContentPart, AiMessage, AiProject};
 use ratatoskr_github_contracts::{RepositoryAnalysisAttributes, RepositoryAnalysisRequested};
 use ratatoskr_social_contracts::SocialSourceSnapshot;
 
-use crate::GenerationRequest;
+use crate::{ArchiveContext, GenerationRequest};
 
 const SOCIAL_SYSTEM: &str = include_str!("../../../prompts/social-analysis.v1/system.txt");
 const SOCIAL_TASK: &str = include_str!("../../../prompts/social-analysis.v1/task.txt");
@@ -144,38 +142,6 @@ pub fn social_context(snapshot: &SocialSourceSnapshot) -> String {
     )
 }
 
-/// Builds deterministic archive evidence preserving message identities and role boundaries.
-#[must_use]
-pub fn archive_context(conversation: &AiConversation) -> String {
-    let mut result = format!(
-        "family: ai_archive\nconversation_id: {}\n",
-        conversation.ai_conversation_id
-    );
-    for message in &conversation.messages {
-        result.push_str("message_id: ");
-        result.push_str(message.external_message_id.as_str());
-        result.push_str("\nrole: ");
-        result.push_str(role_name(message.author_role));
-        result.push('\n');
-        for part in &message.parts {
-            match part {
-                AiContentPart::Text { text } => {
-                    result.push_str("text: ");
-                    result.push_str(text.as_str());
-                    result.push('\n');
-                }
-                AiContentPart::Markdown { markdown } => {
-                    result.push_str("markdown: ");
-                    result.push_str(markdown.as_str());
-                    result.push('\n');
-                }
-                _ => {}
-            }
-        }
-    }
-    result
-}
-
 /// The name of an author role in the model context and in the analyzed document.
 pub(crate) const fn role_name(role: AiAuthorRole) -> &'static str {
     match role {
@@ -186,9 +152,6 @@ pub(crate) const fn role_name(role: AiAuthorRole) -> &'static str {
         _ => "unknown",
     }
 }
-
-/// The longest `lead` of a conversation's search document, in characters.
-const ARCHIVE_LEAD_CHARACTERS: usize = 280;
 
 /// The plain text of one message: its text and markdown parts joined by newlines.
 pub(crate) fn message_text(message: &AiMessage) -> String {
@@ -202,24 +165,6 @@ pub(crate) fn message_text(message: &AiMessage) -> String {
         })
         .collect::<Vec<_>>()
         .join("\n")
-}
-
-/// The `lead` and `body` of a conversation's search document: what a person wrote and read, with
-/// no identifiers, role labels or prompt scaffold (XR-021 CONTRACTS.md R3-09).
-///
-/// The body is the text of every message that has any, one message per line; the lead is the first
-/// of those messages cut at [`ARCHIVE_LEAD_CHARACTERS`] characters.
-pub(crate) fn archive_search_text(conversation: &AiConversation) -> (String, String) {
-    let texts: Vec<String> = conversation
-        .messages
-        .iter()
-        .map(message_text)
-        .filter(|text| !text.is_empty())
-        .collect();
-    let lead = texts
-        .first()
-        .map_or_default(|text| text.chars().take(ARCHIVE_LEAD_CHARACTERS).collect());
-    (lead, texts.join("\n"))
 }
 
 /// Builds deterministic project evidence from normalized provider-authored fields.
@@ -398,14 +343,14 @@ pub fn archive_analysis_schema() -> Result<serde_json::Value, serde_json::Error>
 ///
 /// Returns a serialization error if the canonical output schema cannot be encoded.
 pub fn archive_generation_request(
-    conversation: &AiConversation,
+    context: &ArchiveContext,
 ) -> Result<GenerationRequest, serde_json::Error> {
     Ok(GenerationRequest {
         prompt_version: "archive_prompt_v1".to_owned(),
         system_policy: ARCHIVE_SYSTEM.to_owned(),
         task_instruction: ARCHIVE_TASK.to_owned(),
         output_schema: archive_analysis_schema()?,
-        source_content: archive_context(conversation),
+        source_content: context.source.clone(),
         work: crate::AnalysisWork::New,
     })
 }
@@ -472,14 +417,14 @@ pub fn validate_archive_project_analysis(
     Ok(analysis)
 }
 
-/// Validates and decodes an archive response, including message-level grounding.
+/// Validates and decodes an archive response. It can cite only a message that the model received.
 ///
 /// # Errors
 ///
 /// Returns [`FamilyValidationError`] for structural, decoding, or message-grounding failure.
 pub fn validate_archive_analysis(
     value: &serde_json::Value,
-    conversation: &AiConversation,
+    context: &ArchiveContext,
 ) -> Result<ArchiveAnalysis, FamilyValidationError> {
     validate_schema(
         value,
@@ -487,21 +432,12 @@ pub fn validate_archive_analysis(
     )?;
     let analysis: ArchiveAnalysis =
         serde_json::from_value(value.clone()).map_err(|_| FamilyValidationError::Decode)?;
-    for decision in &analysis.decisions {
-        if !conversation
-            .messages
-            .iter()
-            .any(|message| message.external_message_id.as_str() == decision.message_id)
-        {
-            return Err(FamilyValidationError::Citation);
-        }
-    }
-    if analysis.summary_message_ids.iter().any(|message_id| {
-        !conversation
-            .messages
-            .iter()
-            .any(|message| message.external_message_id.as_str() == message_id)
-    }) {
+    let mut cited = analysis
+        .decisions
+        .iter()
+        .map(|decision| &decision.message_id)
+        .chain(&analysis.summary_message_ids);
+    if cited.any(|message_id| !context.has(message_id)) {
         return Err(FamilyValidationError::Citation);
     }
     Ok(analysis)

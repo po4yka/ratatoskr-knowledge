@@ -7,7 +7,8 @@ to fix. [Knowledge ingest](knowledge-ingest.md) describes every other delivery.
 
 - The stream drops a message after 7 days, and a message that waits holds up its durable. So the delivery waits in
   `knowledge.deferred_deliveries`: the envelope is stored, and the message is acknowledged after that commit.
-- The wait for a budget or an operator has no limit in time.
+- The wait for a budget or an operator has no limit in time. Work whose one call is
+  [larger than a whole ceiling](real-model-providers.md#spend) does not wait: it ends at once.
 - A crash between the commit and the acknowledgement brings the message back. There is still one row, and the time
   since which it waits stays.
 - One worker gives the stored envelope to the handler of its family, so the facts, the reports, the notifications and

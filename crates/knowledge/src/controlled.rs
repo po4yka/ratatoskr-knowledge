@@ -118,15 +118,24 @@ impl<P: LlmProvider> LlmProvider for ControlledProvider<P> {
         let usage_id = match admitted {
             Ok(usage_id) => usage_id,
             Err(error) => {
+                let failure = budget_failure(&error);
                 tracing::info!(
                     operation = "provider_call",
                     provider = %identity.provider,
                     model = %identity.model,
                     outcome = "refused",
                     work = work.as_str(),
-                    failure_class = ProviderFailureClass::BudgetExhausted.as_str()
+                    failure_class = failure.class.as_str()
                 );
-                return Err(budget_failure(&error));
+                if let BudgetError::NeverFits(ceiling) = &error {
+                    tracing::warn!(
+                        work = work.as_str(),
+                        window = ?ceiling.window,
+                        measure = ?ceiling.measure,
+                        "one call is larger than a whole spend limit; its work is ended"
+                    );
+                }
+                return Err(failure);
             }
         };
         let started = std::time::Instant::now();
@@ -172,6 +181,13 @@ fn budget_failure(error: &BudgetError) -> ProviderFailure {
             class: ProviderFailureClass::BudgetExhausted,
             http_status: None,
             ceiling: Some(*ceiling),
+        },
+        // No later window admits it, so waiting would never end.
+        BudgetError::NeverFits(_) => ProviderFailure {
+            error: ProviderError::Permanent,
+            class: ProviderFailureClass::SizeLimit,
+            http_status: None,
+            ceiling: None,
         },
         // The ledger shares the analysis database; treat unavailability as a
         // retryable transport condition rather than losing the run.

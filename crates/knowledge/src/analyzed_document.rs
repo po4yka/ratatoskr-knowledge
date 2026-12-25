@@ -10,7 +10,7 @@ use ratatoskr_social_contracts::SocialSourceSnapshot;
 use serde_json::{Map, Value};
 
 use crate::family_analysis::{message_text, role_name};
-use crate::{NoteRevision, PreparedContext};
+use crate::{ArchiveContext, NoteRevision, PreparedContext};
 
 /// The document of one accepted analysis.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -104,12 +104,14 @@ impl AnalyzedDocument {
     }
 
     /// One block for each message, also for a message without text, because an analysis can cite it.
-    pub(crate) fn of_conversation(conversation: &AiConversation) -> Self {
+    pub(crate) fn of_conversation(conversation: &AiConversation, context: &ArchiveContext) -> Self {
         let blocks = conversation
             .messages
             .iter()
-            .map(|message| {
-                AnalyzedBlock::text(
+            .zip(context.whole_messages())
+            .map(|(message, in_context)| AnalyzedBlock {
+                in_context,
+                ..AnalyzedBlock::text(
                     message.external_message_id.as_str(),
                     "message",
                     &message_text(message),
