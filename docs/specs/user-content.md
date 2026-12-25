@@ -35,6 +35,8 @@ Edge calls these operations for the signed-in owner.
 - A page that is captured again with another content is another document with its own entry. Nothing follows there.
 - A change that names an older analysis is kept on that analysis, and moves with the next analysis of the source.
 - An item that names a source revision stays on that revision.
+- When the repair after an archive deletion [removes an analysis](ai-archive-analysis.md#deletion), the tag, the favorite
+  and the place move only to an earlier analysis of the text that is left. When there is none, they are deleted.
 
 Test: `crates/knowledge/tests/library_follows_source.rs`.
 

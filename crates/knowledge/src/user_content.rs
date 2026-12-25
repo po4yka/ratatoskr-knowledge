@@ -3,7 +3,7 @@
 mod follow;
 mod library;
 
-pub(crate) use follow::follow_source;
+pub(crate) use follow::{follow_source, move_to_output};
 
 pub use library::{
     AnalysisTag, CollectionEntry, CollectionPage, CollectionSummary, TagSummary, UserContentList,

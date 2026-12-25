@@ -1,0 +1,142 @@
+//! What goes when an archive service states a conversation or a project again after a deletion.
+//!
+//! A tombstone names the deleted archive, but the deleted text can also be in a revision that was
+//! announced under another archive, because a fact describes the record as it stood and not only
+//! what its archive holds. No tombstone removes that revision. The repair fact does, and it does not
+//! wait for its own analysis, which can need days under the archive spend limit.
+
+use sqlx::{Postgres, Transaction};
+use uuid::Uuid;
+
+use crate::deletion::{Spared, execute_deletion_except};
+use crate::user_content::move_to_output;
+use crate::{DeletionScope, PersistenceError, SourceInboxError};
+
+const OWNER_CONTEXT: &str = "ratatoskr-knowledge";
+
+/// The archive fact that became the head of its source.
+pub(crate) struct NewHead<'a> {
+    pub(crate) event_id: Uuid,
+    pub(crate) tenant_ref: &'a str,
+    pub(crate) source_id: &'a str,
+    pub(crate) digest_hex: &'a str,
+    /// The title of the conversation or project. The digest of a conversation does not cover it.
+    pub(crate) title: Option<&'a str>,
+}
+
+/// Removes everything that was derived from the earlier revisions of the source of `head`, when the
+/// tenant deleted an archive after the producer wrote the `previous` head. Without a previous head
+/// the deletion took it, and any deleted archive counts.
+///
+/// The event ids decide: a producer mints them in order, whatever the order of their arrival. An
+/// analysis of the same text with the same title stays, and what the user keeps moves to it.
+///
+/// # Errors
+///
+/// Returns [`SourceInboxError`] when a read or a delete fails.
+pub(crate) async fn remove_earlier_revisions(
+    transaction: &mut Transaction<'_, Postgres>,
+    previous: Option<Uuid>,
+    head: &NewHead<'_>,
+) -> Result<(), SourceInboxError> {
+    let deleted: bool = sqlx::query_scalar(
+        "select exists (
+             select 1 from knowledge.ai_archive_tombstones
+             where tenant_ref = $1 and subject_kind = 'archive'
+               and event_id > coalesce($2, '00000000-0000-0000-0000-000000000000'::uuid)
+         ) and (
+             exists (select 1 from knowledge.source_refs
+                     where tenant_ref = $1 and owner_context = $5 and source_document_id = $3)
+             or exists (select 1 from knowledge.source_analysis_inbox
+                        where family = 'ai_archive' and tenant_ref = $1 and source_id = $3
+                          and event_id <> $4))",
+    )
+    .bind(head.tenant_ref)
+    .bind(previous)
+    .bind(head.source_id)
+    .bind(head.event_id)
+    .bind(OWNER_CONTEXT)
+    .fetch_one(&mut **transaction)
+    .await
+    .map_err(PersistenceError::Query)?;
+    if !deleted {
+        return Ok(());
+    }
+    let mut spared = Spared {
+        event_ids: vec![head.event_id],
+        digests: Vec::new(),
+    };
+    if says_the_same(transaction, head).await? {
+        spared.digests.push(head.digest_hex.to_owned());
+        keep_user_content(transaction, head).await?;
+    }
+    let scope = DeletionScope::Source {
+        tenant_ref: head.tenant_ref.to_owned(),
+        owner_context: OWNER_CONTEXT.to_owned(),
+        source_document_id: head.source_id.to_owned(),
+    };
+    execute_deletion_except(transaction, &scope, &spared).await?;
+    Ok(())
+}
+
+/// Whether each stored revision with the digest of `head` has an accepted analysis with its title.
+/// One without an analysis can have a response about another title, so it does not stay.
+async fn says_the_same(
+    transaction: &mut Transaction<'_, Postgres>,
+    head: &NewHead<'_>,
+) -> Result<bool, SourceInboxError> {
+    Ok(sqlx::query_scalar(
+        "select coalesce(bool_and(output.output_id is not null
+                                  and output.document ->> 'title' is not distinct from $5), false)
+         from knowledge.source_refs revision
+         left join knowledge.analysis_runs run on run.source_ref_id = revision.source_ref_id
+         left join knowledge.analysis_outputs output
+           on output.run_id = run.run_id and output.accepted
+         where revision.tenant_ref = $1 and revision.owner_context = $2
+           and revision.source_document_id = $3 and revision.content_digest_hex = $4",
+    )
+    .bind(head.tenant_ref)
+    .bind(OWNER_CONTEXT)
+    .bind(head.source_id)
+    .bind(head.digest_hex)
+    .bind(head.title)
+    .fetch_one(&mut **transaction)
+    .await
+    .map_err(PersistenceError::Query)?)
+}
+
+/// Moves the tags, the favorite and the collection places of the analyses that go to the newest one
+/// that stays.
+async fn keep_user_content(
+    transaction: &mut Transaction<'_, Postgres>,
+    head: &NewHead<'_>,
+) -> Result<(), SourceInboxError> {
+    let outputs: Vec<(Uuid, bool)> = sqlx::query_as(
+        "select output.output_id, revision.content_digest_hex = $4 and output.accepted
+         from knowledge.source_refs revision
+         join knowledge.analysis_runs run on run.source_ref_id = revision.source_ref_id
+         join knowledge.analysis_outputs output on output.run_id = run.run_id
+         where revision.tenant_ref = $1 and revision.owner_context = $2
+           and revision.source_document_id = $3
+         order by output.created_at desc, output.output_id desc",
+    )
+    .bind(head.tenant_ref)
+    .bind(OWNER_CONTEXT)
+    .bind(head.source_id)
+    .bind(head.digest_hex)
+    .fetch_all(&mut **transaction)
+    .await
+    .map_err(PersistenceError::Query)?;
+    let Some(kept) = outputs.iter().find(|(_, stays)| *stays).map(|(id, _)| *id) else {
+        return Ok(());
+    };
+    let others: Vec<Uuid> = outputs
+        .into_iter()
+        .map(|(id, _)| id)
+        .filter(|id| *id != kept)
+        .collect();
+    move_to_output(transaction, kept, &others)
+        .await
+        .map_err(PersistenceError::Query)?;
+    Ok(())
+}

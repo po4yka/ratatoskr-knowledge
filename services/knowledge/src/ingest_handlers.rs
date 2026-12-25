@@ -330,6 +330,13 @@ impl<P: LlmProvider> IngestContext<P> {
                 return Outcome::Done;
             }
         };
+        // A new head can take the analyses of the earlier revisions with it. Their responses go before
+        // the analysis, which can wait for days. A repeat finishes what a stopped delivery left.
+        match collect_pending_blobs(&self.database, &self.blobs).await {
+            Ok(_) => {}
+            Err(error) if error.is_permanent() => return Outcome::Reject("unprocessable"),
+            Err(_) => return retry("archive_erasure"),
+        }
         let analyse = match admitted {
             SourceInboxAdmission::AcceptedCurrent => true,
             SourceInboxAdmission::Duplicate => {

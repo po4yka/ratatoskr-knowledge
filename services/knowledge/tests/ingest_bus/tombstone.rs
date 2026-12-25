@@ -18,7 +18,8 @@ use ratatoskr_knowledge_service::IngestFamily;
 
 use crate::fixtures::{
     ARCHIVE_ANALYSIS, CONTRACT_CONVERSATION, CONTRACT_TOMBSTONE, CONVERSATION_ADDED, EVENT_A,
-    EVENT_B, OTHER_OWNER, OWNER, envelope, response,
+    EVENT_B, EVENT_C, OTHER_OWNER, OWNER, archive_tombstone, envelope, presented_conversation,
+    response,
 };
 use crate::harness::{BROKER, Harness};
 use crate::ingest_support::{TestResult, eventually};
@@ -243,6 +244,76 @@ async fn a_redelivered_tombstone_finishes_the_blob_erasure() -> TestResult {
     )
     .await?;
     archive_is_quiet(&harness).await?;
+    worker.stop().await?;
+    harness.database.cleanup().await?;
+    Ok(())
+}
+
+/// The repair after a deletion commits the removal of the earlier analysis and then cannot erase its
+/// blobs; the redelivery is a duplicate and must finish the erasure before it analyses.
+#[tokio::test]
+async fn a_redelivered_repair_finishes_the_blob_erasure() -> TestResult {
+    const DELETED: &str = "018f0000-0000-7000-8000-000000000e02";
+    const LATER: &str = "018f0000-0000-7000-8000-000000000e03";
+    const EARLIEST: &str = "018f0000-0000-7000-8000-000000000e01";
+    let _serial = BROKER.lock().await;
+    let harness = Harness::start().await?;
+    // Another answer, because equal bytes are one blob that the new analysis would hold.
+    let second = ARCHIVE_ANALYSIS.replace("one-line", "brief");
+    let worker = harness.spawn(Arc::new(ScriptedProvider::new([
+        Ok(response(ARCHIVE_ANALYSIS)),
+        Ok(response(&second)),
+    ])));
+    let conversation = |event_id, archive, imported_at, text: &'static str| {
+        let payload = presented_conversation(archive, imported_at, &[text]);
+        let harness = &harness;
+        async move {
+            let envelope = envelope(
+                event_id,
+                CONVERSATION_ADDED,
+                "ratatoskr-chatgpt",
+                Some(OWNER),
+                &payload?,
+            );
+            harness.publish(ADDED_SUBJECT, event_id, envelope).await
+        }
+    };
+    conversation(EVENT_A, LATER, "2026-08-19T10:00:00Z", "A deleted text.").await?;
+    harness.settled(IngestFamily::AiArchive, 1).await?;
+    let stored = blob_files(harness.blob_root());
+    assert_ne!(stored, [] as [PathBuf; 0]);
+    let tombstone = envelope(
+        EVENT_B,
+        TOMBSTONED,
+        "ratatoskr-chatgpt",
+        Some(OWNER),
+        &archive_tombstone(DELETED, "2026-08-27T06:00:00Z")?,
+    );
+    harness
+        .publish(TOMBSTONE_SUBJECT, EVENT_B, tombstone)
+        .await?;
+    harness.settled(IngestFamily::AiArchive, 2).await?;
+    let directories = blob_directories(harness.blob_root());
+    set_mode(&directories, 0o555)?;
+
+    conversation(EVENT_C, EARLIEST, "2026-08-17T10:00:00Z", "The text left.").await?;
+    let outcome = eventually("the repair was delivered twice", || async {
+        Ok(archive_deliveries(&harness).await? >= 4)
+    })
+    .await;
+    let shown = harness.search_documents().await?;
+    set_mode(&directories, 0o755)?;
+    outcome?;
+    assert_eq!(shown, 0, "the old analysis went with the first delivery");
+
+    eventually("the repair is searchable", || async {
+        Ok(harness.search_documents().await? == 1)
+    })
+    .await?;
+    archive_is_quiet(&harness).await?;
+    for file in stored {
+        assert!(!file.exists(), "a blob of the old analysis is left");
+    }
     worker.stop().await?;
     harness.database.cleanup().await?;
     Ok(())

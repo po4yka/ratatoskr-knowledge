@@ -90,9 +90,12 @@ Tests: `services/knowledge/tests/ingest_bus/capture_operation.rs`,
 
 ## Order of revisions
 
-- For one post, the delivery with the greatest event id is the head. The id is a UUIDv7 that the producer mints when it
-  writes the fact. `captured_at` does not decide, because it can come from the clock of a browser. For one archived
-  conversation, the later `imported_at` decides, and the greater event id when both are equal.
+- For one post, one archived conversation and one archived project, the delivery with the greatest event id is the head.
+  The id is a UUIDv7 that the producer mints when it writes the fact, and each fact describes the source as it stands
+  then.
+- The other times order nothing. `captured_at` can come from the clock of a browser. `imported_at` is the time of the
+  archive that a fact names, and a fact that repairs a conversation after a deletion names the earliest archive that
+  is left.
 - A delivery that becomes the head is `AcceptedCurrent` and is analysed. An equal digest moves the head too, but it
   is the same revision and is not analysed again.
 - A post without a text never replaces a head with one, and a post with a text always replaces a head without one,
@@ -102,8 +105,9 @@ Tests: `services/knowledge/tests/ingest_bus/capture_operation.rs`,
 - A source is searchable as its head only: the content digest and the archive of the head delivery. The analysis of the
   head removes the search entries and projection inputs of the other revisions in the same transaction. A revision that is stored after the head moved does not
   become searchable. The analyses of older revisions stay.
-- After a deletion, an archive can announce a conversation again without the deleted part and with its
-  original `imported_at`. The conversation is then searchable and the deleted part is not.
+- After the deletion of an archive, the archive service announces a conversation or a project again without the deleted
+  part. When that fact becomes the head, everything that was derived from the earlier revisions goes in the same
+  transaction, before the new analysis runs. [AI archive analysis](ai-archive-analysis.md#deletion) describes it.
 
 ## Removals
 
@@ -130,7 +134,7 @@ Tests: `crates/knowledge/tests/social_removal.rs`, `services/knowledge/tests/ing
 
 - Each claimed delivery of the social and AI archive families has a row with its event id. An hourly pass deletes a row
   8 days after it was accepted, one day more than the streams keep a message. A message that comes back later is
-  ordered by its time against the head of its source, so an older one is not analysed.
+  ordered against the head of its source like any other, so an older one is not analysed.
 - The current head of a source stays, because its analysis reads the stored snapshot. A deletion removes it. The
   row of a delivery that waits for a budget or an operator stays until the delivery ends.
 - The receipt of an archive tombstone stays, because the producer repeats the tombstone until it sees the
