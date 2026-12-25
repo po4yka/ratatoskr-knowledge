@@ -11,6 +11,16 @@ leaves the process. [Provider pipeline](fake-provider-pipeline.md) describes wha
 - The fixed policy is the system message. The task, the output schema and the untrusted source content are in the
   user message. The body carries the model id, a JSON-only response format, the output token bound and the
   [price limit](#price-limit), and never a credential.
+- The response format is `json_schema` with `strict: true` and the output schema of the family. A provider that
+  supports it writes nothing else. A provider can ignore it, so the prompt still has the schema, and each answer is
+  validated and can be repaired.
+- Each object of a schema is closed and each of its properties is required, as strict mode wants. The request leaves
+  out what strict mode does not document: `$schema`, `format` with a Rust integer name, a description beside a `$ref`,
+  and a `oneOf` of constants, which becomes the same `enum`. It accepts the same values, and the contract does not
+  change.
+- With a configured reasoning effort the body also carries `reasoning` with that `effort` and `exclude: true`, for
+  every family and the channel recap. The answer then has no reasoning text. Without the setting the model decides, and
+  most current models reason.
 - A success gives the content bytes, which are still untrusted, the input and output tokens and the provider
   request identity.
 - Contract tests check the mapping with recorded fixtures and make no live request.
@@ -26,12 +36,37 @@ leaves the process. [Provider pipeline](fake-provider-pipeline.md) describes wha
 | 404 | `model_unavailable` | waits for the operator |
 | Other client error | `request_invalid` | permanent |
 | Body above the cap | `size_limit` | permanent |
+| 200 with `finish_reason` `length` at 90 % of the output bound or more | `output_truncated` | waits for another setting |
+| 200 with `finish_reason` `length` below 90 % of the output bound | `provider_truncated` | transient |
 
 Each classified answer keeps its HTTP status.
 
+### Cut off answer
+
+- The reasoning tokens use the output token bound too. A model that spends all of it on reasoning gives a successful,
+  billed answer with no content and the `finish_reason` `length`.
+- Every answer with that reason is a cut off one, whatever its content is: missing, empty, cut or complete.
+- Below 90 % of the bound the provider stopped by itself, and no setting is at fault. That is `provider_truncated`. The
+  delivery makes its second call at once, which can go to another provider, and is redelivered like after another
+  transient failure. The margin of 10 % is there because the provider and the model can count tokens differently.
+- At 90 % of the bound or more, or without a token count, the bound is the cause. That is `output_truncated`, and the
+  next rules are for it only.
+- It is not repaired and not repeated in the same delivery, because the same bound would cut it again. The delivery
+  [waits alone](deferred-deliveries.md#when-it-is-tried-again), so a long text holds nothing else back. A channel recap
+  fails at once as unavailable.
+- One warning in the log for each such answer names the model, the output bound, the reasoning effort, the counted
+  tokens and the two settings that can fix it: `RATATOSKR__LIMITS__PROVIDER_MAX_OUTPUT_TOKENS` and
+  `RATATOSKR__PROVIDER__OPENROUTER__REASONING_EFFORT`. It never holds the text.
+
 ## Transport limits
 
-- Each call has a deadline (default 30000 ms). A stalled server gives a transient `timeout`.
+- Each call has a deadline (default 180000 ms), and all tries of the call share it. A stalled server gives a transient
+  `timeout`. A delivery makes at most two calls, so it ends within 6 minutes by default. The ack wait of the bus does
+  not limit it, because the worker reports progress while the call runs.
+- The output token bound is 8192 by default. It holds the reasoning and the answer. The model has to write about 47
+  tokens a second to reach the bound within the deadline. A slower one gives `timeout` and not `output_truncated`.
+- A request to another service of the fleet (README, digest manifest) ends after the same deadline, and after 30
+  seconds at most.
 - The response is read in parts and cut off at the cap (default 1048576 bytes). The process never holds more of the
   body than that.
 - The adapter repeats a rate limit, a server fault or a network fault, with at most 3 tries and a jittered backoff.
@@ -45,8 +80,8 @@ Each classified answer keeps its HTTP status.
 
 - Each admitted call has one row in the usage ledger: purpose, provider, model, input tokens, output tokens,
   estimated cost in micro-US dollars and time. The row is written before the request starts, with the projection.
-- An answer replaces the projection with its actual tokens. This includes an answer that fails the validation and
-  the answer of a repair.
+- An answer replaces the projection with its actual tokens. This includes an answer that fails the validation, the
+  answer of a repair and a [cut off answer](#cut-off-answer) that names its tokens.
 - A failed call keeps the projection when the provider can bill it: a timeout after the connection was made, a
   body above the cap, a connection that broke during a successful answer, and a successful answer that cannot be
   read. So does a call that was cancelled or whose process ended.
@@ -135,11 +170,49 @@ The fact alone decides, in one place (`AnalysisWork::of`). The length of the que
 
 ## Configuration
 
-- All settings come from strict `RATATOSKR__` environment keys: credential, base URL, model, prices, output token
-  bound, request spacing and the four ceilings of each limit (`RATATOSKR__LIMITS__PROVIDER_*` for new work and
-  `RATATOSKR__LIMITS__ARCHIVE_*` for archive work). Each has a finite default except the credential.
+- All settings come from strict `RATATOSKR__` environment keys: credential, base URL, model, prices, reasoning effort,
+  output token bound, call deadline, request spacing and the four ceilings of each limit
+  (`RATATOSKR__LIMITS__PROVIDER_*` for new work and `RATATOSKR__LIMITS__ARCHIVE_*` for archive work). Each has a finite
+  default except the credential.
 - An unknown key, a value that is not Unicode or an invalid value stops the startup. The message names the key and the
   rule and never the value.
 - A credential needs a model id and the input and output price of that model. The price `0` is accepted for a free
-  model; a missing price stops the startup, because the cost ceilings would never refuse a call. Without a credential the process and the default tests stay offline.
+  model; a missing price stops the startup, because the cost ceilings would never refuse a call. Without a credential
+  the process and the default tests stay offline.
 - A plain-text base URL is accepted only for a loopback host.
+- `RATATOSKR__PROVIDER__OPENROUTER__REASONING_EFFORT` is one of `none`, `minimal`, `low`, `medium`, `high`, `xhigh` and
+  `max`. It has no default. OpenRouter documents that a model which works with a reasoning budget gets a share of the
+  output bound: 20 % for `low`, 50 % for `medium`, 80 % for `high`. It answers 400 to `none` when the model cannot
+  switch the reasoning off. That is `request_invalid`, which rejects every text for good.
+
+### Largest answers
+
+The tokens of the largest answer that each schema accepts, in Russian and without reasoning. They were measured with
+four tokenizers (`o200k`, Qwen 2.5, `cl100k` and an old Claude one), on compact and on indented JSON. A topic has no
+limit in the schema and was taken as 80 characters.
+
+| Family | Tokens |
+|---|---|
+| Repository, social post, note, archive project | 860–1790 |
+| Article | 1870–3930 |
+| Archive conversation | 3880–7360 |
+| Channel recap | 4490–6820 |
+
+With `low` about 6550 tokens of the default bound are left for the answer, and with `medium` about 4100. So `medium`
+still holds each article, and `low` each family with all but the least efficient of the four tokenizers.
+
+## Live check
+
+- `cargo run --locked -p ratatoskr-knowledge --example live_model_check` checks the configured models. An operator runs
+  it by hand. It spends real credit, needs no database, and its calls are not in the usage ledger.
+- It sends the evaluation cases, three Russian articles, and one Russian case for each other family and the channel
+  recap through the provider, with the prompt and the validation of the family. The invented sources are in
+  `crates/knowledge/fixtures/live_check/`. Each case is one call without a repair. Its line gives the failed checks,
+  the places of the schema that the answer broke, whether the content was bare JSON or in a code fence, the
+  `finish_reason`, the provider that answered, the alphabet of the summary, the tokens, the latency and the cost.
+- It embeds ten Russian and English texts and five queries, and says whether each query ranks its own text first. Three
+  queries are in the other language. Without an embeddings key this part is left out.
+- It never prints a prompt, a source text or an answer. The exit code is 1 when a case or a query failed.
+
+Tests: `crates/knowledge/tests/openrouter.rs`, `crates/knowledge/tests/budget.rs`,
+`services/knowledge/tests/ingest_bus/output_bound.rs`, `crates/knowledge/tests/live_model_check.rs`.

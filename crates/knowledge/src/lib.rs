@@ -70,6 +70,7 @@ mod social_removal;
 mod source_analysis;
 mod source_inbox;
 mod stored_time;
+mod strict_schema;
 mod telemetry;
 mod user_content;
 
@@ -195,8 +196,8 @@ pub use note_analysis::{
 };
 pub use notes_inbox::{NoteAdmission, NoteChange, NotesInbox};
 pub use openrouter::{
-    OpenRouterProvider, OpenRouterSettings, OpenRouterWireError, RetryPolicy, chat_completion_body,
-    classify_error, parse_success_envelope,
+    AnswerFacts, OpenRouterProvider, OpenRouterSettings, OpenRouterWireError, ReasoningEffort,
+    RetryPolicy, chat_completion_body, classify_error, parse_success_envelope,
 };
 pub use pipeline::{ArticlePipeline, PipelineError};
 pub use provider::{

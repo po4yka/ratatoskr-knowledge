@@ -59,6 +59,25 @@ fn channel_source_instructions_cannot_replace_fixed_policy()
     Ok(())
 }
 
+/// The output bound is a setting, so each value that the configuration accepts makes a request. A
+/// refused one would bring the command back without an end.
+#[test]
+fn every_configured_output_bound_makes_a_request() -> Result<(), Box<dyn std::error::Error>> {
+    let context = prepare_channel_recap_context(
+        &verified(vec![source(1, 1, "A post.")])?,
+        generous_policy(),
+    )?;
+    for bound in [1, 4_097, u32::MAX] {
+        let request =
+            build_channel_recap_provider_request(&context, ChannelRecapOutputLanguage::Ru, bound)?;
+        assert_eq!(request.max_output_tokens, bound);
+    }
+    assert!(
+        build_channel_recap_provider_request(&context, ChannelRecapOutputLanguage::Ru, 0).is_err()
+    );
+    Ok(())
+}
+
 /// The model learns which posts are only a beginning, and what it must not say about them. Without
 /// such a post the request stays as it was, so the prompt keeps its version.
 #[test]

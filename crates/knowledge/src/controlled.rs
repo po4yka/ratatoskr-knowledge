@@ -158,6 +158,8 @@ impl<P: LlmProvider> LlmProvider for ControlledProvider<P> {
                 outcome = "failed",
                 failure_class = failure.class.as_str(),
                 http_status = failure.http_status,
+                input_tokens = failure.usage.map(|usage| usage.input_tokens),
+                output_tokens = failure.usage.map(|usage| usage.output_tokens),
                 duration_ms
             ),
         }
@@ -181,6 +183,7 @@ fn budget_failure(error: &BudgetError) -> ProviderFailure {
             class: ProviderFailureClass::BudgetExhausted,
             http_status: None,
             ceiling: Some(*ceiling),
+            usage: None,
         },
         // The ceiling is not reached, so no owner is told that it is.
         BudgetError::NeverFits(_) => ProviderFailure {
@@ -188,6 +191,7 @@ fn budget_failure(error: &BudgetError) -> ProviderFailure {
             class: ProviderFailureClass::BudgetExhausted,
             http_status: None,
             ceiling: None,
+            usage: None,
         },
         // The ledger shares the analysis database; treat unavailability as a
         // retryable transport condition rather than losing the run.
@@ -196,12 +200,14 @@ fn budget_failure(error: &BudgetError) -> ProviderFailure {
             class: ProviderFailureClass::Unclassified,
             http_status: None,
             ceiling: None,
+            usage: None,
         },
         BudgetError::Overflow => ProviderFailure {
             error: ProviderError::Permanent,
             class: ProviderFailureClass::Unclassified,
             http_status: None,
             ceiling: None,
+            usage: None,
         },
     }
 }

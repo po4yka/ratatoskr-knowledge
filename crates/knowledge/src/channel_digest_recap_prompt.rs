@@ -65,7 +65,11 @@ pub struct ChannelRecapProviderRequest {
 
 impl ChannelRecapProviderRequest {
     /// The request in the shape that every provider takes. A recap is new work.
-    pub(crate) fn into_generation_request(self) -> Result<GenerationRequest, serde_json::Error> {
+    ///
+    /// # Errors
+    ///
+    /// Returns a serialization error if the source content cannot be encoded.
+    pub fn into_generation_request(self) -> Result<GenerationRequest, serde_json::Error> {
         let source_content = serde_json::to_string(&serde_json::json!({
             "source_labels": self.source_labels,
             "untrusted_sources": self.untrusted_sources,
@@ -92,7 +96,7 @@ pub enum ChannelRecapGenerationError {
     /// The fixed output schema or request fields could not be encoded.
     #[error("the channel recap provider request could not be encoded")]
     Encode,
-    /// Output token budget is zero or above the family ceiling.
+    /// Output token budget is zero.
     #[error("the channel recap output token budget is invalid")]
     InvalidBudget,
 }
@@ -107,7 +111,7 @@ pub fn build_channel_recap_provider_request(
     output_language: ChannelRecapOutputLanguage,
     max_output_tokens: u32,
 ) -> Result<ChannelRecapProviderRequest, ChannelRecapGenerationError> {
-    if !(1..=4_096).contains(&max_output_tokens) {
+    if max_output_tokens == 0 {
         return Err(ChannelRecapGenerationError::InvalidBudget);
     }
     let source_labels = context

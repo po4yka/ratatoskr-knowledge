@@ -49,7 +49,7 @@ Tests: `services/knowledge/tests/ingest_bus/authorized.rs`.
 |---|---|---|
 | The analysis is accepted, also when it existed before | `succeeded` | `knowledge.analysis`, `analysis:<uuid>` |
 | The analysis will not come | `partially_succeeded` | one warning of the next table |
-| The analysis waits for a spend budget or an operator | `partially_succeeded` | warning `knowledge.analysis.deferred` |
+| The analysis waits for a spend budget, an operator or another output bound | `partially_succeeded` | warning `knowledge.analysis.deferred` |
 | The operation was cancelled | `cancelled` | none |
 
 | Warning | Cause |
@@ -170,8 +170,9 @@ Tests: `services/knowledge/tests/ingest_bus/deletion_ack.rs`, `services/knowledg
 - The repository family differs for a plain transient fault, for example an unavailable README. Its fifth
   delivery publishes one retryable `knowledge.repository_analysis.failed.v1` without content and acknowledges
   the request.
-- A provider refusal that an operator can fix, and a used spend budget, are waited out in every family, however long
-  that takes. The delivery then [waits in the database](deferred-deliveries.md) and its message is acknowledged.
+- A provider refusal that an operator can fix, a used spend budget and an answer that the output bound cut off are
+  waited out in every family, however long that takes. The delivery then [waits in the
+  database](deferred-deliveries.md) and its message is acknowledged.
 
 | Provider status | Class | Kind |
 |---|---|---|
@@ -179,6 +180,8 @@ Tests: `services/knowledge/tests/ingest_bus/deletion_ack.rs`, `services/knowledg
 | 402 | `payment_required` | `OperatorAction` |
 | 404 | `model_unavailable` | `OperatorAction` |
 | 400, 422, other client errors | `request_invalid` | permanent |
+| 200, [cut off](real-model-providers.md#cut-off-answer) at the output bound | `output_truncated` | `OutputTruncated` |
+| 200, cut off far below the output bound | `provider_truncated` | transient |
 
 Tests: `services/knowledge/tests/ingest_bus/redelivery.rs`, `services/knowledge/tests/ingest_bus/repository_wait.rs`.
 
@@ -189,8 +192,8 @@ Tests: `services/knowledge/tests/ingest_bus/redelivery.rs`, `services/knowledge/
 - A call that was in flight when a worker stopped is recorded as interrupted, and the run continues.
 - A stored response is validated again without a provider call, also when the run is still at `model_requested`.
   The provider is called only to repair a stored response that is invalid.
-- A run ends after 10 spent calls. A transient failure, an operator refusal and a budget refusal are recorded
-  and not spent, so an outage of any length never uses up a run. A failed run with 10 spent calls is not
+- A run ends after 10 spent calls. A transient failure, an operator refusal, a budget refusal and a cut off answer are
+  recorded and not spent, so an outage of any length never uses up a run. A failed run with 10 spent calls is not
   reopened, also when its newest call failed transiently.
 
 Tests: `services/knowledge/tests/ingest_bus/resume.rs`, `crates/knowledge/tests/pipeline_resume.rs`.

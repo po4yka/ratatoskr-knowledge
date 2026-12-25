@@ -1,13 +1,13 @@
 # Deferred deliveries
 
-What happens to an ingest delivery whose analysis is refused by a spend budget or by a provider that an operator has
-to fix. [Knowledge ingest](knowledge-ingest.md) describes every other delivery.
+What happens to an ingest delivery whose analysis is refused by a spend budget or by a provider that an operator has to
+fix, or whose answer the output bound cut off. [Knowledge ingest](knowledge-ingest.md) describes every other delivery.
 
 ## Where it waits
 
 - The stream drops a message after 7 days, and a message that waits holds up its durable. So the delivery waits in
   `knowledge.deferred_deliveries`: the envelope is stored, and the message is acknowledged after that commit.
-- The wait for a budget or an operator has no limit in time.
+- The wait for a budget, an operator or another output bound has no limit in time.
 - A crash between the commit and the acknowledgement brings the message back. There is still one row, and the time
   since which it waits stays.
 - One worker gives the stored envelope to the handler of its family, so the facts, the reports, the notifications and
@@ -26,6 +26,7 @@ to fix. [Knowledge ingest](knowledge-ingest.md) describes every other delivery.
 | a spend budget | the start of the next UTC day, also when the monthly ceiling refused |
 | a whole ceiling that is smaller than the one call | the start of the next UTC day, or of the process |
 | the provider, for an operator | after 5 minutes, doubling up to 1 hour |
+| the output bound, which [cut the answer off](real-model-providers.md#cut-off-answer) | the start of the next UTC day, or of the process |
 
 - The refusal of one delivery moves all that wait for the same reason, because they share the provider and its
   ceilings. So one delivery asks for all. New work and [archive work](real-model-providers.md#archive-work) have
@@ -35,9 +36,12 @@ to fix. [Knowledge ingest](knowledge-ingest.md) describes every other delivery.
 - A delivery whose one call is [larger than a whole ceiling](real-model-providers.md#spend) moves only itself, because
   a smaller one can still fit. Its reason in the table is `budget`. It ends its wait when the process starts with a
   higher ceiling.
+- A cut off answer moves only its own delivery, because another text can need less output. Its reason in the table is
+  `output_truncated`. The settings are read at the start of the process, so the retry of the next day is only for an
+  answer that comes out shorter. It is one paid call a day for each such delivery.
 - When a delivery that waited for the operator ends, the others that wait for the operator are due at once.
-- At the start of the process all of them are due, because the operator can have raised a ceiling or changed a
-  credential. The first refusal moves them away again.
+- At the start of the process all of them are due, because the operator can have raised a ceiling or the output bound,
+  or changed a credential. The first refusal moves them away again.
 - A delivery that fails for another reason after its wait, such as note bytes that are gone or a README route that
   does not answer, is tried again alone, after 5 minutes and doubling up to 1 hour. After 7 days of such failures the
   next one ends it: a repository request gets its `failed` fact, and every other family gets a line in the log. The

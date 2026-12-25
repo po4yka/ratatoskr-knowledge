@@ -4,9 +4,12 @@ use std::time::Duration;
 
 use ratatoskr_knowledge::test_support::{FakeReply, FakeTransport};
 use ratatoskr_knowledge::{
-    GenerationRequest, LlmProvider as _, OpenRouterProvider, OpenRouterSettings, ProviderError,
-    ProviderFailureClass, ProviderSecret, RateLimiter, RetryPolicy, TokenPrices,
-    chat_completion_body, classify_error, parse_success_envelope,
+    GenerationRequest, LlmProvider as _, OpenRouterProvider, OpenRouterSettings,
+    OpenRouterWireError, ProviderError, ProviderFailureClass, ProviderSecret, RateLimiter,
+    RetryPolicy, TokenPrices, archive_analysis_schema, archive_project_analysis_schema,
+    article_analysis_schema, channel_recap_model_output_schema, chat_completion_body,
+    classify_error, note_analysis_schema, parse_success_envelope, repository_analysis_schema,
+    social_analysis_schema,
 };
 use serde_json::json;
 
@@ -35,12 +38,14 @@ fn request_body_maps_separated_fields_and_carries_no_credential()
         work: ratatoskr_knowledge::AnalysisWork::New,
     };
 
-    let body = chat_completion_body("openai/gpt-oss-20b", &request, 2_048, PRICES)?;
-    let replay = chat_completion_body("openai/gpt-oss-20b", &request, 2_048, PRICES)?;
+    let body = chat_completion_body("openai/gpt-oss-20b", &request, 2_048, PRICES, None)?;
+    let replay = chat_completion_body("openai/gpt-oss-20b", &request, 2_048, PRICES, None)?;
 
     assert_eq!(body["model"], "openai/gpt-oss-20b");
     assert_eq!(body["max_tokens"], 2_048);
-    assert_eq!(body["response_format"]["type"], "json_object");
+    assert!(body.get("reasoning").is_none(), "the model decides");
+    assert_eq!(body["response_format"]["type"], "json_schema");
+    assert_eq!(body["response_format"]["json_schema"]["strict"], true);
     let messages = body["messages"]
         .as_array()
         .ok_or("messages must be an array")?;
@@ -81,8 +86,177 @@ fn request_body_limits_the_price_of_the_provider_to_the_configured_prices()
             input_micro_usd_per_mtoken: input,
             output_micro_usd_per_mtoken: output,
         };
-        let body = chat_completion_body("openai/gpt-oss-20b", &sample_request(), 16, prices)?;
+        let body = chat_completion_body("openai/gpt-oss-20b", &sample_request(), 16, prices, None)?;
         assert_eq!(body["provider"]["max_price"].to_string(), expected);
+    }
+    Ok(())
+}
+
+/// Strict mode refuses a schema with an open object, an optional property or an unknown keyword.
+#[test]
+fn every_family_sends_a_schema_that_strict_mode_takes() -> Result<(), Box<dyn std::error::Error>> {
+    for (name, output_schema) in [
+        ("ArticleAnalysis", article_analysis_schema()?),
+        ("RepositoryAnalysis", repository_analysis_schema()?),
+        ("SocialAnalysis", social_analysis_schema()?),
+        ("ArchiveAnalysis", archive_analysis_schema()?),
+        ("ArchiveProjectAnalysis", archive_project_analysis_schema()?),
+        ("NoteAnalysis", note_analysis_schema()?),
+        (
+            "ChannelRecapModelOutput",
+            channel_recap_model_output_schema()?,
+        ),
+    ] {
+        let in_the_prompt = output_schema.to_string();
+        let request = GenerationRequest {
+            output_schema,
+            ..sample_request()
+        };
+        let body = chat_completion_body("a/model", &request, 16, PRICES, None)?;
+
+        let format = &body["response_format"]["json_schema"];
+        assert_eq!(format["name"], name);
+        assert_strict(&format["schema"], name);
+        let user = body["messages"][1]["content"].as_str().ok_or("no text")?;
+        assert!(user.contains(&in_the_prompt), "{name}: the prompt changed");
+        if name == "RepositoryAnalysis" {
+            let evidence = &format["schema"]["$defs"]["RepositoryReadmeEvidence"];
+            assert_eq!(evidence["enum"], json!(["present", "absent"]));
+        }
+    }
+    Ok(())
+}
+
+#[expect(clippy::expect_used, reason = "a missing member fails the test")]
+fn assert_strict(schema: &serde_json::Value, path: &str) {
+    let node = schema.as_object().expect(path);
+    for keyword in node.keys() {
+        assert!(
+            [
+                "$defs",
+                "$ref",
+                "additionalProperties",
+                "description",
+                "enum",
+                "items",
+                "maxItems",
+                "maxLength",
+                "minItems",
+                "minLength",
+                "minimum",
+                "properties",
+                "required",
+                "title",
+                "type",
+            ]
+            .contains(&keyword.as_str()),
+            "{path}: {keyword}"
+        );
+    }
+    if node.contains_key("$ref") {
+        assert_eq!(node.len(), 1, "{path}: nothing stands beside a reference");
+    }
+    if let Some(properties) = schema["properties"].as_object() {
+        assert_eq!(schema["additionalProperties"], false, "{path}");
+        let required = schema["required"].as_array().expect(path);
+        for (name, property) in properties {
+            assert!(required.contains(&json!(name)), "{path}.{name}");
+            assert_strict(property, &format!("{path}.{name}"));
+        }
+    }
+    for (name, definition) in schema["$defs"].as_object().into_iter().flatten() {
+        assert_strict(definition, name);
+    }
+    if let Some(items) = node.get("items") {
+        assert_strict(items, &format!("{path}[]"));
+    }
+}
+
+/// A provider can stop far below the bound. No setting fixes that, and another try can.
+#[tokio::test]
+async fn an_answer_cut_far_below_the_bound_is_a_transient_fault_of_the_provider()
+-> Result<(), Box<dyn std::error::Error>> {
+    // The bound of these settings is 256.
+    for (tokens, error, class) in [
+        (json!(66), ProviderError::Transient, "provider_truncated"),
+        (json!(230), ProviderError::Transient, "provider_truncated"),
+        (
+            json!(231),
+            ProviderError::OutputTruncated,
+            "output_truncated",
+        ),
+        (
+            json!(256),
+            ProviderError::OutputTruncated,
+            "output_truncated",
+        ),
+        (
+            json!(null),
+            ProviderError::OutputTruncated,
+            "output_truncated",
+        ),
+    ] {
+        let envelope = json!({
+            "id": "gen-cut",
+            "choices": [{"finish_reason": "length", "message": {"content": "{\"summary\""}}],
+            "usage": {"prompt_tokens": 20, "completion_tokens": tokens},
+        });
+        let reply = FakeReply::bytes(200, envelope.to_string().into_bytes());
+        let transport = FakeTransport::start(vec![reply]).await?;
+        let mut settings = adapter_settings(transport.local_addr(), 400);
+        settings.max_output_tokens = 256;
+        let provider = OpenRouterProvider::new(settings)?;
+
+        let failure = provider.generate_json(sample_request()).await.err();
+
+        let failure = failure.ok_or("a cut answer is no answer")?;
+        assert_eq!(
+            (failure.error, failure.class.as_str()),
+            (error, class),
+            "{tokens}"
+        );
+        assert_eq!(
+            failure.usage.map(|usage| usage.output_tokens),
+            tokens.as_u64()
+        );
+        assert_eq!(
+            transport.request_count()?,
+            1,
+            "a billed call is not repeated here"
+        );
+    }
+    Ok(())
+}
+
+/// The reasoning counts against the output bound, so an answer can end at it with any content.
+#[test]
+fn an_answer_that_ended_at_the_output_bound_is_told_apart_whatever_it_holds()
+-> Result<(), Box<dyn std::error::Error>> {
+    for content in [
+        json!(null),
+        json!(""),
+        json!("{\"summary\": \"cut"),
+        json!("{}"),
+    ] {
+        for (usage, expected) in [
+            (
+                json!({"prompt_tokens": 20, "completion_tokens": 16}),
+                Some(16),
+            ),
+            (json!(null), None),
+        ] {
+            let envelope = json!({
+                "id": "gen-cut",
+                "choices": [{"finish_reason": "length", "message": {"content": content}}],
+                "usage": usage,
+            });
+            let Err(OpenRouterWireError::OutputTruncated { usage }) =
+                parse_success_envelope(envelope.to_string().as_bytes())
+            else {
+                return Err(format!("not cut off: {envelope}").into());
+            };
+            assert_eq!(usage.map(|usage| usage.output_tokens), expected);
+        }
     }
     Ok(())
 }
@@ -386,6 +560,7 @@ fn adapter_settings(address: std::net::SocketAddr, deadline_millis: u64) -> Open
         credential: ProviderSecret::new(CREDENTIAL.to_owned()),
         max_output_tokens: 2_048,
         prices: PRICES,
+        reasoning_effort: None,
         response_byte_cap: 4_096,
         call_deadline: Duration::from_millis(deadline_millis),
         connect_timeout: Duration::from_millis(deadline_millis),

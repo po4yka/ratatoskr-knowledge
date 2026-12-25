@@ -58,6 +58,7 @@ pub(crate) fn openrouter_provider(
         credential: configured.api_key.clone(),
         max_output_tokens: config.limits.provider_max_output_tokens,
         prices,
+        reasoning_effort: configured.reasoning_effort,
         response_byte_cap: config.limits.raw_response_bytes,
         call_deadline,
         connect_timeout: call_deadline.min(Duration::from_secs(5)),

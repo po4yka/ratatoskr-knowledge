@@ -52,8 +52,8 @@ Default tests use the scripted provider, recorded fixtures, loopback fake transp
 disposable local `JetStream`; they need no inference credentials and never reach the live API.
 Database tests create disposable databases from the current `schema.sql`; this development
 repository has no migrations. The live `OpenRouter`
-smoke check (`cargo run --locked -p ratatoskr-knowledge --example live_openrouter_smoke`) spends
-real credit and is never part of the gate.
+smoke check (`cargo run --locked -p ratatoskr-knowledge --example live_openrouter_smoke`) and the live
+check of the models (`--example live_model_check`) spend real credit and are never part of the gate.
 
 To dry-run the result-reader configuration without binding a listener, pass the value through the
 environment and use the production parser:

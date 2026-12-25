@@ -589,6 +589,7 @@ pub(crate) async fn rejecting_provider(
             input_micro_usd_per_mtoken: 0,
             output_micro_usd_per_mtoken: 0,
         },
+        reasoning_effort: None,
         response_byte_cap: 65_536,
         call_deadline: Duration::from_secs(2),
         connect_timeout: Duration::from_secs(2),

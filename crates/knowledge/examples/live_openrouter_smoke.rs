@@ -51,6 +51,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             credential: openrouter.api_key.clone(),
             max_output_tokens: config.limits.provider_max_output_tokens,
             prices,
+            reasoning_effort: openrouter.reasoning_effort,
             response_byte_cap: config.limits.raw_response_bytes,
             call_deadline: Duration::from_millis(config.limits.provider_timeout_ms),
             connect_timeout: Duration::from_secs(5),

@@ -111,3 +111,44 @@ fn the_embeddings_provider_is_chosen_by_name() -> Result<(), Box<dyn std::error:
     }
     Ok(())
 }
+
+/// Without the setting the model decides, as before. A wrong value must not become that silently.
+#[test]
+fn the_reasoning_effort_is_a_closed_list() -> Result<(), Box<dyn std::error::Error>> {
+    const KEY: &str = "RATATOSKR__PROVIDER__OPENROUTER__REASONING_EFFORT";
+    let with = |effort: Option<&str>| {
+        let mut entries = vec![
+            ("RATATOSKR__PROVIDER__OPENROUTER__API_KEY", "sk-or-LEAKME"),
+            ("RATATOSKR__PROVIDER__OPENROUTER__MODEL", "a/model"),
+            (
+                "RATATOSKR__PROVIDER__OPENROUTER__INPUT_MICRO_USD_PER_MTOKEN",
+                "0",
+            ),
+            (
+                "RATATOSKR__PROVIDER__OPENROUTER__OUTPUT_MICRO_USD_PER_MTOKEN",
+                "0",
+            ),
+        ];
+        entries.extend(effort.map(|value| (KEY, value)));
+        Config::from_environment(entries)
+    };
+    let configured = |effort: Option<&str>| -> Result<_, Box<dyn std::error::Error>> {
+        Ok(
+            serde_json::to_value(with(effort)?)?["provider"]["openrouter"]["reasoning_effort"]
+                .take(),
+        )
+    };
+    assert_eq!(configured(None)?, serde_json::Value::Null);
+    for effort in ["none", "minimal", "low", "medium", "high", "xhigh", "max"] {
+        assert_eq!(configured(Some(effort))?, effort);
+    }
+    for wrong in ["", "Low", "LEAKME"] {
+        let diagnostic = with(Some(wrong))
+            .expect_err("an unknown effort must stop the start")
+            .to_string();
+        assert!(diagnostic.contains(KEY), "{diagnostic}");
+        assert!(diagnostic.contains("must be none, minimal"), "{diagnostic}");
+        assert!(!diagnostic.contains("LEAKME"));
+    }
+    Ok(())
+}

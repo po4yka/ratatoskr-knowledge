@@ -44,6 +44,10 @@ pub enum ProviderError {
     /// credential, an exhausted balance or a withdrawn model.
     #[error("the provider needs an operator action")]
     OperatorAction,
+    /// The output bound cut the answer off. The same call would be cut off again, so it waits for
+    /// another setting.
+    #[error("the output bound cut off the answer of the provider")]
+    OutputTruncated,
     /// The deterministic script has no outcome left.
     #[error("the scripted provider is exhausted")]
     Exhausted,
@@ -59,25 +63,31 @@ impl ProviderError {
     /// another delivery: the budget is a daily and monthly window that clears at its rollover or
     /// when the operator raises the ceiling, and a rejected credential, an empty balance or a
     /// withdrawn model is fixed by the operator, so waiting is the remedy and losing the capture
-    /// is not (XR-021 CONTRACTS.md R4-05 rule 1 and R5-08 rule 1). Every other failure is
+    /// is not (XR-021 CONTRACTS.md R4-05 rule 1 and R5-08 rule 1). An answer that the output bound cut
+    /// off is fixed by a setting, and the text is not at fault. Every other failure is
     /// recorded on the run as a permanent one, and a run that failed permanently reports that
     /// failure again on every later drive instead of calling the provider.
     #[must_use]
     pub const fn is_permanent(&self) -> bool {
         !matches!(
             self,
-            Self::Transient | Self::BudgetExhausted | Self::AboveCeiling | Self::OperatorAction
+            Self::Transient
+                | Self::BudgetExhausted
+                | Self::AboveCeiling
+                | Self::OperatorAction
+                | Self::OutputTruncated
         )
     }
 
     /// What a call waits for when it was refused by something without a near end: the next window
-    /// of a spent budget, or an operator.
+    /// of a spent budget, an operator, or another output bound.
     #[must_use]
     pub const fn defer_reason(&self) -> Option<DeferReason> {
         match self {
             Self::BudgetExhausted => Some(DeferReason::Budget),
             Self::AboveCeiling => Some(DeferReason::Ceiling),
             Self::OperatorAction => Some(DeferReason::Operator),
+            Self::OutputTruncated => Some(DeferReason::OutputTruncated),
             _ => None,
         }
     }
@@ -107,6 +117,10 @@ pub enum ProviderFailureClass {
     SizeLimit,
     /// The durable spend ledger refused or ended this call.
     BudgetExhausted,
+    /// The provider stopped at the output token bound before the answer was complete.
+    OutputTruncated,
+    /// The provider stopped far below the output token bound, so another try can be complete.
+    ProviderTruncated,
     /// No transport classification exists, as with scripted outcomes.
     Unclassified,
 }
@@ -126,6 +140,8 @@ impl ProviderFailureClass {
             Self::RequestInvalid => "request_invalid",
             Self::SizeLimit => "size_limit",
             Self::BudgetExhausted => "budget_exhausted",
+            Self::OutputTruncated => "output_truncated",
+            Self::ProviderTruncated => "provider_truncated",
             Self::Unclassified => "unclassified",
         }
     }
@@ -143,6 +159,8 @@ pub struct ProviderFailure {
     pub http_status: Option<u16>,
     /// The ceiling that refused the call, when the spend ledger did.
     pub ceiling: Option<BudgetCeiling>,
+    /// The tokens that the provider counted for the failed call, when it said so.
+    pub usage: Option<ProviderUsage>,
 }
 
 impl ProviderFailure {
@@ -154,6 +172,7 @@ impl ProviderFailure {
             class: ProviderFailureClass::Unclassified,
             http_status: None,
             ceiling: None,
+            usage: None,
         }
     }
 
@@ -212,18 +231,15 @@ impl ProviderFailure {
 
 impl From<ProviderError> for ProviderFailure {
     fn from(error: ProviderError) -> Self {
-        if matches!(
-            error,
-            ProviderError::BudgetExhausted | ProviderError::AboveCeiling
-        ) {
-            Self {
-                error,
-                class: ProviderFailureClass::BudgetExhausted,
-                http_status: None,
-                ceiling: None,
-            }
-        } else {
-            Self::unclassified(error)
+        Self {
+            class: match error {
+                ProviderError::BudgetExhausted | ProviderError::AboveCeiling => {
+                    ProviderFailureClass::BudgetExhausted
+                }
+                ProviderError::OutputTruncated => ProviderFailureClass::OutputTruncated,
+                _ => ProviderFailureClass::Unclassified,
+            },
+            ..Self::unclassified(error)
         }
     }
 }

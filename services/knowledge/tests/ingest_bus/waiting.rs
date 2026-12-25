@@ -87,7 +87,7 @@ impl LlmProvider for Gate {
 }
 
 /// Publishes a capture of the one social source of `owner`, whose content has `digest`.
-async fn capture_post(
+pub(crate) async fn capture_post(
     harness: &Harness,
     event_id: &str,
     owner: &str,
