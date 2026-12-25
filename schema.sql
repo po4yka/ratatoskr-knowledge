@@ -1,3 +1,7 @@
+-- Each index stands behind a look at the catalogue. `create index if not exists` locks the table
+-- against writers even when the index is there, and holds the lock until the whole file is applied.
+-- The operator jobs apply this file next to the running service, so that could be a deadlock.
+
 create schema if not exists knowledge;
 
 create extension if not exists vector;
@@ -30,13 +34,17 @@ create table if not exists knowledge.source_refs (
 
 -- XR-021 CONTRACTS.md R5-02 rule 4: an extracted document has one identity per tenant and content
 -- digest, whatever document id an event carries. Knowledge's own snapshots keep the identity key.
-create unique index if not exists source_refs_document_digest_key
-    on knowledge.source_refs (tenant_ref, content_digest_hex)
-    where owner_context = 'ratatoskr-extractor';
+do $$ begin if to_regclass('knowledge.source_refs_document_digest_key') is null then
+    create unique index source_refs_document_digest_key
+        on knowledge.source_refs (tenant_ref, content_digest_hex)
+        where owner_context = 'ratatoskr-extractor';
+end if; end $$;
 
-create index if not exists source_refs_ai_archive_idx
-    on knowledge.source_refs (tenant_ref, ai_archive_id)
-    where ai_archive_id <> '';
+do $$ begin if to_regclass('knowledge.source_refs_ai_archive_idx') is null then
+    create index source_refs_ai_archive_idx
+        on knowledge.source_refs (tenant_ref, ai_archive_id)
+        where ai_archive_id <> '';
+end if; end $$;
 
 create table if not exists knowledge.analysis_runs (
     run_id uuid primary key,
@@ -166,8 +174,10 @@ create table if not exists knowledge.deletion_records (
     constraint deletion_records_scope_check check (scope in ('tenant', 'source', 'archive'))
 );
 
-create index if not exists deletion_records_tenant_idx
-    on knowledge.deletion_records (tenant_ref, completed_at desc);
+do $$ begin if to_regclass('knowledge.deletion_records_tenant_idx') is null then
+    create index deletion_records_tenant_idx
+        on knowledge.deletion_records (tenant_ref, completed_at desc);
+end if; end $$;
 
 create table if not exists knowledge.provider_usage (
     usage_id uuid primary key,
@@ -189,8 +199,10 @@ create table if not exists knowledge.provider_usage (
     constraint provider_usage_provider_check check (provider ~ '^[a-z][a-z0-9_-]{0,63}$')
 );
 
-create index if not exists provider_usage_window_idx
-    on knowledge.provider_usage (purpose, provider, recorded_at);
+do $$ begin if to_regclass('knowledge.provider_usage_window_idx') is null then
+    create index provider_usage_window_idx
+        on knowledge.provider_usage (purpose, provider, recorded_at);
+end if; end $$;
 
 create table if not exists knowledge.analysis_outputs (
     output_id uuid primary key,
@@ -264,9 +276,11 @@ create table if not exists knowledge.source_analysis_inbox (
     constraint source_analysis_inbox_snapshot_object_check check (jsonb_typeof(snapshot) = 'object')
 );
 
-create index if not exists source_analysis_inbox_archive_idx
-    on knowledge.source_analysis_inbox (tenant_ref, archive_id, source_id)
-    where archive_id is not null;
+do $$ begin if to_regclass('knowledge.source_analysis_inbox_archive_idx') is null then
+    create index source_analysis_inbox_archive_idx
+        on knowledge.source_analysis_inbox (tenant_ref, archive_id, source_id)
+        where archive_id is not null;
+end if; end $$;
 
 -- Channel recap commands are retained as content-free typed receipts. The natural request identity
 -- converges redeliveries carrying a different transport command id.
@@ -458,8 +472,10 @@ create table if not exists knowledge.ai_archive_tombstones (
             or (subject_kind <> 'archive' and subject_id is not null))
 );
 
-create index if not exists ai_archive_tombstones_lookup_idx
-    on knowledge.ai_archive_tombstones (tenant_ref, subject_kind, subject_id, observed_at desc);
+do $$ begin if to_regclass('knowledge.ai_archive_tombstones_lookup_idx') is null then
+    create index ai_archive_tombstones_lookup_idx
+        on knowledge.ai_archive_tombstones (tenant_ref, subject_kind, subject_id, observed_at desc);
+end if; end $$;
 
 -- Project and Artifact state is retained as a contract receipt. These objects do not enter the
 -- conversation analysis family until Knowledge owns an authorized byte resolver and a typed
@@ -509,8 +525,10 @@ create table if not exists knowledge.notes_files (
     constraint notes_files_sequence_check check (connection_sequence >= 1)
 );
 
-create index if not exists notes_files_connection_idx
-    on knowledge.notes_files (tenant_ref, connection_id);
+do $$ begin if to_regclass('knowledge.notes_files_connection_idx') is null then
+    create index notes_files_connection_idx
+        on knowledge.notes_files (tenant_ref, connection_id);
+end if; end $$;
 
 -- One row per removed vault connection: a late file change of a removed connection creates
 -- nothing. Connection ids are never reused, so the row is final.
@@ -521,13 +539,17 @@ create table if not exists knowledge.notes_disconnections (
     primary key (tenant_ref, connection_id)
 );
 
-create index if not exists repository_analysis_pending_idx
-    on knowledge.repository_analysis_requests (tenant_ref, created_at)
-    where state = 'pending';
+do $$ begin if to_regclass('knowledge.repository_analysis_pending_idx') is null then
+    create index repository_analysis_pending_idx
+        on knowledge.repository_analysis_requests (tenant_ref, created_at)
+        where state = 'pending';
+end if; end $$;
 
-create unique index if not exists one_accepted_output_per_run
-    on knowledge.analysis_outputs(run_id)
-    where accepted;
+do $$ begin if to_regclass('knowledge.one_accepted_output_per_run') is null then
+    create unique index one_accepted_output_per_run
+        on knowledge.analysis_outputs(run_id)
+        where accepted;
+end if; end $$;
 
 -- Knowledge-owned user content. All rows carry the tenant explicitly: callers must still prove
 -- that the referenced analysis/source belongs to it before inserting or reading the row.
@@ -550,8 +572,10 @@ create table if not exists knowledge.analysis_taggings (
     primary key (tag_id, output_id)
 );
 
-create index if not exists analysis_taggings_tenant_output_idx
-    on knowledge.analysis_taggings (tenant_ref, output_id);
+do $$ begin if to_regclass('knowledge.analysis_taggings_tenant_output_idx') is null then
+    create index analysis_taggings_tenant_output_idx
+        on knowledge.analysis_taggings (tenant_ref, output_id);
+end if; end $$;
 
 create table if not exists knowledge.collections (
     collection_id uuid primary key,
@@ -566,8 +590,10 @@ create table if not exists knowledge.collections (
     constraint collections_tenant_normalized_name_key unique (tenant_ref, normalized_name)
 );
 
-create index if not exists collections_tenant_updated_idx
-    on knowledge.collections (tenant_ref, updated_at desc);
+do $$ begin if to_regclass('knowledge.collections_tenant_updated_idx') is null then
+    create index collections_tenant_updated_idx
+        on knowledge.collections (tenant_ref, updated_at desc);
+end if; end $$;
 
 create table if not exists knowledge.collection_items (
     collection_id uuid not null references knowledge.collections(collection_id) on delete cascade,
@@ -611,8 +637,10 @@ create table if not exists knowledge.highlights (
     constraint highlights_anchor_key unique (tenant_ref, output_id, block_id, start_offset, end_offset, style)
 );
 
-create index if not exists highlights_tenant_output_idx
-    on knowledge.highlights (tenant_ref, output_id, created_at);
+do $$ begin if to_regclass('knowledge.highlights_tenant_output_idx') is null then
+    create index highlights_tenant_output_idx
+        on knowledge.highlights (tenant_ref, output_id, created_at);
+end if; end $$;
 
 create table if not exists knowledge.analysis_feedback (
     feedback_id uuid primary key,
@@ -627,8 +655,10 @@ create table if not exists knowledge.analysis_feedback (
     constraint analysis_feedback_detail_check check (detail is null or char_length(detail) between 1 and 2_000)
 );
 
-create index if not exists analysis_feedback_tenant_output_idx
-    on knowledge.analysis_feedback (tenant_ref, output_id, created_at desc);
+do $$ begin if to_regclass('knowledge.analysis_feedback_tenant_output_idx') is null then
+    create index analysis_feedback_tenant_output_idx
+        on knowledge.analysis_feedback (tenant_ref, output_id, created_at desc);
+end if; end $$;
 
 create table if not exists knowledge.search_projection_inputs (
     source_ref_id uuid primary key references knowledge.source_refs(source_ref_id),
@@ -643,8 +673,10 @@ create table if not exists knowledge.search_projection_inputs (
     constraint search_projection_inputs_output_identity unique (latest_output_id)
 );
 
-create index if not exists search_projection_inputs_tenant_idx
-    on knowledge.search_projection_inputs (tenant_ref, source_ref_id);
+do $$ begin if to_regclass('knowledge.search_projection_inputs_tenant_idx') is null then
+    create index search_projection_inputs_tenant_idx
+        on knowledge.search_projection_inputs (tenant_ref, source_ref_id);
+end if; end $$;
 
 -- The text search configuration 'russian' stems a word of ASCII letters as English and every other word
 -- as Russian, so one vector and one query serve both languages. crates/knowledge/src/search.rs uses the
@@ -668,14 +700,20 @@ create table if not exists knowledge.search_documents (
     constraint search_documents_source_identity unique (source_ref_id)
 );
 
-create index if not exists search_documents_search_vector_idx
-    on knowledge.search_documents using gin (search_vector);
+do $$ begin if to_regclass('knowledge.search_documents_search_vector_idx') is null then
+    create index search_documents_search_vector_idx
+        on knowledge.search_documents using gin (search_vector);
+end if; end $$;
 
-create index if not exists search_documents_tenant_recency_idx
-    on knowledge.search_documents (tenant_ref, updated_at desc);
+do $$ begin if to_regclass('knowledge.search_documents_tenant_recency_idx') is null then
+    create index search_documents_tenant_recency_idx
+        on knowledge.search_documents (tenant_ref, updated_at desc);
+end if; end $$;
 
-create index if not exists search_documents_source_idx
-    on knowledge.search_documents (tenant_ref, document_id);
+do $$ begin if to_regclass('knowledge.search_documents_source_idx') is null then
+    create index search_documents_source_idx
+        on knowledge.search_documents (tenant_ref, document_id);
+end if; end $$;
 
 create table if not exists knowledge.embedding_chunks (
     embedding_chunk_id uuid primary key,
@@ -716,11 +754,15 @@ create table if not exists knowledge.embedding_chunks (
     )
 );
 
-create index if not exists embedding_chunks_embedding_hnsw_idx
-    on knowledge.embedding_chunks using hnsw (embedding vector_cosine_ops);
+do $$ begin if to_regclass('knowledge.embedding_chunks_embedding_hnsw_idx') is null then
+    create index embedding_chunks_embedding_hnsw_idx
+        on knowledge.embedding_chunks using hnsw (embedding vector_cosine_ops);
+end if; end $$;
 
-create index if not exists embedding_chunks_identity_idx
-    on knowledge.embedding_chunks (provider, model, prompt_version, chunking_version);
+do $$ begin if to_regclass('knowledge.embedding_chunks_identity_idx') is null then
+    create index embedding_chunks_identity_idx
+        on knowledge.embedding_chunks (provider, model, prompt_version, chunking_version);
+end if; end $$;
 
 create table if not exists knowledge.embedding_failures (
     failure_id uuid primary key,
@@ -830,8 +872,10 @@ create table if not exists knowledge.capture_operations (
         check (reported_status in ('succeeded', 'partially_succeeded', 'cancelled'))
 );
 
-create index if not exists capture_operations_run_idx
-    on knowledge.capture_operations (run_id) where run_id is not null;
+do $$ begin if to_regclass('knowledge.capture_operations_run_idx') is null then
+    create index capture_operations_run_idx
+        on knowledge.capture_operations (run_id) where run_id is not null;
+end if; end $$;
 
 -- The window of each spend ceiling for which a tenant was told last. A month is longer than the time
 -- for which a published outbox row stays, so the row alone cannot stop a second notification.
@@ -876,14 +920,20 @@ create table if not exists knowledge.deferred_deliveries (
     constraint deferred_deliveries_work_check check (work in ('new', 'archive'))
 );
 
-create index if not exists deferred_deliveries_due_idx
-    on knowledge.deferred_deliveries (next_attempt_at);
+do $$ begin if to_regclass('knowledge.deferred_deliveries_due_idx') is null then
+    create index deferred_deliveries_due_idx
+        on knowledge.deferred_deliveries (next_attempt_at);
+end if; end $$;
 
-create index if not exists deferred_deliveries_source_idx
-    on knowledge.deferred_deliveries (tenant_ref, source_id);
+do $$ begin if to_regclass('knowledge.deferred_deliveries_source_idx') is null then
+    create index deferred_deliveries_source_idx
+        on knowledge.deferred_deliveries (tenant_ref, source_id);
+end if; end $$;
 
-create index if not exists outbox_unpublished_idx on knowledge.outbox (position)
-    where published_at is null and undeliverable_at is null;
+do $$ begin if to_regclass('knowledge.outbox_unpublished_idx') is null then
+    create index outbox_unpublished_idx on knowledge.outbox (position)
+        where published_at is null and undeliverable_at is null;
+end if; end $$;
 
 -- A removed social source is claimed once and kept as the ordering guard: an older capture that is
 -- delivered after the removal must not bring the source back.
@@ -895,8 +945,10 @@ create table if not exists knowledge.social_tombstones (
     removed_at timestamptz not null
 );
 
-create index if not exists social_tombstones_lookup_idx
-    on knowledge.social_tombstones (tenant_ref, source_id, removed_at desc);
+do $$ begin if to_regclass('knowledge.social_tombstones_lookup_idx') is null then
+    create index social_tombstones_lookup_idx
+        on knowledge.social_tombstones (tenant_ref, source_id, removed_at desc);
+end if; end $$;
 
 -- Knowledge-owned blobs whose last reference was deleted. The queue row is written in the same
 -- transaction as the row deletions, so a crash before the bytes are removed is healed by the next

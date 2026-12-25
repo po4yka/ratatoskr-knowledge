@@ -40,6 +40,10 @@ The configuration, listeners, readiness, schema and telemetry of the Knowledge p
 
 - `schema.sql` is the one idempotent definition of all `knowledge.*` objects. Applying it twice to a fresh PostgreSQL 17
   database gives each object once and changes no other schema.
+- The service applies it at each start, and so does each operator job, next to the running service. When the schema is
+  there, this waits for no transaction that writes and locks no table against writers: an index is created only after a
+  look at the catalogue. A table or an index that is missing is still created, and a new index locks its table until the
+  whole file is applied.
 - There are no migration files, no migration tool, no write to another schema and no foreign key to another service. The
   connection pool is finite.
 - `deploy/postgres/role.sql` creates the role `ratatoskr_knowledge` without superuser rights, grants it connect and create
