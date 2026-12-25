@@ -19,17 +19,17 @@ jsonschema = { version = "0.67.0", default-features = false }
 nkeys = "0.6.0"
 jiff = "1.1.1"
 pgvector = { version = "0.4.2", features = ["sqlx"] }
-ratatoskr-channel-digest-contracts = { git = "https://github.com/po4yka/ratatoskr-contracts.git", rev = "c60d3f803a79c3a164eee8dbca819b1091c37b14" }
-ratatoskr-document-contracts = { git = "https://github.com/po4yka/ratatoskr-contracts.git", rev = "c60d3f803a79c3a164eee8dbca819b1091c37b14" }
-ratatoskr-identifiers = { git = "https://github.com/po4yka/ratatoskr-contracts.git", rev = "c60d3f803a79c3a164eee8dbca819b1091c37b14" }
-ratatoskr-operation-contracts = { git = "https://github.com/po4yka/ratatoskr-contracts.git", rev = "c60d3f803a79c3a164eee8dbca819b1091c37b14" }
-ratatoskr-github-contracts = { git = "https://github.com/po4yka/ratatoskr-contracts.git", rev = "c60d3f803a79c3a164eee8dbca819b1091c37b14" }
-ratatoskr-notes-contracts = { git = "https://github.com/po4yka/ratatoskr-contracts.git", rev = "c60d3f803a79c3a164eee8dbca819b1091c37b14" }
-ratatoskr-notification-contracts = { git = "https://github.com/po4yka/ratatoskr-contracts.git", rev = "c60d3f803a79c3a164eee8dbca819b1091c37b14" }
-ratatoskr-social-contracts = { git = "https://github.com/po4yka/ratatoskr-contracts.git", rev = "c60d3f803a79c3a164eee8dbca819b1091c37b14" }
-ratatoskr-ai-archive-contracts = { git = "https://github.com/po4yka/ratatoskr-contracts.git", rev = "c60d3f803a79c3a164eee8dbca819b1091c37b14" }
-ratatoskr-event-envelope = { git = "https://github.com/po4yka/ratatoskr-contracts.git", rev = "c60d3f803a79c3a164eee8dbca819b1091c37b14" }
-ratatoskr-service-runtime = { git = "https://github.com/po4yka/ratatoskr-contracts.git", rev = "c60d3f803a79c3a164eee8dbca819b1091c37b14" }
+ratatoskr-channel-digest-contracts = { git = "https://github.com/po4yka/ratatoskr-contracts.git", rev = "07e556c54b702f70137860d53cacd18e63926edc" }
+ratatoskr-document-contracts = { git = "https://github.com/po4yka/ratatoskr-contracts.git", rev = "07e556c54b702f70137860d53cacd18e63926edc" }
+ratatoskr-identifiers = { git = "https://github.com/po4yka/ratatoskr-contracts.git", rev = "07e556c54b702f70137860d53cacd18e63926edc" }
+ratatoskr-operation-contracts = { git = "https://github.com/po4yka/ratatoskr-contracts.git", rev = "07e556c54b702f70137860d53cacd18e63926edc" }
+ratatoskr-github-contracts = { git = "https://github.com/po4yka/ratatoskr-contracts.git", rev = "07e556c54b702f70137860d53cacd18e63926edc" }
+ratatoskr-notes-contracts = { git = "https://github.com/po4yka/ratatoskr-contracts.git", rev = "07e556c54b702f70137860d53cacd18e63926edc" }
+ratatoskr-notification-contracts = { git = "https://github.com/po4yka/ratatoskr-contracts.git", rev = "07e556c54b702f70137860d53cacd18e63926edc" }
+ratatoskr-social-contracts = { git = "https://github.com/po4yka/ratatoskr-contracts.git", rev = "07e556c54b702f70137860d53cacd18e63926edc" }
+ratatoskr-ai-archive-contracts = { git = "https://github.com/po4yka/ratatoskr-contracts.git", rev = "07e556c54b702f70137860d53cacd18e63926edc" }
+ratatoskr-event-envelope = { git = "https://github.com/po4yka/ratatoskr-contracts.git", rev = "07e556c54b702f70137860d53cacd18e63926edc" }
+ratatoskr-service-runtime = { git = "https://github.com/po4yka/ratatoskr-contracts.git", rev = "07e556c54b702f70137860d53cacd18e63926edc" }
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider"] }
 # The aws-lc-rs provider: rustls deprecated its ring provider in 0.23.48.
 rustls = { version = "0.23.49", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
