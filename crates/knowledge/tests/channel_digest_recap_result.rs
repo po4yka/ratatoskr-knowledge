@@ -1,6 +1,7 @@
 //! Model-authored versus system-composed fields of the stored channel recap (XR-021
 //! CONTRACTS.md S08).
 
+use ratatoskr_channel_digest_contracts::ChannelDigestRecapDocument;
 use ratatoskr_knowledge::test_support::recap::{
     fixture_source, model_output, provider_response, seed_recap_run,
 };
@@ -8,7 +9,7 @@ use ratatoskr_knowledge::test_support::{TemporaryBlobRoot, TestDatabase};
 use ratatoskr_knowledge::{
     BlobStore, ChannelRecapContextPolicy, ChannelRecapOutputLanguage, ChannelRecapPipeline,
     ChannelRecapWarning, ScriptedProvider, build_channel_recap_provider_request,
-    prepare_channel_recap_context,
+    prepare_channel_recap_context, validate_channel_recap_model_output,
 };
 
 fn policy(max_characters: usize) -> ChannelRecapContextPolicy {
@@ -210,6 +211,61 @@ async fn provider_request_carries_the_requested_language_and_a_model_output_sche
     let source_json: serde_json::Value = serde_json::from_str(&sent.source_content)?;
     assert_eq!(source_json["output_language"], "ru");
     assert_eq!(source_json["included_source_count"], 2);
+    database.cleanup().await?;
+    Ok(())
+}
+
+/// The digest service relays the stored recap as the contract type. Every recap that Knowledge
+/// accepts decodes into it and comes back equal, also with every text and list at its longest.
+#[tokio::test]
+async fn an_accepted_recap_is_the_contract_document_without_a_loss()
+-> Result<(), Box<dyn std::error::Error>> {
+    let database = TestDatabase::create().await?;
+    // One source more than the context takes, so that the coverage has an omission.
+    let sources = (1..=11)
+        .map(|index| fixture_source(700 + index, 1, "bounded source"))
+        .collect();
+    let seeded = seed_recap_run(&database.database, sources, "ru").await?;
+    let context = prepare_channel_recap_context(
+        &seeded.verified,
+        ChannelRecapContextPolicy {
+            max_sources: 10,
+            ..policy(100_000)
+        },
+    )?;
+    let citations: Vec<_> = context.sources.iter().map(|s| &s.revision_ref).collect();
+    assert_eq!((citations.len(), context.omitted_count), (10, 1));
+    // The bounds count characters, and each of these has two bytes.
+    let text = |length: usize| "ж".repeat(length);
+    let topic = serde_json::json!({
+        "label": text(80), "summary": text(400), "citations": citations
+    });
+    let item = serde_json::json!({
+        "title": text(160), "summary": text(320), "citations": citations
+    });
+    let longest = serde_json::json!({
+        "headline": text(160),
+        "overview": text(1_600),
+        "topics": vec![topic; 5],
+        "notable_items": vec![item; 5],
+        "warnings": [
+            "partial_acquisition", "context_omitted_sources", "conflicting_sources",
+            "edited_sources", "limited_evidence"
+        ]
+    });
+
+    for answer in [model_output(&context, &[]), longest] {
+        let stored = serde_json::to_value(validate_channel_recap_model_output(
+            &answer,
+            &context,
+            &seeded.verified.digest_hex,
+            ChannelRecapOutputLanguage::Ru,
+        )?)?;
+        let document: ChannelDigestRecapDocument = serde_json::from_value(stored.clone())?;
+        // Only the versions and the manifest digest have no member of their own.
+        assert_eq!(document.extensions.len(), 4);
+        assert_eq!(serde_json::to_value(&document)?, stored);
+    }
     database.cleanup().await?;
     Ok(())
 }

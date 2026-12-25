@@ -60,8 +60,6 @@ impl AnalysisWork {
 const fn is_archived(post: &SocialSourceSnapshot) -> bool {
     matches!(
         post.acquisition,
-        AcquisitionMethod::DataExport
-            | AcquisitionMethod::OfficialApi
-            | AcquisitionMethod::LegacyImport
+        AcquisitionMethod::DataExport | AcquisitionMethod::OfficialApi
     )
 }

@@ -55,7 +55,6 @@ fn a_post_is_archive_work_only_when_an_import_or_a_sync_brought_it() -> TestResu
         for (acquisition, expected) in [
             ("data_export", AnalysisWork::Archive),
             ("official_api", AnalysisWork::Archive),
-            ("legacy_import", AnalysisWork::Archive),
             ("sent_link", AnalysisWork::New),
             ("browser_extension", AnalysisWork::New),
             ("share_extension", AnalysisWork::New),

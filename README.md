@@ -493,8 +493,7 @@ the internal, contract-bound repository-analysis request on the ingest worker's
 `ratatoskr_knowledge_repository_requests` durable, analyses the repository README it fetches from
 GitHub's loopback byte endpoint, and publishes the completion or failure fact through the
 transactional outbox; the worker is dormant unless `RATATOSKR__INGEST__ENABLED=true`. Real `OpenRouter`
-inference runs through the library adapter that the recap and ingest workers use; legacy import
-remains a separate planned change.
+inference runs through the library adapter that the recap and ingest workers use.
 
 ## Workspace integration
 

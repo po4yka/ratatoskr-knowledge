@@ -3,9 +3,9 @@
 > Status: target architecture. The article, repository, social, AI-archive, note and channel-recap
 > analyses, one bounded `OpenRouter` adapter, full-text and pgvector retrieval, the evaluation
 > harness, deletion and reindex jobs, and the recap and ingest workers are implemented. Entities and
-> relations, local models, artifact and project-file analysis, and legacy import
-> remain targets. Where a name here differs from the tree, the tree is right: see `README.md` for the
-> packages and `schema.sql` for the tables.
+> relations, local models, and artifact and project-file analysis remain targets. Where a name here
+> differs from the tree, the tree is right: see `README.md` for the packages and `schema.sql` for the
+> tables.
 
 ## 1. Purpose
 
@@ -754,22 +754,7 @@ contract is `docs/specs/library-search-read-state.md` of `ratatoskr-workspace`. 
 transport adapters remain future deployment changes.
 Split processes only after a measured scaling or security need exists.
 
-## 25. Migration architecture
-
-Migration from legacy summaries and Qdrant follows:
-
-1. Define versioned analysis contracts.
-2. Import existing structured summary JSON with `LegacyImport` provenance.
-3. Preserve original payloads and validation warnings.
-4. Build PostgreSQL FTS and pgvector projections in parallel.
-5. Compare retrieval quality and record counts.
-6. Switch reads after reconciliation.
-7. Retain rollback until the old vector store is no longer authoritative.
-8. Reanalyze only when source hashes and policy justify it.
-
-Exact text equality is not the acceptance criterion for nondeterministic model output. Schema validity, grounding, quality, cost, and user usefulness are.
-
-## 26. Architectural invariants
+## 25. Architectural invariants
 
 1. Knowledge interprets stable source material; it does not acquire it.
 2. Every analysis is tied to immutable source, prompt, contract, context, and model versions.
@@ -786,7 +771,7 @@ Exact text equality is not the acceptance criterion for nondeterministic model o
 13. PostgreSQL FTS plus pgvector is the default search architecture.
 14. Source services remain authoritative for source records and deletion semantics.
 
-## 27. Evolution
+## 26. Evolution
 
 Initial milestones:
 
@@ -798,7 +783,6 @@ Initial milestones:
 6. Repository and social analysis families.
 7. ChatGPT and Claude archive indexing.
 8. Evaluation harness, privacy profiles, and cost budgets.
-9. Legacy summary/vector migration and reconciliation.
-10. Cross-provider linking and entity/relation projections.
+9. Cross-provider linking and entity/relation projections.
 
 Changes to privacy defaults, active ranking, canonical analysis contracts, or model-provider retention require ADRs and coordinated workspace changesets.
