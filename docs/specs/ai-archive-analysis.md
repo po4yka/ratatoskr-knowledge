@@ -17,15 +17,34 @@ removes what was derived. [Knowledge ingest](knowledge-ingest.md) describes the 
 - The family has its own versioned prompt, context builder and schema. The provider sees only the selected
   conversation or project.
 - The summary cites 1–20 message identities, and each decision cites one. A response that cites a message
-  outside the selected conversation is rejected with a recorded validation failure, and it creates no
-  accepted result and no search entry.
+  outside the selected conversation, or one of which the provider received nothing, is rejected with a recorded
+  validation failure, and it creates no accepted result and no search entry.
 - An accepted result is searchable for the owning tenant only.
+
+## Context
+
+- The context of one conversation is at most 100000 characters (`ARCHIVE_CONTEXT_CHARACTERS`), with the identifiers
+  and the roles. The limit is fixed in the code and is a part of the recorded context builder version,
+  `archive_context_v1-max-characters-100000`.
+- That is about 25000 tokens of English and 3% of the default daily archive limit. Text that needs one token for each
+  character still fits a model with a window of 131072 tokens. Text that needs more than that may not.
+- The own text of all messages comes first, in order. The text of the attachments follows, also in order, each with
+  the id of its message, and takes what is left. The first one that does not fit is cut at its end and the later ones
+  are left out.
+- When the own text alone is too long, the beginning and the end of the conversation stay, each with half of the
+  space, and no attachment is included. The message at each edge of the gap can be cut.
+- The context says where a part of the conversation or the rest of the attachments is missing.
+- An attachment is a text or Markdown part whose first line is `Attachment: <name>` or `Attachment without a name`, as
+  the archive services write it. A person can write the same line; the part is then only ordered like an attachment.
+- The [analysis document](analysis-read.md#document) keeps the full text of every message. `in_context` is false for a
+  message whose text was not sent, or not all of it. The completion fact does not tell of a cut.
 
 ## Spend
 
 An archive call is checked against the limit of [archive work](real-model-providers.md#archive-work) before it is
 made, and never uses the limit of new work. When the limit is used, the provider is not called and the item
-[waits in the database](deferred-deliveries.md).
+[waits in the database](deferred-deliveries.md). A call that is [larger than a whole limit](real-model-providers.md#spend)
+ends the analysis.
 
 ## Completion
 

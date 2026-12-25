@@ -21,8 +21,10 @@ entries of one tenant.
   analysis and its own user content. The reader sees both, also when only the extraction changed and not the
   page. Knowledge does not merge them.
 - The text of an entry is at most 300000 bytes. The title is kept first, then the lead, then the body.
-- The entry of an archived conversation has the conversation title as title, the plain text of its messages as
-  body, and the text of the first message cut at 280 characters as lead. It holds no identifier, role label or
+- The entry of an archived conversation has the conversation title as title and the plain text of its messages as
+  body: first the own text of every message, then the text of the
+  [attachments](ai-archive-analysis.md#context), so a long attachment does not push a message out. When the own text
+  alone is too long, the last messages are not searched. The lead is the first of these texts cut at 280 characters. It holds no identifier, role label or
   prompt scaffold, so a search for `conversation_id`, `message_id`, `family` or `role` finds nothing.
 
 ## Tenant scope

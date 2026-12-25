@@ -86,7 +86,8 @@ UTC in the form of the contracts, without a zero at the end of the fraction), `r
   extraction of the same source makes another analysis with another document, and changes no stored one.
 - The body has `analysis_id`, `document_id`, `title`, `language` (both can be null), `blocks` and `next_offset`.
 - A block has `block_id`, `kind`, the fields of its kind, `in_context` and `continues`. `in_context` is false for a
-  block that did not fit into the model context.
+  block that did not fit into the model context, and for a message of a
+  [conversation](ai-archive-analysis.md#context) of which only a part fit. A citation can name such a message.
 - A page is at most 262144 bytes. `next_offset` is the `offset` of the next page, or null on the last page. An `offset`
   after the end gives no blocks.
 - A block with more than 32768 bytes of text, of list items or of table rows becomes several entries with the same

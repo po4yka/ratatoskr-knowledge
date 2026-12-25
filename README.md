@@ -26,6 +26,7 @@ persists the evidence and result, and makes the result searchable.
 - monotonic run states, at most two provider calls per delivery, and at most ten spent calls per run;
 - `ArticleAnalysis` with a summary and source-block-backed key points;
 - deterministic complete-block context selection and a versioned prompt;
+- a context of at most 100000 characters for an archived conversation, the messages before the attachments;
 - a hand-written scripted provider that makes no external request;
 - an `OpenRouter` chat-completions adapter with a per-try deadline, streaming response byte cap,
   transient-only jittered retry, fixed-spacing rate limiting, and cancellation-safe requests;
@@ -353,6 +354,7 @@ The provider failure classes recorded on an attempt, and what the ingest worker 
 | spend ceiling | `budget_exhausted` | budget exhausted | yes, without spending a call |
 | other 4xx, malformed envelope | `request_invalid` | permanent | no, rejected at the first delivery |
 | response above `RATATOSKR__LIMITS__RAW_RESPONSE_BYTES` | `size_limit` | permanent | no, rejected at the first delivery |
+| one call larger than a whole spend ceiling | `size_limit` | permanent | no, rejected at the first delivery |
 
 `knowledge.analysis.completed.v1`, `knowledge.ai_archive_analysis.completed.v1`, the two
 repository facts, the two channel recap facts and the deletion acknowledgement are rows of

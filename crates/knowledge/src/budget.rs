@@ -84,6 +84,9 @@ pub enum BudgetError {
     /// The projected or recorded spend exceeds a configured ceiling.
     #[error("the configured provider spend ceiling is exhausted")]
     Exhausted(BudgetCeiling),
+    /// The projection alone is above a configured ceiling, so no later window can admit the call.
+    #[error("the call is larger than a whole provider spend ceiling")]
+    NeverFits(BudgetCeiling),
     /// A ledger query failed.
     #[error("a budget ledger query failed")]
     Query(#[source] sqlx::Error),
@@ -152,8 +155,9 @@ impl BudgetLedger {
     ///
     /// # Errors
     ///
-    /// Returns [`BudgetError::Exhausted`] when the projection would overrun a ceiling, and
-    /// [`BudgetError`] for ledger failures. Nothing is recorded then.
+    /// Returns [`BudgetError::Exhausted`] when the projection would overrun a ceiling,
+    /// [`BudgetError::NeverFits`] when it is above a whole ceiling, and [`BudgetError`] for ledger
+    /// failures. Nothing is recorded then.
     pub async fn admit(
         &self,
         provider: &str,
@@ -302,7 +306,8 @@ impl BudgetLedger {
     /// # Errors
     ///
     /// Returns [`BudgetError::Exhausted`] when the projection would overrun a
-    /// ceiling, and [`BudgetError`] for ledger failures.
+    /// ceiling, [`BudgetError::NeverFits`] when it is above a whole ceiling, and
+    /// [`BudgetError`] for ledger failures.
     pub async fn ensure_within_budget(
         &self,
         provider: &str,
@@ -321,33 +326,49 @@ impl BudgetLedger {
         // The month comes first: when both windows refuse, the work waits for the longer one.
         let ceilings = [
             (
-                month_tokens.saturating_add(projected_tokens) > limits.monthly_tokens,
+                month_tokens,
+                projected_tokens,
+                limits.monthly_tokens,
                 BudgetWindow::Monthly,
                 BudgetMeasure::Tokens,
             ),
             (
-                month_cost.saturating_add(projected_cost) > limits.monthly_cost_micro_usd,
+                month_cost,
+                projected_cost,
+                limits.monthly_cost_micro_usd,
                 BudgetWindow::Monthly,
                 BudgetMeasure::Cost,
             ),
             (
-                day_tokens.saturating_add(projected_tokens) > limits.daily_tokens,
+                day_tokens,
+                projected_tokens,
+                limits.daily_tokens,
                 BudgetWindow::Daily,
                 BudgetMeasure::Tokens,
             ),
             (
-                day_cost.saturating_add(projected_cost) > limits.daily_cost_micro_usd,
+                day_cost,
+                projected_cost,
+                limits.daily_cost_micro_usd,
                 BudgetWindow::Daily,
                 BudgetMeasure::Cost,
             ),
         ];
-        match ceilings.into_iter().find(|(reached, ..)| *reached) {
-            Some((_, window, measure)) => Err(BudgetError::Exhausted(BudgetCeiling {
-                purpose: self.purpose,
-                window,
-                measure,
-            })),
-            None => Ok(()),
+        let ceiling = |window, measure| BudgetCeiling {
+            purpose: self.purpose,
+            window,
+            measure,
+        };
+        for (_, projected, limit, window, measure) in ceilings {
+            if projected > limit {
+                return Err(BudgetError::NeverFits(ceiling(window, measure)));
+            }
         }
+        for (used, projected, limit, window, measure) in ceilings {
+            if used.saturating_add(projected) > limit {
+                return Err(BudgetError::Exhausted(ceiling(window, measure)));
+            }
+        }
+        Ok(())
     }
 }

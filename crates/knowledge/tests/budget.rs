@@ -122,9 +122,16 @@ async fn cost_ceiling_blocks_with_token_headroom() -> Result<(), Box<dyn std::er
     let limits = BudgetLimits {
         daily_tokens: u64::MAX - 1,
         monthly_tokens: u64::MAX - 1,
-        daily_cost_micro_usd: 1,
+        daily_cost_micro_usd: 1_000,
         monthly_cost_micro_usd: u64::MAX - 1,
     };
+    let nothing = ProviderUsage {
+        input_tokens: 0,
+        output_tokens: 0,
+    };
+    BudgetLedger::new(database.database.pool().clone())
+        .record_usage("openrouter", "openai/gpt-oss-20b", nothing, 1_000)
+        .await?;
     let prices = TokenPrices {
         input_micro_usd_per_mtoken: 1_000_000,
         output_micro_usd_per_mtoken: 0,
@@ -318,6 +325,32 @@ async fn archive_work_and_new_work_never_use_the_limit_of_the_other()
             .fetch_all(database.database.pool())
             .await?;
     assert_eq!(charged, ["archive", "inference"]);
+    database.cleanup().await?;
+    Ok(())
+}
+
+/// Such a call would wait for a next window that can never admit it.
+#[tokio::test]
+async fn a_call_above_a_whole_limit_is_ended() -> Result<(), Box<dyn std::error::Error>> {
+    let database = ratatoskr_knowledge::test_support::TestDatabase::create().await?;
+    let provider = two_limits(
+        &database,
+        (Some(28), Some(28)),
+        RateLimiter::new(Duration::ZERO),
+    );
+
+    for request in [archive_request(), sample_request()] {
+        let refused = provider.generate_json(request).await;
+        let refused = refused.err().ok_or("29 tokens are above the limit of 28")?;
+        assert_eq!(refused.error, ProviderError::Permanent);
+        assert_eq!(refused.class, ProviderFailureClass::SizeLimit);
+        assert_eq!(
+            refused.ceiling, None,
+            "nothing waits, so no owner is told that it does"
+        );
+    }
+
+    assert_eq!(usage(&database).await?, Vec::new());
     database.cleanup().await?;
     Ok(())
 }

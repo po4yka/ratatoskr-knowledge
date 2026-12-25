@@ -8,8 +8,8 @@ use ratatoskr_knowledge::test_support::recap::{fixture_source, seed_recap_run};
 use ratatoskr_knowledge::test_support::{TemporaryBlobRoot, TestDatabase};
 use ratatoskr_knowledge::{
     BlobStore, BudgetLedger, BudgetLimits, ChannelRecapContextPolicy, ChannelRecapOutputLanguage,
-    ChannelRecapPipeline, ControlledProvider, DocumentIntake, RateLimiter, ScriptedProvider,
-    SpendControls, TokenPrices, build_channel_recap_provider_request,
+    ChannelRecapPipeline, ControlledProvider, DocumentIntake, ProviderUsage, RateLimiter,
+    ScriptedProvider, SpendControls, TokenPrices, build_channel_recap_provider_request,
     prepare_channel_recap_context,
 };
 use ratatoskr_notification_contracts::{NotificationClass, NotificationRaised};
@@ -19,6 +19,8 @@ type TestResult = Result<(), Box<dyn std::error::Error>>;
 const FIRST_OWNER: &str = "user:018f0000-0000-7000-8000-000000000005";
 const SECOND_OWNER: &str = "user:018f0000-0000-7000-8000-000000000006";
 const PLENTY: u64 = 1_000_000_000;
+/// A limit that is used, because [`use_the_limit`] recorded as many tokens.
+const USED: u64 = 1_000_000;
 
 fn limits(daily_tokens: u64, monthly_tokens: u64) -> BudgetLimits {
     BudgetLimits {
@@ -27,6 +29,17 @@ fn limits(daily_tokens: u64, monthly_tokens: u64) -> BudgetLimits {
         daily_cost_micro_usd: PLENTY,
         monthly_cost_micro_usd: PLENTY,
     }
+}
+
+async fn use_the_limit(database: &TestDatabase) -> TestResult {
+    let usage = ProviderUsage {
+        input_tokens: USED,
+        output_tokens: 0,
+    };
+    BudgetLedger::new(database.database.pool().clone())
+        .record_usage("scripted_fake", "fake_default_v1", usage, 0)
+        .await?;
+    Ok(())
 }
 
 /// A provider that no call reaches, because `limits` refuse each one.
@@ -117,10 +130,11 @@ async fn notifications(
 #[tokio::test]
 async fn a_refused_analysis_tells_its_owner_once_for_each_ceiling() -> TestResult {
     let database = TestDatabase::create().await?;
+    use_the_limit(&database).await?;
     let root = TemporaryBlobRoot::create().await?;
     let blobs = BlobStore::new(root.path(), 65_536);
     let intake = DocumentIntake::new(&database.database, 4_000, Duration::from_secs(5));
-    let daily = refusing(&database, limits(1, PLENTY));
+    let daily = refusing(&database, limits(USED, PLENTY));
     for (owner, number) in [
         (FIRST_OWNER, 1),
         (FIRST_OWNER, 1),
@@ -140,7 +154,7 @@ async fn a_refused_analysis_tells_its_owner_once_for_each_ceiling() -> TestResul
     assert_eq!(notifications(&database).await?, expected);
 
     // Both windows refuse now, and the work waits for the longer one.
-    let monthly = refusing(&database, limits(1, 1));
+    let monthly = refusing(&database, limits(USED, USED));
     let refused = intake
         .accept(&document(FIRST_OWNER, 1)?, &monthly, &blobs)
         .await;
@@ -181,6 +195,7 @@ async fn a_refused_analysis_tells_its_owner_once_for_each_ceiling() -> TestResul
 #[tokio::test]
 async fn a_refused_channel_recap_tells_its_owner() -> TestResult {
     let database = TestDatabase::create().await?;
+    use_the_limit(&database).await?;
     let root = TemporaryBlobRoot::create().await?;
     let blobs = BlobStore::new(root.path(), 65_536);
     let sources = vec![fixture_source(700, 1, "budget fixture source")];
@@ -193,7 +208,7 @@ async fn a_refused_channel_recap_tells_its_owner() -> TestResult {
     let context = prepare_channel_recap_context(&seeded.verified, policy)?;
     let language = ChannelRecapOutputLanguage::En;
     let request = build_channel_recap_provider_request(&context, language, 2_048)?;
-    let provider = refusing(&database, limits(1, PLENTY));
+    let provider = refusing(&database, limits(USED, PLENTY));
     let refused = ChannelRecapPipeline::new(
         &database.database,
         &provider,

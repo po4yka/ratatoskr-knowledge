@@ -11,7 +11,8 @@ use ratatoskr_knowledge::test_support::TestDatabase;
 use ratatoskr_knowledge::test_support::archive::conversation_from_json;
 use ratatoskr_knowledge::{
     ArchiveEventAdmission, ArchiveEventConsumer, FamilyValidationError, SourceInbox,
-    SourceInboxAdmission, SourceInboxError, SourceReference, validate_archive_analysis,
+    SourceInboxAdmission, SourceInboxError, SourceReference, archive_context,
+    validate_archive_analysis,
 };
 use ratatoskr_social_contracts::{SocialSourceRemoved, SocialSourceSnapshot};
 
@@ -154,7 +155,7 @@ fn archive_analysis_rejects_a_decision_citing_an_absent_message()
         "decisions": [{"text": "Use a concise explanation.", "message_id": "absent"}]
     });
     assert_eq!(
-        validate_archive_analysis(&response, &conversation),
+        validate_archive_analysis(&response, &archive_context(&conversation)),
         Err(FamilyValidationError::Citation)
     );
     Ok(())

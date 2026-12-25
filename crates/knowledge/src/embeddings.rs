@@ -331,7 +331,8 @@ impl<P: EmbeddingProvider> ControlledEmbeddings<P> {
 
 fn budget_failure(error: &BudgetError) -> ProviderFailure {
     match error {
-        BudgetError::Exhausted(ceiling) => ProviderFailure {
+        // One batch holds several texts, so a batch that never fits says nothing about one of them.
+        BudgetError::Exhausted(ceiling) | BudgetError::NeverFits(ceiling) => ProviderFailure {
             error: ProviderError::BudgetExhausted,
             class: ProviderFailureClass::BudgetExhausted,
             http_status: None,

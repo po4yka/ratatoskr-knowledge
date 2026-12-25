@@ -99,7 +99,8 @@ pub enum ProviderFailureClass {
     ModelUnavailable,
     /// Knowledge sent something the provider rejects permanently.
     RequestInvalid,
-    /// The response exceeded the configured byte cap.
+    /// The response exceeded the configured byte cap, or one call is larger than a whole spend
+    /// ceiling and was not made.
     SizeLimit,
     /// The durable spend ledger refused or ended this call.
     BudgetExhausted,

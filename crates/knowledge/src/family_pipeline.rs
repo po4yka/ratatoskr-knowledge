@@ -19,6 +19,7 @@ use sha2::{Digest as _, Sha256};
 use uuid::Uuid;
 
 use crate::analyzed_document::AnalyzedDocument;
+use crate::archive_context::{archive_context, archive_context_version, archive_search_text};
 use crate::blob_registry::lock_and_verify;
 use crate::capture_operation::CaptureOperation;
 use crate::nul_text::without_nul;
@@ -299,25 +300,26 @@ impl<'a, P: LlmProvider> FamilyPipeline<'a, P> {
                 source,
                 "archive_analysis_v1",
                 "archive_prompt_v1",
-                "archive_context_v1",
+                &archive_context_version(),
             )
             .await?;
-        let request = archive_generation_request(conversation)?;
+        let context = archive_context(conversation);
+        let request = archive_generation_request(&context)?;
         let title = conversation.title.as_ref().map_or_else(
             || "AI conversation".to_owned(),
             |title| title.as_str().to_owned(),
         );
         // The prompt context (`archive_context`) is evidence for the model; the search document is
         // the conversation's own text.
-        let (lead, body) = crate::family_analysis::archive_search_text(conversation);
+        let (lead, body) = archive_search_text(conversation);
         let value = self
             .execute_value(
                 run,
                 request,
                 SearchFields { title, lead, body },
-                AnalyzedDocument::of_conversation(conversation),
+                AnalyzedDocument::of_conversation(conversation, &context),
                 |value| {
-                    validate_archive_analysis(value, conversation).and_then(|analysis| {
+                    validate_archive_analysis(value, &context).and_then(|analysis| {
                         serde_json::to_value(analysis).map_err(|_| FamilyValidationError::Decode)
                     })
                 },

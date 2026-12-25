@@ -26,6 +26,7 @@ leaves the process. [Provider pipeline](fake-provider-pipeline.md) describes wha
 | 404 | `model_unavailable` | waits for the operator |
 | Other client error | `request_invalid` | permanent |
 | Body above the cap | `size_limit` | permanent |
+| No call: larger than a whole spend ceiling | `size_limit` | permanent |
 
 Each classified answer keeps its HTTP status.
 
@@ -55,6 +56,10 @@ Each classified answer keeps its HTTP status.
 - Before a call the ledger projects the request from the context size, the output token bound and the configured
   prices. The call is refused, and no request starts, when the projection passes any of the four ceilings of its
   limit. A refused call takes no turn of the request rate, so a refused import does not slow other work.
+- A projection that is above a whole ceiling, also with nothing used, cannot fit in any window. The call is refused for
+  good, as `size_limit`: the run fails, the work does not wait, no `budget_reached` is raised, and a warning in the log
+  names the work, the window and the measure. A higher ceiling later does not bring that work back. So a ceiling below
+  the size of one request is not a way to pause the analysis. Embeddings wait also in this case.
 - There are two limits for analysis. New work and archive work never use the limit of the other, so the most that both
   can cost is the sum: by default 7 US dollars a day and 70 a month. The `purpose` of a ledger row says which limit
   paid: `inference` for new work and `archive` for archive work.
