@@ -131,8 +131,8 @@ impl Fixture {
     async fn wait(&self, event_id: Uuid) -> TestResult {
         sqlx::query(
             "insert into knowledge.deferred_deliveries
-                 (event_id, family, tenant_ref, source_id, envelope, reason, next_attempt_at)
-             values ($1, 'social', $2, $3, '{}', 'budget', now())",
+                 (event_id, family, tenant_ref, source_id, envelope, reason, work, next_attempt_at)
+             values ($1, 'social', $2, $3, '{}', 'budget', 'new', now())",
         )
         .bind(event_id)
         .bind(OWNER)
