@@ -1,6 +1,8 @@
 //! Versioned prompt boundary for adversarial public-channel source evidence.
 
-use crate::{ChannelRecapOutputLanguage, PreparedChannelRecapContext};
+use crate::{
+    AnalysisWork, ChannelRecapOutputLanguage, GenerationRequest, PreparedChannelRecapContext,
+};
 
 const SYSTEM_POLICY: &str = include_str!("../../../prompts/channel-digest-recap.v1/system.txt");
 const TASK_INSTRUCTION: &str = include_str!("../../../prompts/channel-digest-recap.v1/task.txt");
@@ -59,6 +61,28 @@ pub struct ChannelRecapProviderRequest {
     pub allow_external_fetch: bool,
     /// Finite maximum provider completion tokens.
     pub max_output_tokens: u32,
+}
+
+impl ChannelRecapProviderRequest {
+    /// The request in the shape that every provider takes. A recap is new work.
+    pub(crate) fn into_generation_request(self) -> Result<GenerationRequest, serde_json::Error> {
+        let source_content = serde_json::to_string(&serde_json::json!({
+            "source_labels": self.source_labels,
+            "untrusted_sources": self.untrusted_sources,
+            "output_language": self.output_language,
+            "included_source_count": self.untrusted_sources.len(),
+            "allow_external_fetch": self.allow_external_fetch,
+            "max_output_tokens": self.max_output_tokens,
+        }))?;
+        Ok(GenerationRequest {
+            prompt_version: self.prompt_version.to_owned(),
+            system_policy: self.system_policy,
+            task_instruction: self.task_instruction,
+            output_schema: self.output_schema,
+            source_content,
+            work: AnalysisWork::New,
+        })
+    }
 }
 
 /// Safe provider-request construction failure.
