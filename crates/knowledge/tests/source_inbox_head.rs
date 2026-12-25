@@ -1,5 +1,7 @@
-//! The order of deliveries of one source: `(observed_at, event id)` (XR-021 CONTRACTS.md R5-08
-//! rule 2).
+//! The order of deliveries of one source: the event id for a post, and `(imported_at, event id)` for
+//! an archived conversation (XR-021 CONTRACTS.md R5-08 rule 2).
+//!
+//! The time of a post is the one of the device or service where it was saved, so it orders nothing.
 //!
 //! A survivor re-announcement after a privacy deletion carries the original `imported_at` of the
 //! retained archive, the same instant as the fact Knowledge already holds, so only the event id
@@ -7,6 +9,8 @@
 
 use std::time::Duration;
 
+use ratatoskr_ai_archive_contracts::AiArchiveProvenance;
+use ratatoskr_knowledge::test_support::archive::conversation_from_json;
 use ratatoskr_knowledge::test_support::{TemporaryBlobRoot, TestDatabase};
 use ratatoskr_knowledge::{
     BlobStore, FamilyPipeline, ProviderResponse, ProviderUsage, ScriptedProvider, SourceInbox,
@@ -24,6 +28,13 @@ const SOCIAL: &str = r#"{
   "content_digest":{"algorithm":"sha256","hex":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"},
   "acquisition":"official_api", "saved_authority":"authoritative_platform_state",
   "completeness":"complete", "upstream_availability":"available"
+}"#;
+
+const ARCHIVE_PROVENANCE: &str = r#"{
+  "ai_archive_id":"018f0000-0000-7000-8000-000000000402",
+  "provider":"chatgpt", "owner":"user:018f0000-0000-7000-8000-000000000005",
+  "source_export":{"owner_service":"ratatoskr-chatgpt","digest":{"algorithm":"sha256","hex":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"},"media_type":"application/json","length_bytes":512},
+  "imported_at":"2026-08-17T10:00:00Z", "parser_name":"chatgpt_export", "parser_version":"2026.08.1"
 }"#;
 
 const EARLIER: &str = "018f0000-0000-7000-8000-000000000a01";
@@ -196,33 +207,113 @@ async fn an_equal_time_delivery_with_an_equal_digest_keeps_the_analysis() -> Tes
     Ok(())
 }
 
+/// The clock of the browser that saved the post first was one day ahead.
 #[tokio::test]
-async fn a_strictly_older_delivery_is_historical_whatever_its_event_id() -> TestResult {
+async fn the_later_fact_about_a_post_is_current_whatever_its_capture_time_says() -> TestResult {
+    let database = TestDatabase::create().await?;
+    let root = TemporaryBlobRoot::create().await?;
+    let blobs = BlobStore::new(root.path(), 65_536);
+    let inbox = SourceInbox::new(&database.database);
+    let provider = ScriptedProvider::new([Ok(analysis()), Ok(analysis())]);
+    let pipeline = FamilyPipeline::new(
+        &database.database,
+        &provider,
+        &blobs,
+        Duration::from_secs(1),
+    );
+    let ahead = snapshot_with_text("2026-08-18T10:00:00Z", 'a', "A useful post about zanzibar.")?;
+    let edited = snapshot_with_text("2026-08-17T11:00:00Z", 'b', "A useful post about quokkas.")?;
+
+    inbox.accept_social(id(EARLIER)?, CAPTURED, &ahead).await?;
+    pipeline.execute_social_event(&inbox, id(EARLIER)?).await?;
+    assert_eq!(
+        inbox.accept_social(id(LATER)?, CAPTURED, &edited).await?,
+        SourceInboxAdmission::AcceptedCurrent
+    );
+    pipeline.execute_social_event(&inbox, id(LATER)?).await?;
+
+    assert_eq!(head(&database).await?, ("b".repeat(64), id(LATER)?));
+    assert_eq!(provider.call_count()?, 2, "the changed text is analysed");
+    assert_eq!(searchable(&database, "quokkas").await?, 1);
+    assert_eq!(searchable(&database, "zanzibar").await?, 0);
+    database.cleanup().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_earlier_fact_that_arrives_late_is_historical_whatever_its_capture_time_says()
+-> TestResult {
     let database = TestDatabase::create().await?;
     let inbox = SourceInbox::new(&database.database);
 
+    inbox
+        .accept_social(
+            id(LATER)?,
+            CAPTURED,
+            &snapshot("2026-08-17T11:00:00Z", 'b')?,
+        )
+        .await?;
     assert_eq!(
         inbox
             .accept_social(
                 id(EARLIER)?,
                 CAPTURED,
-                &snapshot("2026-08-17T10:00:00Z", 'a')?
+                &snapshot("2026-08-18T10:00:00Z", 'a')?
             )
             .await?,
-        SourceInboxAdmission::AcceptedCurrent
+        SourceInboxAdmission::AcceptedHistorical
     );
+    assert_eq!(head(&database).await?, ("b".repeat(64), id(LATER)?));
+    database.cleanup().await?;
+    Ok(())
+}
+
+/// An archive that is imported again keeps its time, so the import time comes before the event id.
+#[tokio::test]
+async fn an_older_import_of_a_conversation_is_historical_whatever_its_event_id() -> TestResult {
+    let database = TestDatabase::create().await?;
+    let inbox = SourceInbox::new(&database.database);
+    let mut admissions = Vec::new();
+    for (event_id, imported_at, text) in [
+        (EARLIER, "2026-08-18T10:00:00Z", "Newer."),
+        (LATER, "2026-08-17T10:00:00Z", "Older."),
+    ] {
+        let mut provenance: AiArchiveProvenance = serde_json::from_str(ARCHIVE_PROVENANCE)?;
+        provenance.imported_at = imported_at.parse()?;
+        let conversation = conversation_from_json(
+            &serde_json::json!({
+                "ai_conversation_id": "018f0000-0000-7000-8000-000000000403",
+                "provider": "chatgpt",
+                "owner": "user:018f0000-0000-7000-8000-000000000005",
+                "messages": [{
+                    "external_message_id": "msg-0001", "author_role": "user",
+                    "parts": [{"part_kind": "text", "text": text}],
+                    "parser_name": "chatgpt_export", "parser_version": "2026.08.1"
+                }],
+                "content_digest": {"algorithm": "sha256", "hex": "0".repeat(64)},
+                "parser_name": "chatgpt_export", "parser_version": "2026.08.1"
+            })
+            .to_string(),
+        )?;
+        admissions.push(
+            inbox
+                .accept_ai_conversation(
+                    id(event_id)?,
+                    "ai_archive.conversation.updated.v1",
+                    &provenance,
+                    &conversation,
+                )
+                .await?,
+        );
+    }
     assert_eq!(
-        inbox
-            .accept_social(
-                id(LATER)?,
-                CAPTURED,
-                &snapshot("2026-08-17T09:00:00Z", 'b')?
-            )
-            .await?,
-        SourceInboxAdmission::AcceptedHistorical,
-        "a later event id does not make an older instant newer"
+        admissions,
+        [
+            SourceInboxAdmission::AcceptedCurrent,
+            SourceInboxAdmission::AcceptedHistorical
+        ]
     );
-    assert_eq!(head(&database).await?, ("a".repeat(64), id(EARLIER)?));
+    assert_eq!(head(&database).await?.1, id(EARLIER)?);
     database.cleanup().await?;
     Ok(())
 }

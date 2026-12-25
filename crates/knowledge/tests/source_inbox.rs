@@ -181,13 +181,13 @@ async fn social_delivery_is_idempotent_and_a_delayed_fact_cannot_regress_the_hea
         SourceInboxAdmission::Duplicate
     );
     let mut delayed = social.clone();
-    delayed.captured_at = "2026-08-16T10:00:00Z".parse()?;
+    delayed.captured_at = "2026-08-18T10:00:00Z".parse()?;
     delayed.content_digest.hex =
         DigestHex::parse("1111111111111111111111111111111111111111111111111111111111111111")?;
     assert_eq!(
         inbox
             .accept_social(
-                uuid::Uuid::parse_str("018f0000-0000-7000-8000-000000000802")?,
+                uuid::Uuid::parse_str("018f0000-0000-7000-8000-000000000800")?,
                 "social.source.updated.v1",
                 &delayed,
             )

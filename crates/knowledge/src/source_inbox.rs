@@ -511,7 +511,9 @@ impl<'a> SourceInbox<'a> {
             return Ok(SourceInboxAdmission::Tombstoned);
         }
         // A post without a text has nothing to analyse, so it never takes the place of one with a
-        // text. A delivery of the other families has no such member, and only its time decides.
+        // text. Then the event id decides, which the producer mints when it writes the fact. The time
+        // of a post does not, because it can come from the clock of a browser. An archive has no
+        // text member, and its import time comes before the event id.
         let updated = sqlx::query(
             "insert into knowledge.source_analysis_heads
                  (family, tenant_ref, source_id, content_digest_hex, observed_at, inbox_event_id)
@@ -522,11 +524,15 @@ impl<'a> SourceInbox<'a> {
              where ((select coalesce(i.snapshot ->> 'text', '') ~ '\\S'
                      from knowledge.source_analysis_inbox i
                      where i.event_id = excluded.inbox_event_id),
-                    excluded.observed_at, excluded.inbox_event_id)
+                    case excluded.family when 'social' then '-infinity'::timestamptz
+                         else excluded.observed_at end,
+                    excluded.inbox_event_id)
                  > ((select coalesce(i.snapshot ->> 'text', '') ~ '\\S'
                      from knowledge.source_analysis_inbox i
                      where i.event_id = knowledge.source_analysis_heads.inbox_event_id),
-                    knowledge.source_analysis_heads.observed_at,
+                    case knowledge.source_analysis_heads.family
+                         when 'social' then '-infinity'::timestamptz
+                         else knowledge.source_analysis_heads.observed_at end,
                     knowledge.source_analysis_heads.inbox_event_id)",
         )
         .bind(delivery.family).bind(&delivery.tenant_ref).bind(&delivery.source_id).bind(&delivery.content_digest_hex)

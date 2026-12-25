@@ -194,12 +194,12 @@ async fn a_post_that_is_already_newer_ends_with_the_current_analysis() -> TestRe
     let harness = Harness::start().await?;
     let provider = scripted([Ok(response(SOCIAL_ANALYSIS))]);
     let worker = harness.spawn(Arc::clone(&provider));
-    Post::synced(LATE).publish(&harness, EVENT_A).await?;
+    Post::synced(LATE).publish(&harness, EVENT_B).await?;
     let old = Post {
         digest: 'b',
         ..Post::sent(FIRST, EARLY)
     };
-    old.publish(&harness, EVENT_B).await?;
+    old.publish(&harness, EVENT_A).await?;
     let found = reported(&harness, 1).await?;
     assert_eq!(found[0].status, OperationStatus::Succeeded);
     assert_eq!(
