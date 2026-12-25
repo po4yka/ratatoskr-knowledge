@@ -247,3 +247,31 @@ async fn the_latest_capture_becomes_current_when_the_removal_takes_the_current_o
     fixture.database.cleanup().await?;
     Ok(())
 }
+
+/// The browser clocks of both captures ran ahead of the removal.
+#[tokio::test]
+async fn a_removal_deletes_the_earlier_captures_with_and_without_a_text() -> TestResult {
+    let fixture = Fixture::create().await?;
+    let with_text = post(LATER, 'a', "A useful post about zanzibar.")?;
+    let (first, _) = fixture.capture(BEFORE, &with_text).await?;
+    let mut without_text = post(LATER, 'b', "A link.")?;
+    without_text.text = None;
+    let (_, admission) = fixture
+        .capture("2026-08-17T11:00:00Z", &without_text)
+        .await?;
+    assert_eq!(admission, SourceInboxAdmission::AcceptedHistorical);
+    assert_eq!(fixture.head().await?, Some(first));
+
+    fixture.remove().await?;
+    assert_eq!(fixture.head().await?, None);
+    assert_eq!(fixture.count("source_analysis_inbox").await?, 0);
+    assert_eq!(fixture.found("zanzibar").await?, 0);
+
+    let new = post(BEFORE, 'c', "A useful post about quokkas.")?;
+    let (event, admission) = fixture.capture(AFTER, &new).await?;
+    assert_eq!(admission, SourceInboxAdmission::AcceptedCurrent);
+    assert_eq!(fixture.head().await?, Some(event));
+    assert_eq!(fixture.found("quokkas").await?, 1);
+    fixture.database.cleanup().await?;
+    Ok(())
+}
