@@ -274,6 +274,7 @@ async fn a_run_survives_a_rejected_credential_until_the_operator_fixes_it() -> T
             input_micro_usd_per_mtoken: 0,
             output_micro_usd_per_mtoken: 0,
         },
+        reasoning_effort: None,
         response_byte_cap: 65_536,
         call_deadline: std::time::Duration::from_secs(2),
         connect_timeout: std::time::Duration::from_secs(2),

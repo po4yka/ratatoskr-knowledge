@@ -71,7 +71,9 @@ Default tests use the scripted provider, recorded fixtures, and the loopback fak
 them makes an external inference request. Database tests create disposable databases from the
 current [`../schema.sql`](../schema.sql); this repository has no database migrations. The live
 `OpenRouter` smoke check is a manually run example (`crates/knowledge/examples/
-live_openrouter_smoke.rs`) that spends real credit and is excluded from every gate.
+live_openrouter_smoke.rs`) that spends real credit and is excluded from every gate. So is the live
+check of the models (`crates/knowledge/examples/live_model_check/`); a test runs its code against the
+loopback fake transport.
 
 ## Gate
 

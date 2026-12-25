@@ -56,6 +56,7 @@ pub(crate) fn send_failure(error: &reqwest::Error) -> ProviderFailure {
         class: ProviderFailureClass::Network,
         http_status: None,
         ceiling: None,
+        usage: None,
     }
 }
 
@@ -79,6 +80,7 @@ pub(crate) async fn read_capped(
                     class: ProviderFailureClass::Network,
                     http_status: Some(response.status().as_u16()),
                     ceiling: None,
+                    usage: None,
                 });
             }
         };
@@ -88,6 +90,7 @@ pub(crate) async fn read_capped(
                 class: ProviderFailureClass::SizeLimit,
                 http_status: None,
                 ceiling: None,
+                usage: None,
             });
         }
         bytes.extend_from_slice(&chunk);
@@ -100,6 +103,7 @@ const fn timeout_failure() -> ProviderFailure {
         class: ProviderFailureClass::Timeout,
         http_status: None,
         ceiling: None,
+        usage: None,
     }
 }
 

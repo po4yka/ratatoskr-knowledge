@@ -130,6 +130,8 @@ create table if not exists knowledge.analysis_attempts (
         'request_invalid',
         'size_limit',
         'budget_exhausted',
+        'output_truncated',
+        'provider_truncated',
         'unclassified'
     ))
 );
@@ -440,7 +442,7 @@ create table if not exists knowledge.channel_recap_attempts (
         failure_class is null or failure_class in (
             'timeout', 'network', 'rate_limited', 'server_error', 'auth_error',
             'payment_required', 'model_unavailable', 'request_invalid', 'size_limit',
-            'budget_exhausted', 'unclassified'
+            'budget_exhausted', 'output_truncated', 'provider_truncated', 'unclassified'
         )
     )
 );
@@ -952,7 +954,9 @@ create table if not exists knowledge.deferred_deliveries (
     constraint deferred_deliveries_family_check check (family in (
         'documents', 'notes_files', 'repository', 'ai_archive', 'social'
     )),
-    constraint deferred_deliveries_reason_check check (reason in ('budget', 'operator', 'failure')),
+    constraint deferred_deliveries_reason_check check (
+        reason in ('budget', 'operator', 'output_truncated', 'failure')
+    ),
     constraint deferred_deliveries_work_check check (work in ('new', 'archive'))
 );
 

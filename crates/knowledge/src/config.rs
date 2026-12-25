@@ -5,6 +5,7 @@ use std::{error, fmt};
 use serde::Serialize;
 
 use crate::ProviderSecret;
+use crate::ReasoningEffort;
 use crate::config_api::{ApiConfig, apply_api_entry, validate_listeners};
 use crate::config_embeddings::{
     EmbeddingsProviderConfig, EmbeddingsProviderDraft, apply_embeddings_entry,
@@ -202,6 +203,9 @@ pub struct OpenRouterProviderConfig {
     pub input_micro_usd_per_mtoken: u64,
     /// Output-token price in micro-US dollars per million tokens.
     pub output_micro_usd_per_mtoken: u64,
+    /// How much the model may reason; absent means that the model decides.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reasoning_effort: Option<ReasoningEffort>,
 }
 
 /// Configuration loading failure that never includes a supplied value.
@@ -386,6 +390,17 @@ fn apply_entry(
         "RATATOSKR__PROVIDER__OPENROUTER__OUTPUT_MICRO_USD_PER_MTOKEN" => {
             draft.output_price = Some(parse_nonnegative(key, value)?);
         }
+        "RATATOSKR__PROVIDER__OPENROUTER__REASONING_EFFORT" => {
+            let effort = ReasoningEffort::ALL
+                .into_iter()
+                .find(|effort| effort.as_str() == value);
+            draft.reasoning_effort = Some(effort.ok_or_else(|| {
+                ConfigError::new(
+                    key,
+                    "must be none, minimal, low, medium, high, xhigh or max",
+                )
+            })?);
+        }
         _ => return Err(ConfigError::new(key, "is not recognized")),
     }
     Ok(())
@@ -497,6 +512,7 @@ struct ProviderDraft {
     base_url: Option<String>,
     input_price: Option<u64>,
     output_price: Option<u64>,
+    reasoning_effort: Option<ReasoningEffort>,
 }
 
 impl ProviderDraft {
@@ -528,6 +544,7 @@ impl ProviderDraft {
             base_url,
             input_micro_usd_per_mtoken,
             output_micro_usd_per_mtoken,
+            reasoning_effort: self.reasoning_effort,
         }))
     }
 }
@@ -606,12 +623,12 @@ impl Default for Config {
             limits: Limits {
                 database_connections: 8,
                 database_acquire_timeout_ms: 5_000,
-                provider_timeout_ms: 30_000,
+                provider_timeout_ms: 180_000,
                 context_characters: 32_000,
                 raw_response_bytes: 1_048_576,
                 shutdown_timeout_ms: 10_000,
                 blob_bytes: 16_777_216,
-                provider_max_output_tokens: 2_048,
+                provider_max_output_tokens: 8_192,
                 provider_requests_per_minute: 60,
                 provider_daily_token_budget: 2_000_000,
                 provider_monthly_token_budget: 20_000_000,

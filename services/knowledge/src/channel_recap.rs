@@ -30,6 +30,9 @@ const PRODUCER: &str = "ratatoskr-channel-digests";
 /// The first and the longest wait between two probes of an unreachable digest source.
 const SOURCE_RETRY: Backoff = Backoff::new(Duration::from_secs(1), Duration::from_secs(30));
 
+/// The most time for one request to a service of the fleet, which answers faster than a model.
+pub(crate) const FLEET_REQUEST_DEADLINE: Duration = Duration::from_secs(30);
+
 /// The wait between two probes of a digest source that answers.
 const SOURCE_POLL: Duration = Duration::from_secs(5);
 
@@ -180,7 +183,7 @@ fn source_client(
         base_url: config.digest_source_base_url.clone(),
         service_secret: secret,
         connect_timeout: provider_timeout.min(Duration::from_secs(5)),
-        request_deadline: provider_timeout,
+        request_deadline: provider_timeout.min(FLEET_REQUEST_DEADLINE),
         response_byte_cap: 1_048_576,
         retry_delay: Duration::from_secs(2),
     })

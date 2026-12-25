@@ -10,7 +10,9 @@ use std::time::Duration;
 use ratatoskr_knowledge::test_support::recap::{
     SeededRecap, fixture_source, model_output, provider_response, seed_recap_run,
 };
-use ratatoskr_knowledge::test_support::{TemporaryBlobRoot, TestDatabase};
+use ratatoskr_knowledge::test_support::{
+    FakeReply, FakeTransport, TemporaryBlobRoot, TestDatabase,
+};
 use ratatoskr_knowledge::{
     BlobStore, ChannelDigestRecap, ChannelRecapContextPolicy, ChannelRecapOutputLanguage,
     ChannelRecapPipeline, ChannelRecapPipelineError, Database, GenerationRequest, LlmProvider,
@@ -59,6 +61,11 @@ impl LlmProvider for StallingProvider {
         }
     }
 }
+
+#[path = "support/controlled.rs"]
+mod controlled;
+
+use controlled::controlled_openrouter;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -481,5 +488,35 @@ async fn exercise_concurrent_executors(harness: &Harness) -> TestResult {
         }
         checked = second => checked?,
     }
+    Ok(())
+}
+
+/// The bound would cut a repair at the same place, so the run ends after the one call and says why.
+#[tokio::test]
+async fn a_cut_off_answer_ends_the_run_without_a_repair() -> TestResult {
+    let harness = Harness::start().await?;
+    let envelope = serde_json::json!({
+        "id": "gen-cut",
+        "choices": [{"finish_reason": "length", "message": {"content": "{\"headline\":\"The"}}],
+        "usage": {"prompt_tokens": 9, "completion_tokens": 16},
+    });
+    let reply = FakeReply::bytes(200, envelope.to_string().into_bytes());
+    let transport = FakeTransport::start(vec![reply]).await?;
+    let provider = controlled_openrouter(&harness.database, &transport, 3)?;
+
+    let failed = harness.execute(&provider).await;
+
+    assert!(matches!(
+        failed,
+        Err(ChannelRecapPipelineError::Provider(_))
+    ));
+    assert_eq!(transport.request_count()?, 1);
+    let class: Option<String> =
+        sqlx::query_scalar("select failure_class from knowledge.channel_recap_attempts")
+            .fetch_one(harness.db().pool())
+            .await?;
+    assert_eq!(class.as_deref(), Some("output_truncated"));
+    assert_eq!(harness.run_state().await?.0, "failed");
+    harness.database.cleanup().await?;
     Ok(())
 }

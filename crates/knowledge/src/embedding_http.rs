@@ -409,6 +409,7 @@ const fn invalid_request() -> ProviderFailure {
         class: ProviderFailureClass::RequestInvalid,
         http_status: None,
         ceiling: None,
+        usage: None,
     }
 }
 

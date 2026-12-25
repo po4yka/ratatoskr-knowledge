@@ -209,7 +209,8 @@ fn readme_client(config: &Config) -> Result<GithubReadmeClient, WorkerSetupError
         .github_readme_service_secret
         .clone()
         .ok_or(WorkerSetupError::Readme)?;
-    let deadline = Duration::from_millis(config.limits.provider_timeout_ms);
+    let deadline = Duration::from_millis(config.limits.provider_timeout_ms)
+        .min(crate::channel_recap::FLEET_REQUEST_DEADLINE);
     GithubReadmeClient::new(GithubReadmeClientSettings {
         base_url: config.ingest.github_readme_base_url.clone(),
         service_secret: secret,

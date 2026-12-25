@@ -213,6 +213,46 @@ async fn a_call_that_can_be_billed_is_counted_without_an_answer()
     Ok(())
 }
 
+/// The bound can cut an answer at any place, also before its first character: a model that reasons
+/// spends the same tokens on it.
+#[tokio::test]
+async fn an_answer_that_the_output_bound_cut_off_is_counted_with_its_tokens()
+-> Result<(), Box<dyn std::error::Error>> {
+    for content in [
+        json!(null),
+        json!(""),
+        json!(r#"{"summary":"The begin"#),
+        json!(r#"{"summary":"Whole."}"#),
+    ] {
+        let database = ratatoskr_knowledge::test_support::TestDatabase::create().await?;
+        let envelope = json!({
+            "id": "gen-cut",
+            "choices": [{"finish_reason": "length", "message": {"content": content}}],
+            "usage": {"prompt_tokens": 9, "completion_tokens": 15},
+        });
+        let reply = FakeReply::bytes(200, envelope.to_string().into_bytes());
+        let transport = FakeTransport::start(vec![reply]).await?;
+        let provider =
+            controlled_provider(&database, &transport, generous_limits(), unit_prices())?;
+
+        let failure = provider.generate_json(sample_request()).await;
+
+        let failure = failure.err().ok_or("a cut off answer is no answer")?;
+        assert_eq!(failure.class.as_str(), "output_truncated", "{content}");
+        assert_eq!(failure.http_status, Some(200));
+        assert!(
+            !failure.is_transient(),
+            "no second call with the same bound"
+        );
+        assert!(failure.is_recoverable(), "another setting can fix it");
+        assert!(!failure.concerns_every_request());
+        assert_eq!(transport.request_count()?, 1);
+        assert_eq!(usage(&database).await?, [(9, 15)], "{content}");
+        database.cleanup().await?;
+    }
+    Ok(())
+}
+
 #[tokio::test]
 async fn a_call_that_is_never_billed_leaves_no_usage() -> Result<(), Box<dyn std::error::Error>> {
     let database = ratatoskr_knowledge::test_support::TestDatabase::create().await?;
@@ -405,6 +445,7 @@ fn controlled_provider(
         credential: ProviderSecret::new(CREDENTIAL.to_owned()),
         max_output_tokens: 16,
         prices,
+        reasoning_effort: None,
         response_byte_cap: 4_096,
         call_deadline: Duration::from_millis(700),
         connect_timeout: Duration::from_secs(5),

@@ -250,6 +250,36 @@ async fn a_delivery_refused_three_times_goes_last() -> TestResult {
     Ok(())
 }
 
+/// Only this text needs more output, so it alone waits, and longer than for an operator: each retry is
+/// a paid call. A new start of the process can have another bound.
+#[tokio::test]
+async fn a_cut_off_answer_moves_only_itself_to_the_next_day() -> TestResult {
+    let database = database().await?;
+    let deferred = DeferredDeliveries::new(&database.database);
+    let truncated = DeferReason::OutputTruncated;
+    let long = wait(&deferred, "user:a", "documents", truncated).await?;
+    let other = wait(&deferred, "user:b", "documents", truncated).await?;
+    assert!(
+        deferred.next("").await?.is_none(),
+        "not before the next day"
+    );
+    deferred.release(truncated).await?;
+
+    deferred.refuse(long, truncated, RETRY).await?;
+
+    assert!(
+        flag(
+            &database,
+            "select bool_and(next_attempt_at = date_trunc('day', now()) + interval '1 day')
+             from knowledge.deferred_deliveries where attempts = 1"
+        )
+        .await?
+    );
+    assert_eq!(finished(&deferred).await?, [other]);
+    database.cleanup().await?;
+    Ok(())
+}
+
 /// A second store of one event is the redelivery after a crash between the commit and the
 /// acknowledgement: it keeps the row and the time since which it waits.
 #[tokio::test]

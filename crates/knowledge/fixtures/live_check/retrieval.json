@@ -1,0 +1,21 @@
+{
+  "texts": [
+    {"id": "ru-bread", "text": "Ржаной хлеб на закваске печётся пятьдесят минут при двухстах градусах."},
+    {"id": "ru-bicycle", "text": "Чтобы велосипедная цепь не скрипела, её чистят и смазывают каждые двести километров."},
+    {"id": "ru-backup", "text": "Резервная копия базы данных полезна, только если её восстановление регулярно проверяют."},
+    {"id": "ru-whales", "text": "Горбатые киты каждую осень уплывают из холодных морей к тропическим островам."},
+    {"id": "ru-chess", "text": "В шахматном эндшпиле король становится сильной фигурой и должен идти к центру доски."},
+    {"id": "en-tomatoes", "text": "Tomato seedlings need strong light and should be hardened off before planting outside."},
+    {"id": "en-volcano", "text": "Volcanic ash can stop a jet engine because it melts and sticks to the turbine blades."},
+    {"id": "en-violin", "text": "A violin bow is tightened before playing and loosened again to protect the stick."},
+    {"id": "en-rent", "text": "The tenant must give two months of notice in writing before leaving the flat."},
+    {"id": "en-sleep", "text": "Going to bed at the same hour every night improves sleep more than sleeping late."}
+  ],
+  "queries": [
+    {"id": "ru-to-ru", "text": "как ухаживать за цепью велосипеда", "expected": "ru-bicycle"},
+    {"id": "en-to-en", "text": "how to look after a violin bow", "expected": "en-violin"},
+    {"id": "en-to-ru", "text": "why should I test restoring a database backup", "expected": "ru-backup"},
+    {"id": "ru-to-en", "text": "за сколько предупреждать о выезде из съёмной квартиры", "expected": "en-rent"},
+    {"id": "ru-to-en-2", "text": "чем опасен вулканический пепел для самолёта", "expected": "en-volcano"}
+  ]
+}

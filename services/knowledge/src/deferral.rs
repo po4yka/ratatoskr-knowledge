@@ -57,12 +57,13 @@ struct DeferredWorker<'a, P> {
 }
 
 impl<'a, P: LlmProvider> DeferredWorker<'a, P> {
-    /// Makes every refused delivery due: the operator may have raised the ceiling or changed the
-    /// credential before the start. The first refusal moves them all away again.
+    /// Makes every refused delivery due: the operator may have raised a ceiling or the output bound,
+    /// or changed the credential, before the start. The first refusal moves them all away again.
     async fn start(context: &'a IngestContext<P>) -> Result<Self, PersistenceError> {
         let deferred = DeferredDeliveries::new(&context.database);
         deferred.release(DeferReason::Budget).await?;
         deferred.release(DeferReason::Operator).await?;
+        deferred.release(DeferReason::OutputTruncated).await?;
         Ok(Self {
             context,
             last_tenant: String::new(),

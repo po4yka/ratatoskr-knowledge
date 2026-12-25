@@ -182,7 +182,8 @@ impl BudgetLedger {
 
     /// Replaces the projection of an admitted call with its outcome.
     ///
-    /// An answer gives the actual usage. A failure that the provider can bill keeps the projection.
+    /// An answer gives the actual usage, and so does a failure whose usage the provider said. Another
+    /// failure that the provider can bill keeps the projection.
     /// A failure that it does not bill removes the row. When this fails the projection stays, which
     /// can only make the ledger refuse too early.
     ///
@@ -195,7 +196,7 @@ impl BudgetLedger {
         outcome: Result<ProviderUsage, &ProviderFailure>,
         prices: &TokenPrices,
     ) -> Result<(), BudgetError> {
-        let query = match outcome {
+        let query = match outcome.or_else(|failure| failure.usage.ok_or(failure)) {
             Err(failure) if failure.may_be_billed() => return Ok(()),
             Err(_) => sqlx::query("delete from knowledge.provider_usage where usage_id = $1")
                 .bind(usage_id),

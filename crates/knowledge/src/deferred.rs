@@ -29,6 +29,9 @@ pub enum DeferReason {
     Ceiling,
     /// The provider refused the call for a reason that only an operator can fix.
     Operator,
+    /// The output bound cut the answer off. Settings are read at the start of the process, so a retry
+    /// before it is only for an answer that comes out shorter: it is one paid call a day.
+    OutputTruncated,
 }
 
 impl DeferReason {
@@ -38,6 +41,7 @@ impl DeferReason {
         match self {
             Self::Budget | Self::Ceiling => "budget",
             Self::Operator => "operator",
+            Self::OutputTruncated => "output_truncated",
         }
     }
 }
@@ -115,8 +119,8 @@ impl<'a> DeferredDeliveries<'a> {
 
     /// Stores a refused delivery. A delivery that is stored already stays as it is.
     ///
-    /// It is due at the start of the next UTC day after a budget refusal. After an operator refusal
-    /// it joins the others that wait for the operator, or is due after `retry` when it is the first.
+    /// It is due at the start of the next UTC day after a budget refusal or a cut off answer. After an
+    /// operator refusal it joins the others that wait for the operator, or is due after `retry` when it is the first.
     ///
     /// # Errors
     ///
@@ -132,7 +136,8 @@ impl<'a> DeferredDeliveries<'a> {
                  (event_id, family, tenant_ref, source_id, archive_id, envelope, reason,
                   operation_id, work, next_attempt_at)
              values ($1, $2, $3, $4, $5, $6, $7, $9, $10,
-                 case $7 when 'budget' then date_trunc('day', now()) + interval '1 day'
+                 case when $7 in ('budget', 'output_truncated')
+                      then date_trunc('day', now()) + interval '1 day'
                  else coalesce(
                      (select min(next_attempt_at) from knowledge.deferred_deliveries
                       where reason = 'operator' and next_attempt_at > now()),
@@ -240,7 +245,7 @@ impl<'a> DeferredDeliveries<'a> {
     /// Records that `event_id` was refused again, and moves every delivery that waits for the same
     /// `reason` with it: the refusal is one of the provider, so the others would get it too. A budget
     /// refusal moves only the same kind of work, because each kind has its own limit. A call above a
-    /// whole ceiling moves nothing else, because a smaller one can fit.
+    /// whole ceiling and a cut off answer move nothing else, because a smaller one can fit.
     ///
     /// # Errors
     ///
@@ -270,7 +275,8 @@ impl<'a> DeferredDeliveries<'a> {
         sqlx::query(
             "update knowledge.deferred_deliveries
              set next_attempt_at =
-                 case reason when 'budget' then date_trunc('day', now()) + interval '1 day'
+                 case when reason in ('budget', 'output_truncated')
+                      then date_trunc('day', now()) + interval '1 day'
                  else now() + make_interval(secs => $2::double precision) end
              where (event_id = $3 or not $4)
                and reason = $1
@@ -281,7 +287,10 @@ impl<'a> DeferredDeliveries<'a> {
         .bind(reason.as_str())
         .bind(retry.as_secs_f64())
         .bind(event_id)
-        .bind(reason == DeferReason::Ceiling)
+        .bind(matches!(
+            reason,
+            DeferReason::Ceiling | DeferReason::OutputTruncated
+        ))
         .execute(&mut *transaction)
         .await
         .map_err(PersistenceError::Query)?;

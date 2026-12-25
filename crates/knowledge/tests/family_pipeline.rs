@@ -643,6 +643,7 @@ async fn a_provider_response_above_the_response_cap_is_cut_before_it_is_stored()
             input_micro_usd_per_mtoken: 0,
             output_micro_usd_per_mtoken: 0,
         },
+        reasoning_effort: None,
         response_byte_cap: 4_096,
         call_deadline: Duration::from_secs(2),
         connect_timeout: Duration::from_secs(2),

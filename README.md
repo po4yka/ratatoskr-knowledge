@@ -166,6 +166,7 @@ RATATOSKR__PROVIDER__OPENROUTER__BASE_URL
 RATATOSKR__PROVIDER__OPENROUTER__MODEL
 RATATOSKR__PROVIDER__OPENROUTER__INPUT_MICRO_USD_PER_MTOKEN
 RATATOSKR__PROVIDER__OPENROUTER__OUTPUT_MICRO_USD_PER_MTOKEN
+RATATOSKR__PROVIDER__OPENROUTER__REASONING_EFFORT
 RATATOSKR__LIMITS__PROVIDER_MAX_OUTPUT_TOKENS
 RATATOSKR__LIMITS__PROVIDER_REQUESTS_PER_MINUTE
 RATATOSKR__LIMITS__PROVIDER_DAILY_TOKEN_BUDGET
@@ -225,6 +226,8 @@ search only and performs no embedding calls. With that key,
 `docs/specs/embedding-search.md` describes the providers and what a change of provider needs.
 Each of the two keys also needs the prices of its model (`..._MICRO_USD_PER_MTOKEN`), because the cost
 ceilings use them; `0` states a free model.
+The reasoning of a model uses `RATATOSKR__LIMITS__PROVIDER_MAX_OUTPUT_TOKENS` too.
+`RATATOSKR__PROVIDER__OPENROUTER__REASONING_EFFORT` limits it; `docs/specs/real-model-providers.md` gives the values.
 Without `RATATOSKR__CHANNEL_RECAP__RESULT_READER_SERVICE_SECRET`, the result-reader route is not
 installed. Supplying it enables only that route; it does not enable the recap worker and it is not
 interchangeable with the digest-source credential used in the opposite direction.
@@ -356,6 +359,8 @@ The provider failure classes recorded on an attempt, and what the ingest worker 
 | 404 | `model_unavailable` | operator action | yes, without spending a call |
 | spend ceiling | `budget_exhausted` | budget exhausted | yes, without spending a call |
 | one call larger than a whole spend ceiling | `budget_exhausted` | above ceiling | yes, without spending a call; a restart with a higher ceiling lets it through |
+| 200 with `finish_reason` `length` at the output bound | `output_truncated` | output truncated | no repair; one paid call a day, and one after a restart |
+| 200 with `finish_reason` `length` below 90 % of the bound | `provider_truncated` | transient | yes, and retried once inside the drive |
 | other 4xx, malformed envelope | `request_invalid` | permanent | no, rejected at the first delivery |
 | response above `RATATOSKR__LIMITS__RAW_RESPONSE_BYTES` | `size_limit` | permanent | no, rejected at the first delivery |
 
@@ -447,6 +452,9 @@ RATATOSKR__PROVIDER__OPENROUTER__API_KEY=... \
   RATATOSKR__PROVIDER__OPENROUTER__OUTPUT_MICRO_USD_PER_MTOKEN=... \
   cargo run --locked -p ratatoskr-knowledge --example live_openrouter_smoke
 ```
+
+`--example live_model_check` needs no database. It checks the configured model and the embeddings provider
+with the evaluation cases and one case for each family, and prints no content (`docs/specs/real-model-providers.md`, "Live check").
 
 The committed result schema is
 [`schemas/article-analysis.v1.schema.json`](schemas/article-analysis.v1.schema.json), and prompt

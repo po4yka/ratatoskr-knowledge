@@ -1,0 +1,97 @@
+{
+  "repository": {
+    "request": {
+      "owner": "user:018f0000-0000-7000-8000-000000000005",
+      "repository_id": "018f0000-0000-7000-8000-000000000601",
+      "github_repository_numeric_id": 42,
+      "request_id": "018f0000-0000-7000-8000-000000000602",
+      "source_revision": {
+        "attributes_digest": {"algorithm": "sha256", "hex": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"},
+        "readme": {"state": "absent", "reason": "not_found"}
+      },
+      "repository_attributes": {
+        "repository_full_name": "example/tide-table",
+        "description": "Command line tide tables for small harbours",
+        "primary_language": "Rust"
+      },
+      "requested_contract": "repository_analysis",
+      "idempotency_key": {"algorithm": "sha256", "hex": "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210"}
+    },
+    "readme": "# tide-table\n\nПрограмма печатает таблицу приливов для выбранной гавани.\n\n## Возможности\n\n- Считает время полной и малой воды на семь дней вперёд.\n- Работает без сети: гармонические постоянные хранятся в файле рядом с программой.\n\n## Ограничения\n\nНе учитывает ветер и давление, поэтому не годится для навигации.\n"
+  },
+  "social": {
+    "social_source_id": "018f0000-0000-7000-8000-000000000201",
+    "platform": "x",
+    "external_post_id": "1234567890123456789",
+    "owner": "user:018f0000-0000-7000-8000-000000000005",
+    "author": {"platform": "x", "external_author_id": "987654321"},
+    "text": "Перевёл сборку проекта на общий кэш. Полная сборка была одиннадцать минут, стала четыре. Главное: ключ кэша должен включать версию компилятора, иначе получите странные ошибки.",
+    "captured_at": "2026-08-17T10:00:00Z",
+    "content_digest": {"algorithm": "sha256", "hex": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"},
+    "acquisition": "official_api",
+    "saved_authority": "authoritative_platform_state",
+    "completeness": "complete",
+    "upstream_availability": "available"
+  },
+  "archive_conversation": {
+    "ai_conversation_id": "018f0000-0000-7000-8000-000000000403",
+    "provider": "chatgpt",
+    "owner": "user:018f0000-0000-7000-8000-000000000005",
+    "messages": [
+      {
+        "external_message_id": "msg-0001",
+        "author_role": "user",
+        "parts": [{"part_kind": "text", "text": "Где хранить настройки маленькой утилиты: в файле или в переменных окружения?"}],
+        "parser_name": "chatgpt_export",
+        "parser_version": "2026.08.1"
+      },
+      {
+        "external_message_id": "msg-0002",
+        "author_role": "assistant",
+        "parts": [{"part_kind": "text", "text": "Для одного пользователя удобнее файл в формате TOML: его видно, и его легко перенести. Переменные окружения лучше для сервера."}],
+        "parser_name": "chatgpt_export",
+        "parser_version": "2026.08.1"
+      },
+      {
+        "external_message_id": "msg-0003",
+        "author_role": "user",
+        "parts": [{"part_kind": "text", "text": "Хорошо, решено: один файл TOML в домашнем каталоге, а переменные окружения не поддерживаем."}],
+        "parser_name": "chatgpt_export",
+        "parser_version": "2026.08.1"
+      }
+    ],
+    "content_digest": {"algorithm": "sha256", "hex": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"},
+    "parser_name": "chatgpt_export",
+    "parser_version": "2026.08.1"
+  },
+  "archive_project": {
+    "ai_project_id": "018f0000-0000-7000-8000-000000000402",
+    "provider": "claude",
+    "title": "Ремонт лодки",
+    "description": "План работ по деревянной лодке на весну: шпаклёвка, покраска, новый руль.",
+    "instructions": "Отвечай коротко и сначала называй материалы, потом шаги.",
+    "parser_name": "claude_export",
+    "parser_version": "2026.08.1"
+  },
+  "note": {
+    "path": "Garden/Полив.md",
+    "text": "# Полив\n\nКапельная лента экономит воду, но забивается песком. Фильтр надо промывать раз в две недели.\n\nОгурцы поливать утром тёплой водой, помидоры реже и под корень.\n"
+  },
+  "recap": [
+    {
+      "channel": "Городские новости",
+      "published_at": "2026-08-21T09:00:00Z",
+      "content": "Мост через реку закрывают на ремонт с понедельника. Объезд по северной дороге, автобусы пойдут каждые десять минут."
+    },
+    {
+      "channel": "Транспорт",
+      "published_at": "2026-08-21T08:00:00Z",
+      "content": "Ремонт моста продлится шесть недель. Пешеходный проход останется открытым."
+    },
+    {
+      "channel": "Погода",
+      "published_at": "2026-08-20T18:00:00Z",
+      "content": "В выходные ожидается сильный ветер, прогулочные катера ходить не будут."
+    }
+  ]
+}

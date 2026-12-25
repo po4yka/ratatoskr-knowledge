@@ -33,6 +33,7 @@ fn only_a_transient_budget_or_operator_provider_failure_is_worth_another_deliver
         ProviderError::BudgetExhausted,
         ProviderError::AboveCeiling,
         ProviderError::OperatorAction,
+        ProviderError::OutputTruncated,
     ] {
         assert!(!recovers.is_permanent(), "{recovers:?}");
     }

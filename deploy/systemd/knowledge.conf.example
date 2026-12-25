@@ -32,6 +32,12 @@ RATATOSKR__PROVIDER__OPENROUTER__MODEL=openai/gpt-oss-20b
 # replace both when you set or change the model. Use 0 only for a free model.
 RATATOSKR__PROVIDER__OPENROUTER__INPUT_MICRO_USD_PER_MTOKEN=100000
 RATATOSKR__PROVIDER__OPENROUTER__OUTPUT_MICRO_USD_PER_MTOKEN=500000
+# How much the model may reason: none, minimal, low, medium, high, xhigh or max. Without this key the
+# model decides. The reasoning is paid as output and uses the output bound
+# (RATATOSKR__LIMITS__PROVIDER_MAX_OUTPUT_TOKENS, 8192 by default). An answer that the bound cuts off
+# waits with the class output_truncated. Do not use none with a model that always reasons: OpenRouter
+# answers 400, and each text is rejected for good.
+RATATOSKR__PROVIDER__OPENROUTER__REASONING_EFFORT=low
 
 # Embeddings are DORMANT without a key: search is then text only. One provider is active: openai,
 # openrouter or gemini. The model must support 1536 dimensions. After a change of the provider or the
