@@ -428,6 +428,7 @@ fn build_embeddings_stack(
         base_url: embeddings.base_url.clone(),
         model: embeddings.model.clone(),
         credential: embeddings.api_key.clone(),
+        input_micro_usd_per_mtoken: embeddings.input_micro_usd_per_mtoken,
         dimensions,
         prompt_version: embeddings.prompt_version.clone(),
         max_input_characters: config.limits.embeddings_max_input_characters,

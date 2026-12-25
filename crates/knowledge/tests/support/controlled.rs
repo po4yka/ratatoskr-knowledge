@@ -18,6 +18,10 @@ pub(crate) fn controlled_openrouter(
         model: "openai/gpt-oss-20b".to_owned(),
         credential: ProviderSecret::new("sk-or-v1-LEAKME".to_owned()),
         max_output_tokens: 16,
+        prices: TokenPrices {
+            input_micro_usd_per_mtoken: 0,
+            output_micro_usd_per_mtoken: 0,
+        },
         response_byte_cap: 4_096,
         call_deadline: std::time::Duration::from_secs(2),
         connect_timeout: std::time::Duration::from_secs(2),

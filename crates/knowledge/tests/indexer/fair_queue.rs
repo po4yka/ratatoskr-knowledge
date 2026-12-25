@@ -3,10 +3,11 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use ratatoskr_knowledge::test_support::TestDatabase;
+use ratatoskr_knowledge::test_support::{FakeReply, FakeTransport, TestDatabase};
 use ratatoskr_knowledge::{
-    BudgetLedger, BudgetLimits, ChunkPolicy, ControlledEmbeddings, Indexer, IndexerLimits,
-    ProviderError, RateLimiter, ScriptedEmbeddingProvider, ScriptedEmbeddingSuccess, TokenPrices,
+    BudgetLedger, BudgetLimits, ChunkPolicy, ControlledEmbeddings, EmbeddingsBackend,
+    EmbeddingsSettings, HttpEmbeddings, Indexer, IndexerLimits, ProviderError, ProviderSecret,
+    RateLimiter, RetryPolicy, ScriptedEmbeddingProvider, ScriptedEmbeddingSuccess, TokenPrices,
 };
 
 use super::{SeededSource, scripted_provider, seed_source};
@@ -109,6 +110,57 @@ async fn a_refusal_that_concerns_every_source_ends_the_pass_and_spends_no_attemp
     let second = indexer.process_pending().await?;
 
     assert_eq!((second.failed, second.indexed), (0, 2));
+    assert_eq!(state(&database, &source).await?, "indexed");
+    database.cleanup().await?;
+    Ok(())
+}
+
+/// `OpenRouter` answers 404 when no provider is within the configured price. The text is not at fault:
+/// it keeps its attempts and gets its vector when the operator has corrected the price.
+#[tokio::test]
+async fn a_price_that_no_provider_accepts_spends_no_attempt()
+-> Result<(), Box<dyn std::error::Error>> {
+    let database = TestDatabase::create().await?;
+    let source = seed_source(&database, "persisted", true).await?;
+    let refusal = r#"{"error":{"code":404,"message":"No allowed providers are available"}}"#;
+    let answer = serde_json::json!({
+        "data": [{"index": 0, "embedding": vec![1.0_f32; 1536]}],
+        "usage": {"prompt_tokens": 3},
+    });
+    let transport = FakeTransport::start(vec![
+        FakeReply::bytes(404, refusal.as_bytes().to_vec()),
+        FakeReply::bytes(200, answer.to_string().into_bytes()),
+    ])
+    .await?;
+    let provider = HttpEmbeddings::new(EmbeddingsSettings {
+        backend: EmbeddingsBackend::OpenRouter,
+        base_url: format!("http://{}", transport.local_addr()),
+        model: "openai/text-embedding-3-small".to_owned(),
+        credential: ProviderSecret::new("test-key".to_owned()),
+        input_micro_usd_per_mtoken: 20_000,
+        dimensions: 1536,
+        prompt_version: "none.v1".to_owned(),
+        max_input_characters: 8_000,
+        response_byte_cap: 65_536,
+        call_deadline: Duration::from_secs(5),
+        connect_timeout: Duration::from_secs(1),
+        retry: RetryPolicy::new(1, 0, 0),
+    })?;
+    let limits = IndexerLimits {
+        batch_sources: 8,
+        max_input_characters: 120_000,
+        max_failure_attempts: 1,
+    };
+    let policy = ChunkPolicy::new(1600, 200)?;
+    let indexer = Indexer::new(&database.database, provider, policy, limits);
+
+    assert_eq!(indexer.process_pending().await?.failed, 1);
+    let failures: i64 = sqlx::query_scalar("select count(*) from knowledge.embedding_failures")
+        .fetch_one(database.database.pool())
+        .await?;
+    assert_eq!(failures, 0);
+    assert_eq!(indexer.process_pending().await?.indexed, 1);
+
     assert_eq!(state(&database, &source).await?, "indexed");
     database.cleanup().await?;
     Ok(())

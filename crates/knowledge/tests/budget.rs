@@ -371,6 +371,7 @@ fn controlled_provider(
         model: "openai/gpt-oss-20b".to_owned(),
         credential: ProviderSecret::new(CREDENTIAL.to_owned()),
         max_output_tokens: 16,
+        prices,
         response_byte_cap: 4_096,
         call_deadline: Duration::from_millis(700),
         connect_timeout: Duration::from_secs(5),

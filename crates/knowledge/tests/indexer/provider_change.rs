@@ -84,6 +84,7 @@ fn gemini(transport: &FakeTransport) -> Result<HttpEmbeddings, Box<dyn std::erro
         base_url: format!("http://{}", transport.local_addr()),
         model: "gemini-embedding-2".to_owned(),
         credential: ProviderSecret::new("test-key".to_owned()),
+        input_micro_usd_per_mtoken: 0,
         dimensions: 1536,
         prompt_version: IDENTITY_PROMPT_VERSION.to_owned(),
         max_input_characters: 8_000,

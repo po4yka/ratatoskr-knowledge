@@ -5,12 +5,17 @@ use std::time::Duration;
 use ratatoskr_knowledge::test_support::{FakeReply, FakeTransport};
 use ratatoskr_knowledge::{
     GenerationRequest, LlmProvider as _, OpenRouterProvider, OpenRouterSettings, ProviderError,
-    ProviderFailureClass, ProviderSecret, RateLimiter, RetryPolicy, chat_completion_body,
-    classify_error, parse_success_envelope,
+    ProviderFailureClass, ProviderSecret, RateLimiter, RetryPolicy, TokenPrices,
+    chat_completion_body, classify_error, parse_success_envelope,
 };
 use serde_json::json;
 
 const CREDENTIAL: &str = "sk-or-v1-LEAKME";
+
+const PRICES: TokenPrices = TokenPrices {
+    input_micro_usd_per_mtoken: 30_000,
+    output_micro_usd_per_mtoken: 130_000,
+};
 
 const SUCCESS_ENVELOPE: &str = include_str!("fixtures/openrouter/success.json");
 const RATE_LIMITED_ENVELOPE: &str = include_str!("fixtures/openrouter/rate_limited.json");
@@ -30,8 +35,8 @@ fn request_body_maps_separated_fields_and_carries_no_credential()
         work: ratatoskr_knowledge::AnalysisWork::New,
     };
 
-    let body = chat_completion_body("openai/gpt-oss-20b", &request, 2_048)?;
-    let replay = chat_completion_body("openai/gpt-oss-20b", &request, 2_048)?;
+    let body = chat_completion_body("openai/gpt-oss-20b", &request, 2_048, PRICES)?;
+    let replay = chat_completion_body("openai/gpt-oss-20b", &request, 2_048, PRICES)?;
 
     assert_eq!(body["model"], "openai/gpt-oss-20b");
     assert_eq!(body["max_tokens"], 2_048);
@@ -54,6 +59,31 @@ fn request_body_maps_separated_fields_and_carries_no_credential()
     let serialized = body.to_string();
     assert!(!serialized.contains(CREDENTIAL));
     assert_eq!(body, replay);
+    Ok(())
+}
+
+/// `OpenRouter` takes US dollars for one million tokens. The text of the number is what it reads, so
+/// the text must be the configured price and not a value above it.
+#[test]
+fn request_body_limits_the_price_of_the_provider_to_the_configured_prices()
+-> Result<(), Box<dyn std::error::Error>> {
+    for (input, output, expected) in [
+        (0, 0, r#"{"completion":0.0,"prompt":0.0}"#),
+        (1, 10_000, r#"{"completion":0.01,"prompt":1e-6}"#),
+        (30_000, 130_000, r#"{"completion":0.13,"prompt":0.03}"#),
+        (
+            2_500_000,
+            10_000_001,
+            r#"{"completion":10.000001,"prompt":2.5}"#,
+        ),
+    ] {
+        let prices = TokenPrices {
+            input_micro_usd_per_mtoken: input,
+            output_micro_usd_per_mtoken: output,
+        };
+        let body = chat_completion_body("openai/gpt-oss-20b", &sample_request(), 16, prices)?;
+        assert_eq!(body["provider"]["max_price"].to_string(), expected);
+    }
     Ok(())
 }
 
@@ -355,6 +385,7 @@ fn adapter_settings(address: std::net::SocketAddr, deadline_millis: u64) -> Open
         model: "openai/gpt-oss-20b".to_owned(),
         credential: ProviderSecret::new(CREDENTIAL.to_owned()),
         max_output_tokens: 2_048,
+        prices: PRICES,
         response_byte_cap: 4_096,
         call_deadline: Duration::from_millis(deadline_millis),
         connect_timeout: Duration::from_millis(deadline_millis),

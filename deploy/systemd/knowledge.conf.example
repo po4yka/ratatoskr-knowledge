@@ -26,14 +26,17 @@ RATATOSKR__BLOBS__NOTES_ROOT=/mnt/nvme/ratatoskr/blobs/ratatoskr-notes
 RATATOSKR__PROVIDER__OPENROUTER__API_KEY=CHANGE-ME
 RATATOSKR__PROVIDER__OPENROUTER__MODEL=openai/gpt-oss-20b
 # The prices of that model, in micro-US dollars for one million tokens: 100000 is 0.10 USD. The cost
-# ceilings use them, and the service does not start without them. The values below are examples, not
-# the published prices: replace both when you set or change the model. Use 0 only for a free model.
+# ceilings use them, and the service does not start without them. They are also the most that a call
+# may cost: OpenRouter skips each provider of the model that asks more, and when none is left the work
+# waits with the class model_unavailable. The values below are samples, not the published prices:
+# replace both when you set or change the model. Use 0 only for a free model.
 RATATOSKR__PROVIDER__OPENROUTER__INPUT_MICRO_USD_PER_MTOKEN=100000
 RATATOSKR__PROVIDER__OPENROUTER__OUTPUT_MICRO_USD_PER_MTOKEN=500000
 
 # Embeddings are DORMANT without a key: search is then text only. One provider is active: openai,
 # openrouter or gemini. The model must support 1536 dimensions. After a change of the provider or the
-# model run `ratatoskr-knowledge-service reindex-embeddings` once; text search works meanwhile.
+# model run `ratatoskr-knowledge-service reindex-embeddings` once; text search works meanwhile. The
+# price is a sample too: replace it. With openrouter it is also the most that a call may cost.
 #RATATOSKR__PROVIDER__EMBEDDINGS__PROVIDER=openrouter
 #RATATOSKR__PROVIDER__EMBEDDINGS__API_KEY=CHANGE-ME
 #RATATOSKR__PROVIDER__EMBEDDINGS__MODEL=openai/text-embedding-3-small

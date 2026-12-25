@@ -583,6 +583,7 @@ async fn fake_hybrid_retriever(
         base_url: format!("http://{}", transport.local_addr()),
         model: "fixture-embedder".to_owned(),
         credential: ProviderSecret::new("secret-key".to_owned()),
+        input_micro_usd_per_mtoken: 0,
         dimensions: 1536,
         prompt_version: "none.v1".to_owned(),
         max_input_characters: 8_000,
