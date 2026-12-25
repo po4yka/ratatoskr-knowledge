@@ -8,6 +8,7 @@ use ratatoskr_event_envelope::{EnvelopeError, EventEnvelope, EventPayload};
 use ratatoskr_identifiers::{ContentDigest, WireTimestamp};
 use ratatoskr_social_contracts::SocialSourceSnapshot;
 
+use crate::archive_repair::{ArchiveFact, PreviousHead, remove_earlier_revisions};
 use crate::social_removal::{capture_instant, removal_blocks};
 use crate::{Database, DeletionError, DeletionScope, PersistenceError, execute_deletion};
 
@@ -510,10 +511,21 @@ impl<'a> SourceInbox<'a> {
                 .map_err(PersistenceError::Query)?;
             return Ok(SourceInboxAdmission::Tombstoned);
         }
+        let previous: Option<PreviousHead> = sqlx::query_as(
+            "select inbox_event_id, content_digest_hex from knowledge.source_analysis_heads
+             where family = $1 and tenant_ref = $2 and source_id = $3 for update",
+        )
+        .bind(delivery.family)
+        .bind(&delivery.tenant_ref)
+        .bind(&delivery.source_id)
+        .fetch_optional(&mut *transaction)
+        .await
+        .map_err(PersistenceError::Query)?;
         // A post without a text has nothing to analyse, so it never takes the place of one with a
-        // text. Then the event id decides, which the producer mints when it writes the fact. The time
-        // of a post does not, because it can come from the clock of a browser. An archive has no
-        // text member, and its import time comes before the event id.
+        // text; an archive fact has no text member. Then the event id decides, which the producer
+        // mints when it writes the fact. The time of a post does not, because it can come from the
+        // clock of a browser. The import time of an archive does not, because a fact that repairs a
+        // conversation after a deletion names the earliest archive that is left.
         let updated = sqlx::query(
             "insert into knowledge.source_analysis_heads
                  (family, tenant_ref, source_id, content_digest_hex, observed_at, inbox_event_id)
@@ -524,25 +536,35 @@ impl<'a> SourceInbox<'a> {
              where ((select coalesce(i.snapshot ->> 'text', '') ~ '\\S'
                      from knowledge.source_analysis_inbox i
                      where i.event_id = excluded.inbox_event_id),
-                    case excluded.family when 'social' then '-infinity'::timestamptz
-                         else excluded.observed_at end,
                     excluded.inbox_event_id)
                  > ((select coalesce(i.snapshot ->> 'text', '') ~ '\\S'
                      from knowledge.source_analysis_inbox i
                      where i.event_id = knowledge.source_analysis_heads.inbox_event_id),
-                    case knowledge.source_analysis_heads.family
-                         when 'social' then '-infinity'::timestamptz
-                         else knowledge.source_analysis_heads.observed_at end,
                     knowledge.source_analysis_heads.inbox_event_id)",
         )
         .bind(delivery.family).bind(&delivery.tenant_ref).bind(&delivery.source_id).bind(&delivery.content_digest_hex)
         .bind(delivery.observed_at.to_string()).bind(delivery.event_id)
         .execute(&mut *transaction).await.map_err(PersistenceError::Query)?;
+        let current = updated.rows_affected() == 1;
+        if delivery.family == "ai_archive" {
+            let title = ["/conversation/title", "/project/title"]
+                .iter()
+                .find_map(|path| delivery.snapshot.pointer(path)?.as_str());
+            let fact = ArchiveFact {
+                event_id: delivery.event_id,
+                tenant_ref: &delivery.tenant_ref,
+                source_id: &delivery.source_id,
+                digest_hex: &delivery.content_digest_hex,
+                title,
+                imported_at: delivery.observed_at,
+            };
+            remove_earlier_revisions(&mut transaction, previous, &fact, current).await?;
+        }
         transaction
             .commit()
             .await
             .map_err(PersistenceError::Query)?;
-        Ok(if updated.rows_affected() == 1 {
+        Ok(if current {
             SourceInboxAdmission::AcceptedCurrent
         } else {
             SourceInboxAdmission::AcceptedHistorical

@@ -309,11 +309,12 @@ before it is acknowledged, so a delivery that committed the row deletion and the
 the byte erasure. A redelivery whose inbox
 row was committed before the analysis ran resumes the analysis when that delivery is still the head
 of its source; a delayed older delivery is kept as a receipt and never regresses the head. Deliveries
-of one source are ordered by `(observed_at, event id)`: a delivery replaces the head when its
-`observed_at` is later, or equal with a greater event id (UUIDv7, so time ordered), which is what
-lets the re-announcement of a conversation after a privacy deletion, minted under the retained
-archive's original `imported_at`, replace the stale head (XR-021 CONTRACTS.md R5-08 rule 2). A
-strictly older delivery, or an equal one with a smaller event id, is kept as historical. The
+of one source are ordered by the event id, a UUIDv7 that the producer mints when it writes the fact (a
+post without a text never replaces one with a text). The import time of an archive orders nothing: the
+re-announcement of a conversation after a privacy deletion names the earliest retained archive and
+still replaces the stale head, and removes the analyses of the earlier revisions at once
+([AI archive analysis](docs/specs/ai-archive-analysis.md#deletion)). An older delivery is kept as
+historical. The
 analysis revision is keyed by the content digest, so a changed digest is analysed again and an
 unchanged one is not. A source is searchable as its head only: when the head revision is analysed,
 the search documents and projection inputs of its superseded revisions are removed in the same

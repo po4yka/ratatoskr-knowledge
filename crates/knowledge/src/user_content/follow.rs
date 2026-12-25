@@ -40,6 +40,19 @@ pub(crate) async fn follow_source(
     .bind(shown)
     .fetch_all(&mut **transaction)
     .await?;
+    move_to_output(transaction, shown, &others).await
+}
+
+/// Moves the tags, the favorite and the collection places of `others` to the output `shown`.
+///
+/// # Errors
+///
+/// Returns the underlying [`sqlx::Error`] when a write fails.
+pub(crate) async fn move_to_output(
+    transaction: &mut Transaction<'_, Postgres>,
+    shown: Uuid,
+    others: &[Uuid],
+) -> Result<(), sqlx::Error> {
     if others.is_empty() {
         return Ok(());
     }
@@ -76,7 +89,7 @@ pub(crate) async fn follow_source(
     ] {
         sqlx::query(statement)
             .bind(shown)
-            .bind(&others)
+            .bind(others)
             .execute(&mut **transaction)
             .await?;
     }

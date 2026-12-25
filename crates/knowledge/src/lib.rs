@@ -8,6 +8,7 @@ mod analysis_work;
 mod analyzed_document;
 mod archive_context;
 mod archive_events;
+mod archive_repair;
 mod article;
 mod blob_registry;
 mod blob_store;

@@ -1,11 +1,11 @@
-//! The order of deliveries of one source: the event id for a post, and `(imported_at, event id)` for
-//! an archived conversation (XR-021 CONTRACTS.md R5-08 rule 2).
+//! The order of deliveries of one source: the event id, a `UUIDv7` that the producer mints when it
+//! writes the fact (XR-021 CONTRACTS.md R5-08 rule 2).
 //!
 //! The time of a post is the one of the device or service where it was saved, so it orders nothing.
 //!
-//! A survivor re-announcement after a privacy deletion carries the original `imported_at` of the
-//! retained archive, the same instant as the fact Knowledge already holds, so only the event id
-//! (a `UUIDv7`, time ordered) can say which of the two is newer.
+//! A survivor re-announcement after a privacy deletion names the earliest retained archive that
+//! presented the text which is left, with the `imported_at` of that archive. That can be before the
+//! import of the fact Knowledge already holds, so the import time orders nothing either.
 
 use std::time::Duration;
 
@@ -37,6 +37,7 @@ const ARCHIVE_PROVENANCE: &str = r#"{
   "imported_at":"2026-08-17T10:00:00Z", "parser_name":"chatgpt_export", "parser_version":"2026.08.1"
 }"#;
 
+const EARLIEST: &str = "018f0000-0000-7000-8000-000000000a00";
 const EARLIER: &str = "018f0000-0000-7000-8000-000000000a01";
 const LATER: &str = "018f0000-0000-7000-8000-000000000a02";
 const CAPTURED: &str = "social.source.captured.v1";
@@ -268,15 +269,18 @@ async fn an_earlier_fact_that_arrives_late_is_historical_whatever_its_capture_ti
     Ok(())
 }
 
-/// An archive that is imported again keeps its time, so the import time comes before the event id.
+/// The third fact names a later import than the repair, which names the earliest archive. A fact that
+/// was written before the head stays historical, whatever import it names.
 #[tokio::test]
-async fn an_older_import_of_a_conversation_is_historical_whatever_its_event_id() -> TestResult {
+async fn the_last_written_fact_of_a_conversation_is_the_head_whatever_import_it_names() -> TestResult
+{
     let database = TestDatabase::create().await?;
     let inbox = SourceInbox::new(&database.database);
     let mut admissions = Vec::new();
     for (event_id, imported_at, text) in [
-        (EARLIER, "2026-08-18T10:00:00Z", "Newer."),
-        (LATER, "2026-08-17T10:00:00Z", "Older."),
+        (EARLIER, "2026-08-19T10:00:00Z", "Secret, and m-2."),
+        (LATER, "2026-08-17T10:00:00Z", "Old, and m-2."),
+        (EARLIEST, "2026-08-20T10:00:00Z", "Delivered late."),
     ] {
         let mut provenance: AiArchiveProvenance = serde_json::from_str(ARCHIVE_PROVENANCE)?;
         provenance.imported_at = imported_at.parse()?;
@@ -310,10 +314,11 @@ async fn an_older_import_of_a_conversation_is_historical_whatever_its_event_id()
         admissions,
         [
             SourceInboxAdmission::AcceptedCurrent,
+            SourceInboxAdmission::AcceptedCurrent,
             SourceInboxAdmission::AcceptedHistorical
         ]
     );
-    assert_eq!(head(&database).await?.1, id(EARLIER)?);
+    assert_eq!(head(&database).await?.1, id(LATER)?);
     database.cleanup().await?;
     Ok(())
 }

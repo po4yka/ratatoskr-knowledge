@@ -18,6 +18,13 @@ How Knowledge erases everything that it derived for a tenant, a source or an arc
   object payloads, repository requests, tombstones, note guards, capture operations, budget notices,
   [deliveries that wait](deferred-deliveries.md) and outbox rows. A source or archive scope removes only
   the matching rows, and keeps sibling rows and the receipt that makes its own tombstone idempotent.
+- After the deletion of an archive, the fact that repairs a conversation or project runs a source deletion that keeps
+  the new head, its delivery and an analysis of the same text and title. The first other new revision after the
+  deletion runs one that also keeps the previous head. Each has its own audit row
+  ([AI archive analysis](ai-archive-analysis.md#deletion)).
+- Known gap: a conversation or project that gets no new revision after the deletion keeps its superseded revisions,
+  which search does not show and which can hold deleted text. A revision with the messages of a kept previous head
+  and another title stays too.
 - Tags, collections, capture operations, budget notices and the [channel recap](channel-digest-recap-analysis.md) state go only with a tenant. The
   rows of all five recap tables are counted together as `channel_recap_rows`. The outbox rows of the recap facts
   are counted with the other outbox rows.
