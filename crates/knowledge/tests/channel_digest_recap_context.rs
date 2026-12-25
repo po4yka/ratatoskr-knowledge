@@ -252,21 +252,15 @@ async fn run_attempt_case(kind: &str) -> Result<(), Box<dyn std::error::Error>> 
             assert_eq!(attempts[1].0, "repair");
             let requests = provider.requests()?;
             let repair_request = requests.get(1).ok_or("missing repair request")?;
-            assert!(
-                repair_request
-                    .task_instruction
-                    .contains("Repair validation code: channel_recap_schema")
-            );
-            // The repair instruction is the original task plus the fixed code: nothing of the
-            // invalid response is echoed back to the model.
+            // The repair is the original task plus fixed text: nothing of the invalid response is
+            // echoed back to the model.
             let first_request = requests.first().ok_or("missing first request")?;
-            assert_eq!(
-                repair_request.task_instruction,
-                format!(
-                    "{}\nRepair validation code: channel_recap_schema.",
-                    first_request.task_instruction
-                )
-            );
+            let repair = repair_request
+                .task_instruction
+                .strip_prefix(&first_request.task_instruction)
+                .ok_or("the repair follows the task")?;
+            assert!(repair.contains("Repair validation code: schema."));
+            assert!(!repair.contains("headline"));
         }
         _ => {}
     }

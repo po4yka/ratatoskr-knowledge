@@ -121,7 +121,7 @@ pub fn note_generation_request(
     Ok(GenerationRequest {
         prompt_version: "note_prompt_v1".to_owned(),
         system_policy: NOTE_SYSTEM.to_owned(),
-        task_instruction: NOTE_TASK.to_owned(),
+        task_instruction: crate::prompt_rules::task_with_excerpt(NOTE_TASK),
         output_schema: note_analysis_schema()?,
         source_content: note_context(note),
         work: crate::AnalysisWork::New,
@@ -145,7 +145,7 @@ pub fn validate_note_analysis(
     let analysis: NoteAnalysis =
         serde_json::from_value(value.clone()).map_err(|_| FamilyValidationError::Decode)?;
     if !text.contains(&analysis.evidence_excerpt) {
-        return Err(FamilyValidationError::Citation);
+        return Err(FamilyValidationError::Excerpt);
     }
     Ok(analysis)
 }

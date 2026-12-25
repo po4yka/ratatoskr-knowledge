@@ -56,6 +56,7 @@ mod notification;
 mod nul_text;
 mod openrouter;
 mod pipeline;
+mod prompt_rules;
 mod provider;
 mod provider_secret;
 mod rate_limit;

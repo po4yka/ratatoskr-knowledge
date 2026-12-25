@@ -224,7 +224,7 @@ pub fn repository_generation_request(
     Ok(GenerationRequest {
         prompt_version: "repository_prompt_v1".to_owned(),
         system_policy: REPOSITORY_SYSTEM.to_owned(),
-        task_instruction: REPOSITORY_TASK.to_owned(),
+        task_instruction: crate::prompt_rules::task_with_excerpt(REPOSITORY_TASK),
         output_schema: repository_analysis_schema()?,
         source_content: repository_context(request, readme),
         work: crate::AnalysisWork::New,
@@ -271,7 +271,7 @@ pub fn validate_repository_analysis(
     .into_iter()
     .any(|value| !value.is_empty() && value.contains(&analysis.evidence_excerpt));
     if !readme.is_some_and(|text| text.contains(&analysis.evidence_excerpt)) && !metadata_matches {
-        return Err(FamilyValidationError::Citation);
+        return Err(FamilyValidationError::Excerpt);
     }
     Ok(analysis)
 }
@@ -296,7 +296,7 @@ pub fn social_generation_request(
     Ok(GenerationRequest {
         prompt_version: "social_prompt_v1".to_owned(),
         system_policy: SOCIAL_SYSTEM.to_owned(),
-        task_instruction: SOCIAL_TASK.to_owned(),
+        task_instruction: crate::prompt_rules::task_with_excerpt(SOCIAL_TASK),
         output_schema: social_analysis_schema()?,
         source_content: social_context(snapshot),
         work: crate::AnalysisWork::New,
@@ -323,7 +323,7 @@ pub fn validate_social_analysis(
         .as_ref()
         .is_some_and(|text| text.as_str().contains(&analysis.evidence_excerpt))
     {
-        return Err(FamilyValidationError::Citation);
+        return Err(FamilyValidationError::Excerpt);
     }
     Ok(analysis)
 }
@@ -348,7 +348,7 @@ pub fn archive_generation_request(
     Ok(GenerationRequest {
         prompt_version: "archive_prompt_v1".to_owned(),
         system_policy: ARCHIVE_SYSTEM.to_owned(),
-        task_instruction: ARCHIVE_TASK.to_owned(),
+        task_instruction: crate::prompt_rules::task(ARCHIVE_TASK),
         output_schema: archive_analysis_schema()?,
         source_content: context.source.clone(),
         work: crate::AnalysisWork::New,
@@ -375,7 +375,7 @@ pub fn archive_project_generation_request(
     Ok(GenerationRequest {
         prompt_version: "archive_project_prompt_v1".to_owned(),
         system_policy: PROJECT_SYSTEM.to_owned(),
-        task_instruction: PROJECT_TASK.to_owned(),
+        task_instruction: crate::prompt_rules::task_with_excerpt(PROJECT_TASK),
         output_schema: archive_project_analysis_schema()?,
         source_content: archive_project_context(project),
         work: crate::AnalysisWork::New,
@@ -412,7 +412,7 @@ pub fn validate_archive_project_analysis(
         .into_iter()
         .any(|text| text.contains(&analysis.evidence_excerpt))
     {
-        return Err(FamilyValidationError::Citation);
+        return Err(FamilyValidationError::Excerpt);
     }
     Ok(analysis)
 }
@@ -459,6 +459,9 @@ pub enum FamilyValidationError {
     /// An archive decision cites a message absent from the supplied context.
     #[error("the archive response cites an absent message")]
     Citation,
+    /// The quoted excerpt is not one passage of the supplied source.
+    #[error("the family response quotes a passage that the source does not have")]
+    Excerpt,
     /// The result claims a source-evidence state different from the supplied source.
     #[error("the family response claims unavailable evidence")]
     Evidence,

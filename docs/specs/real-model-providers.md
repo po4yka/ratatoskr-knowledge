@@ -210,6 +210,8 @@ still holds each article, and `low` each family with all but the least efficient
   `crates/knowledge/fixtures/live_check/`. Each case is one call without a repair. Its line gives the failed checks,
   the places of the schema that the answer broke, whether the content was bare JSON or in a code fence, the
   `finish_reason`, the provider that answered, the alphabet of the summary, the tokens, the latency and the cost.
+- An answer whose summary has another alphabet than its source fails the check `language`. The service itself does not
+  refuse such an answer.
 - It embeds ten Russian and English texts and five queries, and says whether each query ranks its own text first. Three
   queries are in the other language. Without an embeddings key this part is left out.
 - It never prints a prompt, a source text or an answer. The exit code is 1 when a case or a query failed.

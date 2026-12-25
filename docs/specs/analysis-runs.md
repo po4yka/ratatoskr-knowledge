@@ -37,8 +37,8 @@ A run moves only through these states. `failed` is always an explicit state.
 - A run at `persisted`, `indexed` or `completed` never moves back. A replay returns its stored output and
   creates no attempt and no result.
 - A `failed` run is reopened to `queued` only when its newest attempt is a `transient_failure`: a transient
-  provider fault, a spend budget refusal, or a refusal that an operator can fix. Any other failed run
-  stays failed.
+  provider fault, a spend budget refusal, a refusal that an operator can fix, or an answer that the output
+  bound cut off. Any other failed run stays failed.
 - One executor holds a run at a time, through a per-run advisory lock. Another executor gets a conflict
   and changes nothing.
 
@@ -50,5 +50,32 @@ A run moves only through these states. `failed` is always an explicit state.
   duration and a safe outcome with its error class or validation code.
 - A repair after an invalid response leaves two ordered rows. Both keep their outcome and their raw
   response reference.
+- The repair is the first request with one fixed text after the task. The model does not see its rejected answer, so the
+  text gives the validation code and states the rule that belongs to it. It holds nothing of the answer.
+
+| Validation code | Rule that the repair states |
+|---|---|
+| `json_syntax` | one JSON value, no code fence and no text around it |
+| `schema`, `decode` | every required property, no other property, the limits of items and characters |
+| `nul_character` | no U+0000 in a string |
+| `citation` (article) | only an index of a supplied block, each once for a key point |
+| `excerpt` (repository, social post, archive project, note) | the [rule of the passage](#rules-that-the-prompts-share) |
+| `message_id` (archive conversation) | only an id of a supplied message |
+| `evidence` (repository) | when `readme_evidence` is `present` and when `absent` |
+| `grounding` (channel recap) | only a supplied `revision_ref`, no repeated warning, no link |
+
 - An answer with U+0000 in a string is invalid (`nul_character`) and gets its one repair, because PostgreSQL
   cannot store that character. A channel recap records the same answer as `schema`.
+
+## Rules that the prompts share
+
+- Each family has its own task, and a shared rule is one file under `prompts/shared/`, so it is the same everywhere.
+- The language rule goes to every family but the channel recap, whose command names the language. The model writes its
+  summary, key points, topics and decisions in the main language of the source. Names, code and quotes stay as they are.
+- The rule of the passage goes to every family that has an `evidence_excerpt`. The excerpt is one continuous passage,
+  copied character by character from one place, about one sentence long. It has no joined parts, no ellipsis in place of
+  words and no field label.
+- The validation checks the passage and not the language. An excerpt that is not an exact part of the source is refused
+  and never corrected, also when only the white space differs. An answer in another language is accepted.
+
+Tests: `crates/knowledge/tests/prompt_rules.rs`.

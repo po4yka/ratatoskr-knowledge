@@ -662,13 +662,10 @@ impl<'a, P: LlmProvider> FamilyPipeline<'a, P> {
                 run_id,
                 request,
                 |bytes| {
-                    serde_json::from_slice::<serde_json::Value>(bytes)
-                        .ok()
-                        .and_then(|value| validate(&value).ok())
-                        .ok_or(Rejected {
-                            code: "family_schema",
-                            class: None,
-                        })
+                    let rejected = |code| Rejected { code, class: None };
+                    let value =
+                        serde_json::from_slice(bytes).map_err(|_| rejected("json_syntax"))?;
+                    validate(&value).map_err(|error| rejected(validation_code(error)))
                 },
                 |value, raw| self.persist(run_id, value, raw, fields, document),
             )
@@ -788,4 +785,15 @@ fn verify_readme(reference: &BlobRef, bytes: &[u8]) -> Result<(), RepositoryRead
         return Err(RepositoryReadmeError::Integrity);
     }
     Ok(())
+}
+
+/// The closed code of an attempt. The repair states the rule that belongs to it.
+const fn validation_code(error: FamilyValidationError) -> &'static str {
+    match error {
+        FamilyValidationError::Schema | FamilyValidationError::Structural => "schema",
+        FamilyValidationError::Decode => "decode",
+        FamilyValidationError::Citation => "message_id",
+        FamilyValidationError::Excerpt => "excerpt",
+        FamilyValidationError::Evidence => "evidence",
+    }
 }
