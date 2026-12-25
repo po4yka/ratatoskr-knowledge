@@ -132,7 +132,7 @@ impl<P: LlmProvider> LlmProvider for ControlledProvider<P> {
                         work = work.as_str(),
                         window = ?ceiling.window,
                         measure = ?ceiling.measure,
-                        "one call is larger than a whole spend limit; its work is ended"
+                        "one call is larger than a whole spend limit; it waits for a higher limit"
                     );
                 }
                 return Err(failure);
@@ -182,10 +182,10 @@ fn budget_failure(error: &BudgetError) -> ProviderFailure {
             http_status: None,
             ceiling: Some(*ceiling),
         },
-        // No later window admits it, so waiting would never end.
+        // The ceiling is not reached, so no owner is told that it is.
         BudgetError::NeverFits(_) => ProviderFailure {
-            error: ProviderError::Permanent,
-            class: ProviderFailureClass::SizeLimit,
+            error: ProviderError::AboveCeiling,
+            class: ProviderFailureClass::BudgetExhausted,
             http_status: None,
             ceiling: None,
         },

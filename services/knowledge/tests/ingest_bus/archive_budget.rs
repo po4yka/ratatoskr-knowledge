@@ -13,7 +13,7 @@ use ratatoskr_notification_contracts::NotificationRaised;
 use crate::fixtures::{
     ARCHIVE_ANALYSIS, ARTICLE_ANALYSIS, CAPTURED, CONTRACT_CONVERSATION, CONVERSATION_ADDED,
     EVENT_A, EVENT_B, EVENT_C, EVENT_D, OWNER, RoutedProvider, SOCIAL_ANALYSIS, envelope,
-    extracted_document, routed_provider, social_payload,
+    extracted_document, presented_conversation, routed_provider, social_payload,
 };
 use crate::harness::{BROKER, Harness};
 use crate::ingest_support::{TestResult, eventually};
@@ -22,6 +22,7 @@ const PLENTY: u64 = 1_000_000_000;
 /// A limit that is used, because [`use_limits`] recorded as many tokens for both kinds of work.
 const USED: u64 = 1_000_000;
 const OPERATION: &str = "018f0000-0000-7000-8000-000000000d01";
+const ARCHIVE_ID: &str = "018f0000-0000-7000-8000-000000000402";
 const SYNCED: &str = "018f0000-0000-7000-8000-000000000e01";
 
 async fn use_limits(harness: &Harness) -> TestResult {
@@ -232,28 +233,38 @@ async fn a_link_to_a_waiting_archive_post_is_analysed_at_once() -> TestResult {
     Ok(())
 }
 
-/// The next window cannot admit it either, so it must not come back every day.
+/// Only a higher limit admits it, and a smaller item does not wait for that.
 #[tokio::test]
-async fn an_item_above_the_whole_limit_does_not_wait() -> TestResult {
+async fn an_item_above_the_whole_limit_waits_alone_for_a_higher_one() -> TestResult {
     let _serial = BROKER.lock().await;
     let harness = Harness::start_fast().await?;
     let worker = harness.spawn(provider(&harness, PLENTY, 1));
-    publish_archives(&harness).await?;
+    let long = "word ".repeat(2_000);
+    let payload = presented_conversation(ARCHIVE_ID, "2026-08-17T10:00:00Z", &[&long])?;
+    publish(
+        &harness,
+        EVENT_A,
+        CONVERSATION_ADDED,
+        "ratatoskr-chatgpt",
+        &payload,
+    )
+    .await?;
+    let post = social_payload("2026-08-17T10:00:00Z")?;
+    publish(&harness, EVENT_B, CAPTURED, "ratatoskr-x", &post).await?;
+    harness.waiting(2).await?;
+    worker.stop().await?;
 
-    harness.settled(IngestFamily::AiArchive, 1).await?;
-    harness.settled(IngestFamily::Social, 1).await?;
-    harness.waiting(0).await?;
-    assert_eq!(
-        strings(
-            &harness,
-            "select r.state || ':' || a.outcome || ':' || a.error_class
-             from knowledge.analysis_runs r join knowledge.analysis_attempts a using (run_id)
-             order by 1"
-        )
-        .await?,
-        ["failed:permanent_failure:size_limit"; 2]
-    );
+    // The conversation comes first in the table. It needs more than 2500 tokens, the post does not.
+    let worker = harness.spawn(provider(&harness, PLENTY, 2_000));
+    harness.waiting(1).await?;
+    assert_eq!(strings(&harness, WAITING).await?, ["archive:ai_archive"]);
+    assert_eq!(harness.search_documents().await?, 1);
     assert_eq!(budget_messages(&harness).await?, Vec::<String>::new());
+    worker.stop().await?;
+
+    let worker = harness.spawn(provider(&harness, PLENTY, 20_000));
+    harness.waiting(0).await?;
+    assert_eq!(harness.search_documents().await?, 2);
     worker.stop().await?;
     harness.database.cleanup().await?;
     Ok(())
