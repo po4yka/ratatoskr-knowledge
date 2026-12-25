@@ -15,8 +15,8 @@ use ratatoskr_event_envelope::{EnvelopeError, EventEnvelope, EventPayload};
 use ratatoskr_github_contracts::{AnalysisFailureCode, RepositoryAnalysisRequested};
 use ratatoskr_identifiers::{EntityRef, Extensions, OperationId, TenantRef, WireTimestamp};
 use ratatoskr_knowledge::{
-    ArchiveEventAdmission, ArchiveEventConsumer, ArchiveEventError, DeferReason, DocumentIntake,
-    DocumentIntakeError, EventCause, EventOutbox, EventOutboxError, FamilyPipeline,
+    AnalysisWork, ArchiveEventAdmission, ArchiveEventConsumer, ArchiveEventError, DeferReason,
+    DocumentIntake, DocumentIntakeError, EventCause, EventOutbox, EventOutboxError, FamilyPipeline,
     FamilyPipelineError, LlmProvider, OutboxFact, OutboxSubject, RepositoryAnalysisConsumer,
     RepositoryReadmeError, SourceInbox, SourceInboxAdmission, SourceInboxError,
     collect_pending_blobs,
@@ -139,13 +139,15 @@ impl<P: LlmProvider> IngestContext<P> {
         Duration::from_millis(self.config.limits.provider_timeout_ms)
     }
 
-    pub(crate) fn pipeline(&self) -> FamilyPipeline<'_, P> {
+    /// The pipeline for the delivery `envelope`, whose calls are paid by the limit of its work.
+    pub(crate) fn pipeline(&self, envelope: &EventEnvelope) -> FamilyPipeline<'_, P> {
         FamilyPipeline::new(
             &self.database,
             &*self.provider,
             &self.blobs,
             self.provider_timeout(),
         )
+        .for_work(AnalysisWork::of(envelope))
     }
 
     /// `content.document.extracted.v1`: register the document, analyse it once and end the
@@ -192,7 +194,7 @@ impl<P: LlmProvider> IngestContext<P> {
             return Outcome::Reject("owner");
         }
         let analysed = self
-            .pipeline()
+            .pipeline(&envelope)
             .accept_social(&envelope, &snapshot, operation)
             .await;
         match analysed {
@@ -348,7 +350,7 @@ impl<P: LlmProvider> IngestContext<P> {
         {
             return outcome;
         }
-        let pipeline = self.pipeline();
+        let pipeline = self.pipeline(&envelope);
         if conversation {
             match pipeline
                 .execute_archive_event(&inbox, envelope.event_id.0)
@@ -440,7 +442,7 @@ impl<P: LlmProvider> IngestContext<P> {
             return outcome;
         }
         let Err(failure) = self
-            .pipeline()
+            .pipeline(&envelope)
             .execute_repository(&request, &cause, &self.readme)
             .await
         else {

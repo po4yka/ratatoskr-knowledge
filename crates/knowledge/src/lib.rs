@@ -4,6 +4,7 @@
 //! Durable first-slice article analysis for Ratatoskr Knowledge.
 
 mod analysis_read;
+mod analysis_work;
 mod analyzed_document;
 mod archive_events;
 mod article;
@@ -77,6 +78,7 @@ pub use analysis_read::{
     AnalysisReadError, AnalysisView, Citation, DOCUMENT_PAGE_BYTES, DocumentEntry, DocumentPage,
     read_analysis, read_analysis_document,
 };
+pub use analysis_work::AnalysisWork;
 pub use archive_events::{ArchiveEventAdmission, ArchiveEventConsumer, ArchiveEventError};
 pub use article::{
     ArticleAnalysis, ArticleValidationError, KeyPoint, article_analysis_schema,

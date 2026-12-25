@@ -63,6 +63,7 @@ impl<P: LlmProvider> FamilyPipeline<'_, P> {
             blobs: self.blobs,
             provider_timeout: self.provider_timeout,
             operation: operation.as_ref(),
+            work: self.work,
         }
         .analyse_delivery(envelope, delivered)
         .await;

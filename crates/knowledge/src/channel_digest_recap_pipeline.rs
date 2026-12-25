@@ -835,6 +835,7 @@ fn generation_request(
         task_instruction: request.task_instruction,
         output_schema: request.output_schema,
         source_content,
+        work: crate::AnalysisWork::New,
     })
 }
 

@@ -29,7 +29,8 @@ persists the evidence and result, and makes the result searchable.
 - a hand-written scripted provider that makes no external request;
 - an `OpenRouter` chat-completions adapter with a per-try deadline, streaming response byte cap,
   transient-only jittered retry, fixed-spacing rate limiting, and cancellation-safe requests;
-- a durable daily/monthly token and estimated-cost budget ledger enforced before each call;
+- a durable daily/monthly token and estimated-cost budget ledger enforced before each call, with
+  separate limits for new work and for archives;
 - attempts that record provider identity, concrete model, latency, HTTP status, and failure class;
 - content-addressed raw-response bytes owned by Knowledge;
 - structural, typed, citation, retry, repair, and replay checks;
@@ -168,6 +169,10 @@ RATATOSKR__LIMITS__PROVIDER_DAILY_TOKEN_BUDGET
 RATATOSKR__LIMITS__PROVIDER_MONTHLY_TOKEN_BUDGET
 RATATOSKR__LIMITS__PROVIDER_DAILY_COST_MICRO_USD
 RATATOSKR__LIMITS__PROVIDER_MONTHLY_COST_MICRO_USD
+RATATOSKR__LIMITS__ARCHIVE_DAILY_TOKEN_BUDGET
+RATATOSKR__LIMITS__ARCHIVE_MONTHLY_TOKEN_BUDGET
+RATATOSKR__LIMITS__ARCHIVE_DAILY_COST_MICRO_USD
+RATATOSKR__LIMITS__ARCHIVE_MONTHLY_COST_MICRO_USD
 RATATOSKR__LIMITS__CHUNK_TARGET_CHARACTERS
 RATATOSKR__LIMITS__CHUNK_OVERLAP_CHARACTERS
 RATATOSKR__LIMITS__EMBEDDINGS_TIMEOUT_MS

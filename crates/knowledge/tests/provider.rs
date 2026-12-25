@@ -99,5 +99,6 @@ fn request(source_content: &str) -> GenerationRequest {
         task_instruction: "fixed task".to_owned(),
         output_schema: json!({"type": "object"}),
         source_content: source_content.to_owned(),
+        work: ratatoskr_knowledge::AnalysisWork::New,
     }
 }

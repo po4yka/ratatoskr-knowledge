@@ -48,7 +48,7 @@ read-through boundary for the channel-digest service, not a public analysis API.
   generated output schema.
 - `LlmProvider` is the narrow structured-generation seam. Implementations: `ScriptedProvider` (tests
   and offline default), the `OpenRouter` chat-completions adapter, and the `ControlledProvider`
-  wrapper that orders rate limiting, budget enforcement, execution, usage recording, and bounded-fact
+  wrapper that orders budget enforcement, rate limiting, execution, usage recording, and bounded-fact
   logging. Every implementation declares a stable provider/model identity.
 - `OpenRouterProvider` enforces a per-try deadline, streams responses under a byte cap, retries only
   network, rate-limit, and server faults with jittered backoff, and accepts HTTPS or loopback
@@ -56,7 +56,8 @@ read-through boundary for the channel-digest service, not a public analysis API.
   in every diagnostic surface.
 - `BudgetLedger` records one durable `knowledge.provider_usage` row per call that can be billed and refuses
   calls whose conservative projection would exceed the daily or monthly token or cost ceiling in UTC
-  windows.
+  windows. New work, archive work and embeddings each have a ledger with its own ceilings; `AnalysisWork::of` decides
+  between the first two from the fact.
 - `RepositoryAnalysisConsumer` durably records
   `knowledge.repository_analysis.requested.v1` deliveries, preserves one pending request per
   immutable idempotency digest, and constructs a matching terminal completion or failure fact once.

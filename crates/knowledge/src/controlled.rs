@@ -3,16 +3,18 @@
 use std::sync::Arc;
 
 use crate::{
-    BudgetError, BudgetLedger, BudgetLimits, GenerationRequest, LlmProvider, ProviderError,
-    ProviderFailure, ProviderFailureClass, ProviderIdentity, ProviderUsage, RateLimiter,
-    TokenPrices,
+    AnalysisWork, BudgetError, BudgetLedger, BudgetLimits, GenerationRequest, LlmProvider,
+    ProviderError, ProviderFailure, ProviderFailureClass, ProviderIdentity, ProviderUsage,
+    RateLimiter, TokenPrices,
 };
 
 /// Conservative projection inputs applied before every inner call.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SpendControls {
-    /// Daily and monthly token and cost ceilings.
+    /// Daily and monthly token and cost ceilings of the new work.
     pub limits: BudgetLimits,
+    /// The ceilings of the archive work, which it does not share with the new work.
+    pub archive_limits: BudgetLimits,
     /// Per-token price configuration for cost estimation.
     pub prices: TokenPrices,
     /// Configured output bound used as the projected output tokens.
@@ -21,15 +23,17 @@ pub struct SpendControls {
 
 /// Wraps any provider with the shared rate limiter and durable budget ledger.
 ///
-/// Admission is spaced by the limiter; spend is refused before the call using
-/// a conservative projection, which is recorded before the request starts and
-/// corrected after it. A failed correction never discards a valid response; it
-/// is logged with bounded fields only.
+/// New work and archive work have separate ceilings. Admission is spaced by the
+/// limiter; spend is refused before the call using a conservative projection,
+/// which is recorded before the request starts and corrected after it. A call
+/// that is refused takes no turn of the limiter. A failed correction never
+/// discards a valid response; it is logged with bounded fields only.
 #[derive(Debug)]
 pub struct ControlledProvider<P> {
     inner: P,
     limiter: Arc<RateLimiter>,
     ledger: BudgetLedger,
+    archive_ledger: BudgetLedger,
     controls: SpendControls,
 }
 
@@ -48,6 +52,7 @@ impl<P> ControlledProvider<P> {
         Self {
             inner,
             limiter,
+            archive_ledger: ledger.clone().for_archives(),
             ledger,
             controls,
         }
@@ -73,22 +78,43 @@ impl<P: LlmProvider> LlmProvider for ControlledProvider<P> {
         &self,
         request: GenerationRequest,
     ) -> Result<crate::ProviderResponse, ProviderFailure> {
-        self.limiter.admit().await;
+        let work = request.work;
+        let (ledger, limits) = match work {
+            AnalysisWork::New => (&self.ledger, &self.controls.limits),
+            AnalysisWork::Archive => (&self.archive_ledger, &self.controls.archive_limits),
+        };
+        let prices = &self.controls.prices;
         let identity = self.inner.identity();
         let projected = ProviderUsage {
             input_tokens: projected_input_tokens(&request),
             output_tokens: u64::from(self.controls.max_output_tokens),
         };
-        let admitted = self
-            .ledger
-            .admit(
+        // All work shares the limiter, so a refused import must not take the turns of new work. The
+        // projection is recorded only after the wait: a call that is cancelled in it was not sent.
+        let affordable = ledger
+            .ensure_within_budget(
                 &identity.provider,
-                &identity.model,
-                projected,
-                &self.controls.prices,
-                &self.controls.limits,
+                projected.input_tokens,
+                projected.output_tokens,
+                prices,
+                limits,
             )
             .await;
+        let admitted = match affordable {
+            Ok(()) => {
+                self.limiter.admit().await;
+                ledger
+                    .admit(
+                        &identity.provider,
+                        &identity.model,
+                        projected,
+                        prices,
+                        limits,
+                    )
+                    .await
+            }
+            Err(error) => Err(error),
+        };
         let usage_id = match admitted {
             Ok(usage_id) => usage_id,
             Err(error) => {
@@ -97,6 +123,7 @@ impl<P: LlmProvider> LlmProvider for ControlledProvider<P> {
                     provider = %identity.provider,
                     model = %identity.model,
                     outcome = "refused",
+                    work = work.as_str(),
                     failure_class = ProviderFailureClass::BudgetExhausted.as_str()
                 );
                 return Err(budget_failure(&error));
@@ -126,12 +153,7 @@ impl<P: LlmProvider> LlmProvider for ControlledProvider<P> {
             ),
         }
         let used = outcome.as_ref().map(|response| response.usage);
-        if self
-            .ledger
-            .settle(usage_id, used, &self.controls.prices)
-            .await
-            .is_err()
-        {
+        if ledger.settle(usage_id, used, prices).await.is_err() {
             tracing::warn!(
                 operation = "provider_call",
                 outcome = "usage_record_failed",

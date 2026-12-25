@@ -124,10 +124,14 @@ async fn try_raise_budget_reached(
         BudgetWindow::Daily => ("day", "daily", "day"),
         BudgetWindow::Monthly => ("month", "monthly", "month"),
     };
-    let (purpose, work, effect) = match ceiling.purpose {
-        BudgetPurpose::Inference => ("inference", "AI analysis", "New analyses wait until"),
+    let purpose = ceiling.purpose.as_str();
+    let (work, effect) = match ceiling.purpose {
+        BudgetPurpose::Inference => ("AI analysis", "New analyses wait until"),
+        BudgetPurpose::Archive => (
+            "AI analysis of archives",
+            "Imported and synchronized items wait until",
+        ),
         BudgetPurpose::Embeddings => (
-            "embeddings",
             "search indexing",
             "New items are found only by their words until",
         ),

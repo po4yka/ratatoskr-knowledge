@@ -9,8 +9,8 @@ use ratatoskr_document_contracts::ContentDocumentExtracted;
 use ratatoskr_event_envelope::EventEnvelope;
 use ratatoskr_github_contracts::RepositoryAnalysisRequested;
 use ratatoskr_knowledge::{
-    DeferReason, DeferredDeliveries, DeferredDelivery, LlmProvider, NewDeferredDelivery,
-    PersistenceError, RepositoryAnalysisConsumer,
+    AnalysisWork, DeferReason, DeferredDeliveries, DeferredDelivery, LlmProvider,
+    NewDeferredDelivery, PersistenceError, RepositoryAnalysisConsumer,
 };
 use ratatoskr_notes_contracts::FileChanged;
 use ratatoskr_service_runtime::{BoxError, Supervisor};
@@ -168,6 +168,7 @@ impl<P: LlmProvider> IngestContext<P> {
             source_id: &source.source_id,
             archive_id: source.archive_id.as_deref(),
             operation_id: source.operation_id,
+            work: AnalysisWork::of(&envelope),
             envelope: bytes,
         };
         let stored = DeferredDeliveries::new(&self.database)

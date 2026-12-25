@@ -89,9 +89,13 @@ impl LlmProvider for RoutedProvider {
 }
 
 pub(crate) fn routed(answers: &[(&'static str, &'static str)]) -> Arc<RoutedProvider> {
-    Arc::new(RoutedProvider {
+    Arc::new(routed_provider(answers))
+}
+
+pub(crate) fn routed_provider(answers: &[(&'static str, &'static str)]) -> RoutedProvider {
+    RoutedProvider {
         answers: answers.to_vec(),
-    })
+    }
 }
 
 pub(crate) fn response(body: &str) -> ProviderResponse {

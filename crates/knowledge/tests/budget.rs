@@ -5,9 +5,10 @@ use std::time::Duration;
 
 use ratatoskr_knowledge::test_support::{FakeReply, FakeTransport};
 use ratatoskr_knowledge::{
-    BudgetLedger, BudgetLimits, ControlledProvider, GenerationRequest, LlmProvider as _,
-    OpenRouterProvider, OpenRouterSettings, ProviderError, ProviderFailureClass, ProviderSecret,
-    RateLimiter, RetryPolicy, SpendControls, TokenPrices,
+    AnalysisWork, BudgetLedger, BudgetLimits, BudgetPurpose, ControlledProvider, GenerationRequest,
+    LlmProvider as _, OpenRouterProvider, OpenRouterSettings, ProviderError, ProviderFailureClass,
+    ProviderResponse, ProviderSecret, ProviderUsage, RateLimiter, RetryPolicy, ScriptedProvider,
+    SpendControls, TokenPrices,
 };
 use serde_json::json;
 
@@ -249,6 +250,99 @@ async fn a_cancelled_call_is_counted() -> Result<(), Box<dyn std::error::Error>>
     Ok(())
 }
 
+/// The daily limits of the two kinds of work: `None` refuses every call.
+fn two_limits(
+    database: &ratatoskr_knowledge::test_support::TestDatabase,
+    (new, archive): (Option<u64>, Option<u64>),
+    limiter: RateLimiter,
+) -> ControlledProvider<ScriptedProvider> {
+    let daily = |tokens: Option<u64>| BudgetLimits {
+        daily_tokens: tokens.unwrap_or(1),
+        ..generous_limits()
+    };
+    let answer = || {
+        Ok(ProviderResponse {
+            bytes: b"{}".to_vec(),
+            request_id: None,
+            usage: ProviderUsage {
+                input_tokens: 20,
+                output_tokens: 10,
+            },
+        })
+    };
+    ControlledProvider::new(
+        ScriptedProvider::new([answer(), answer(), answer()]),
+        Arc::new(limiter),
+        BudgetLedger::new(database.database.pool().clone()),
+        SpendControls {
+            limits: daily(new),
+            archive_limits: daily(archive),
+            prices: unit_prices(),
+            max_output_tokens: 16,
+        },
+    )
+}
+
+fn archive_request() -> GenerationRequest {
+    GenerationRequest {
+        work: AnalysisWork::Archive,
+        ..sample_request()
+    }
+}
+
+#[tokio::test]
+async fn archive_work_and_new_work_never_use_the_limit_of_the_other()
+-> Result<(), Box<dyn std::error::Error>> {
+    let database = ratatoskr_knowledge::test_support::TestDatabase::create().await?;
+    // One call fits each limit: the projection is 29 tokens and the answer has 30.
+    let one_each = (Some(40), Some(40));
+    let provider = two_limits(&database, one_each, RateLimiter::new(Duration::ZERO));
+
+    assert!(provider.generate_json(archive_request()).await.is_ok());
+    let refused = provider.generate_json(archive_request()).await;
+    let refused = refused.err().ok_or("the archive limit is used")?;
+    assert_eq!(
+        refused.ceiling.map(|ceiling| ceiling.purpose),
+        Some(BudgetPurpose::Archive)
+    );
+    assert!(provider.generate_json(sample_request()).await.is_ok());
+    let refused = provider.generate_json(sample_request()).await;
+    let refused = refused.err().ok_or("the shared limit is used")?;
+    assert_eq!(
+        refused.ceiling.map(|ceiling| ceiling.purpose),
+        Some(BudgetPurpose::Inference)
+    );
+
+    let charged: Vec<String> =
+        sqlx::query_scalar("select purpose from knowledge.provider_usage order by usage_id")
+            .fetch_all(database.database.pool())
+            .await?;
+    assert_eq!(charged, ["archive", "inference"]);
+    database.cleanup().await?;
+    Ok(())
+}
+
+/// The kinds of work share the request rate, so a long import that is refused must not use it.
+#[tokio::test]
+async fn a_refused_call_takes_no_turn_of_the_request_rate() -> Result<(), Box<dyn std::error::Error>>
+{
+    let database = ratatoskr_knowledge::test_support::TestDatabase::create().await?;
+    let limiter = RateLimiter::new(Duration::from_mins(1));
+    let provider = two_limits(&database, (Some(1_000), None), limiter);
+    let calls = async {
+        for _ in 0..3 {
+            assert!(provider.generate_json(archive_request()).await.is_err());
+        }
+        provider.generate_json(sample_request()).await
+    };
+
+    let answered = tokio::time::timeout(Duration::from_secs(10), calls).await?;
+
+    assert!(answered.is_ok());
+    database.cleanup().await?;
+    Ok(())
+}
+
 async fn usage(
     database: &ratatoskr_knowledge::test_support::TestDatabase,
 ) -> Result<Vec<(i64, i64)>, Box<dyn std::error::Error>> {
@@ -288,6 +382,7 @@ fn controlled_provider(
         BudgetLedger::new(database.database.pool().clone()),
         SpendControls {
             limits,
+            archive_limits: limits,
             prices,
             max_output_tokens: 16,
         },
@@ -301,6 +396,7 @@ fn sample_request() -> GenerationRequest {
         task_instruction: "fixed task".to_owned(),
         output_schema: json!({"type": "object"}),
         source_content: "block 0 paragraph: \"Evidence.\"".to_owned(),
+        work: ratatoskr_knowledge::AnalysisWork::New,
     }
 }
 

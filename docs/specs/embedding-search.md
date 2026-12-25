@@ -42,8 +42,8 @@ ranking for a tenant. [Search documents](search-documents.md) describes the text
   accounted for each request, so a long source costs one request slot for each Gemini chunk.
 - A Gemini vector is scaled to length 1 before it is stored or compared. `gemini-embedding-001` does not do that
   for 1536 dimensions. A vector of zeros is refused.
-- Embeddings have their own four ceilings. Usage is counted for each purpose, so inference and embeddings do not
-  spend each other's budget when one provider serves both. A refusal during indexing raises a `budget_reached`
+- Embeddings have their own four ceilings. Usage is counted for each purpose, so the analysis limits and embeddings do
+  not spend each other's budget when one provider serves both. A refusal during indexing raises a `budget_reached`
   notification ([Spend](real-model-providers.md#spend)); a refused search query raises none.
 - An API key needs the input price of the model, as for [inference](real-model-providers.md#configuration).
 - An answer without token usage is charged by the estimate that admitted the request: one token for four

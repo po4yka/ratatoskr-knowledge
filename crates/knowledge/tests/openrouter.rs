@@ -27,6 +27,7 @@ fn request_body_maps_separated_fields_and_carries_no_credential()
         task_instruction: "fixed task".to_owned(),
         output_schema: json!({"type": "object"}),
         source_content: "block 0 paragraph: \"Evidence.\"".to_owned(),
+        work: ratatoskr_knowledge::AnalysisWork::New,
     };
 
     let body = chat_completion_body("openai/gpt-oss-20b", &request, 2_048)?;
@@ -368,6 +369,7 @@ fn sample_request() -> GenerationRequest {
         task_instruction: "fixed task".to_owned(),
         output_schema: json!({"type": "object"}),
         source_content: "block 0 paragraph: \"Evidence.\"".to_owned(),
+        work: ratatoskr_knowledge::AnalysisWork::New,
     }
 }
 
@@ -423,6 +425,12 @@ async fn ordinary_logs_carry_no_credential_or_content() -> Result<(), Box<dyn st
         ratatoskr_knowledge::BudgetLedger::new(database.database.pool().clone()),
         ratatoskr_knowledge::SpendControls {
             limits: ratatoskr_knowledge::BudgetLimits {
+                daily_tokens: u64::MAX - 1,
+                monthly_tokens: u64::MAX - 1,
+                daily_cost_micro_usd: u64::MAX - 1,
+                monthly_cost_micro_usd: u64::MAX - 1,
+            },
+            archive_limits: ratatoskr_knowledge::BudgetLimits {
                 daily_tokens: u64::MAX - 1,
                 monthly_tokens: u64::MAX - 1,
                 daily_cost_micro_usd: u64::MAX - 1,

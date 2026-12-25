@@ -64,6 +64,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     daily_cost_micro_usd: config.limits.provider_daily_cost_micro_usd,
                     monthly_cost_micro_usd: config.limits.provider_monthly_cost_micro_usd,
                 },
+                archive_limits: BudgetLimits {
+                    daily_tokens: config.limits.archive_daily_token_budget,
+                    monthly_tokens: config.limits.archive_monthly_token_budget,
+                    daily_cost_micro_usd: config.limits.archive_daily_cost_micro_usd,
+                    monthly_cost_micro_usd: config.limits.archive_monthly_cost_micro_usd,
+                },
                 prices: TokenPrices {
                     input_micro_usd_per_mtoken: openrouter.input_micro_usd_per_mtoken,
                     output_micro_usd_per_mtoken: openrouter.output_micro_usd_per_mtoken,
@@ -80,6 +86,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     .to_owned(),
             output_schema: serde_json::json!({"type": "object"}),
             source_content: "block 0 paragraph: \"Smoke-check evidence.\"".to_owned(),
+            work: ratatoskr_knowledge::AnalysisWork::New,
         };
 
         let started = Instant::now();

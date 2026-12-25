@@ -1,7 +1,7 @@
 use ratatoskr_document_contracts::{Document, DocumentBlock};
 use serde::Serialize;
 
-use crate::{ArticleValidationError, article_analysis_schema};
+use crate::{AnalysisWork, ArticleValidationError, article_analysis_schema};
 
 const PROMPT_VERSION: &str = "article_prompt_v1";
 const SYSTEM_POLICY: &str = include_str!("../../../prompts/article-analysis.v1/system.txt");
@@ -35,6 +35,9 @@ pub struct GenerationRequest {
     pub output_schema: serde_json::Value,
     /// Untrusted provider-visible source evidence.
     pub source_content: String,
+    /// Which spend limit pays for the call. The provider never sees it.
+    #[serde(skip)]
+    pub work: AnalysisWork,
 }
 
 /// Deterministic context preparation failure.
@@ -73,6 +76,7 @@ pub fn build_generation_request(
         task_instruction: TASK_INSTRUCTION.to_owned(),
         output_schema: article_analysis_schema()?,
         source_content: context.source.clone(),
+        work: crate::AnalysisWork::New,
     })
 }
 

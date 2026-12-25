@@ -5,8 +5,8 @@ use std::time::Duration;
 
 use ratatoskr_knowledge::test_support::TestDatabase;
 use ratatoskr_knowledge::{
-    DeferReason, DeferredDeliveries, DeletionScope, NewDeferredDelivery, NoteChange, NotesInbox,
-    execute_deletion, verify_scope_empty,
+    AnalysisWork, DeferReason, DeferredDeliveries, DeletionScope, NewDeferredDelivery, NoteChange,
+    NotesInbox, execute_deletion, verify_scope_empty,
 };
 use uuid::Uuid;
 
@@ -20,12 +20,22 @@ async fn database() -> TestResult<TestDatabase> {
     Ok(database)
 }
 
-/// Stores a delivery of `tenant` that waits for `reason`, and returns its id.
+/// Stores a delivery of new work of `tenant` that waits for `reason`, and returns its id.
 async fn wait(
     deferred: &DeferredDeliveries<'_>,
     tenant: &str,
     family: &str,
     reason: DeferReason,
+) -> TestResult<Uuid> {
+    wait_for_work(deferred, tenant, family, reason, AnalysisWork::New).await
+}
+
+async fn wait_for_work(
+    deferred: &DeferredDeliveries<'_>,
+    tenant: &str,
+    family: &str,
+    reason: DeferReason,
+    work: AnalysisWork,
 ) -> TestResult<Uuid> {
     let event_id = Uuid::now_v7();
     let delivery = NewDeferredDelivery {
@@ -35,6 +45,7 @@ async fn wait(
         source_id: &event_id.to_string(),
         archive_id: None,
         operation_id: None,
+        work,
         envelope: b"{}",
     };
     deferred.store(&delivery, reason, RETRY).await?;
@@ -122,6 +133,74 @@ async fn a_budget_refusal_moves_every_budget_delivery_to_the_next_window() -> Te
     Ok(())
 }
 
+/// Each kind of work has its own limit, so a refusal says nothing about the other kind.
+#[tokio::test]
+async fn a_budget_refusal_moves_only_the_same_kind_of_work() -> TestResult {
+    let budget = DeferReason::Budget;
+    for (refused, other) in [
+        (AnalysisWork::Archive, AnalysisWork::New),
+        (AnalysisWork::New, AnalysisWork::Archive),
+    ] {
+        let database = database().await?;
+        let deferred = DeferredDeliveries::new(&database.database);
+        let first = wait_for_work(&deferred, "user:a", "social", budget, refused).await?;
+        wait_for_work(&deferred, "user:b", "social", budget, refused).await?;
+        let open = wait_for_work(&deferred, "user:c", "social", budget, other).await?;
+        deferred.release(budget).await?;
+
+        deferred.refuse(first, budget, RETRY).await?;
+
+        assert_eq!(finished(&deferred).await?, [open], "{refused:?} is refused");
+        assert_eq!(deferred.stats().await?.waiting, 2);
+        database.cleanup().await?;
+    }
+    Ok(())
+}
+
+/// The provider refuses both kinds for the same reason.
+#[tokio::test]
+async fn an_operator_refusal_moves_both_kinds_of_work() -> TestResult {
+    let database = database().await?;
+    let deferred = DeferredDeliveries::new(&database.database);
+    let operator = DeferReason::Operator;
+    let first = wait(&deferred, "user:a", "social", operator).await?;
+    wait_for_work(
+        &deferred,
+        "user:b",
+        "ai_archive",
+        operator,
+        AnalysisWork::Archive,
+    )
+    .await?;
+    deferred.release(operator).await?;
+
+    deferred.refuse(first, operator, RETRY).await?;
+
+    assert!(deferred.next("").await?.is_none());
+    database.cleanup().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn new_work_of_a_tenant_comes_before_its_archive_work() -> TestResult {
+    let database = database().await?;
+    let deferred = DeferredDeliveries::new(&database.database);
+    let budget = DeferReason::Budget;
+    let archive = AnalysisWork::Archive;
+    let conversation = wait_for_work(&deferred, "user:a", "ai_archive", budget, archive).await?;
+    let synced = wait_for_work(&deferred, "user:a", "social", budget, archive).await?;
+    let saved = wait(&deferred, "user:a", "social", budget).await?;
+    let document = wait(&deferred, "user:a", "documents", budget).await?;
+    deferred.release(budget).await?;
+
+    assert_eq!(
+        finished(&deferred).await?,
+        [document, saved, conversation, synced]
+    );
+    database.cleanup().await?;
+    Ok(())
+}
+
 /// One delivery asks the provider for all that wait for the operator, also for those that come
 /// during the wait.
 #[tokio::test]
@@ -185,6 +264,7 @@ async fn a_second_store_changes_nothing() -> TestResult {
         source_id: "source",
         archive_id: None,
         operation_id: None,
+        work: AnalysisWork::New,
         envelope: b"first",
     };
     deferred
@@ -248,6 +328,7 @@ async fn store_in(
         source_id,
         archive_id,
         operation_id: None,
+        work: AnalysisWork::New,
         envelope: b"{}",
     };
     DeferredDeliveries::new(&database.database)

@@ -103,6 +103,7 @@ async fn extractive_fixture_provider_makes_a_document_searchable()
             task_instruction: String::new(),
             output_schema: serde_json::json!({}),
             source_content: "block 0 paragraph: \"A post.\"\n".to_owned(),
+            work: ratatoskr_knowledge::AnalysisWork::New,
         })
         .await;
     assert!(matches!(

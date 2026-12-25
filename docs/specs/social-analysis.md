@@ -36,6 +36,7 @@ the source and the content digest, and carries no text.
 
 ## Spend
 
-A social call is checked against the shared [budget ledger](real-model-providers.md) before it is made. When
-earlier work of any family used the daily budget, the provider is not called and the event
+A social call is checked against the [budget ledger](real-model-providers.md#spend) before it is made. A post of an import
+or a synchronization that no user waits for uses the limit of [archive work](real-model-providers.md#archive-work), and
+every other post the limit of new work. When that limit is used, the provider is not called and the event
 [waits in the database](deferred-deliveries.md).

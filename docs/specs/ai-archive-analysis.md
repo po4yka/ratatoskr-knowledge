@@ -23,8 +23,9 @@ removes what was derived. [Knowledge ingest](knowledge-ingest.md) describes the 
 
 ## Spend
 
-An archive call is checked against the shared [budget ledger](real-model-providers.md) before it is made.
-When the budget is used, the provider is not called and the item [waits in the database](deferred-deliveries.md).
+An archive call is checked against the limit of [archive work](real-model-providers.md#archive-work) before it is
+made, and never uses the limit of new work. When the limit is used, the provider is not called and the item
+[waits in the database](deferred-deliveries.md).
 
 ## Completion
 
