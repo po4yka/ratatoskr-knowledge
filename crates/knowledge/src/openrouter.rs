@@ -11,7 +11,7 @@ use std::time::Duration;
 use crate::http_client::{read_capped, send_failure};
 use crate::{
     GenerationRequest, LlmProvider, ProviderError, ProviderFailure, ProviderFailureClass,
-    ProviderIdentity, ProviderResponse, ProviderUsage,
+    ProviderIdentity, ProviderResponse, ProviderUsage, TokenPrices,
 };
 
 /// Serializes one generation request into the `OpenRouter` chat-completions
@@ -20,6 +20,8 @@ use crate::{
 /// The mapping is deterministic: fixed policy becomes the system message, and
 /// the task instruction, generated output schema, and untrusted source content
 /// stay inside one user message so source text cannot change message roles.
+/// The configured prices go along as the most that a provider may charge, so
+/// `OpenRouter` skips one with token prices above those that the ledger counts.
 ///
 /// # Errors
 ///
@@ -29,6 +31,7 @@ pub fn chat_completion_body(
     model: &str,
     request: &GenerationRequest,
     max_output_tokens: u32,
+    prices: TokenPrices,
 ) -> Result<serde_json::Value, OpenRouterWireError> {
     let schema = serde_json::to_string(&request.output_schema)
         .map_err(|_| OpenRouterWireError::SchemaEncode)?;
@@ -43,8 +46,42 @@ pub fn chat_completion_body(
             {"role": "user", "content": user}
         ],
         "response_format": {"type": "json_object"},
-        "max_tokens": max_output_tokens
+        "max_tokens": max_output_tokens,
+        "provider": {
+            "max_price": {
+                "prompt": dollars_per_mtoken(prices.input_micro_usd_per_mtoken),
+                "completion": dollars_per_mtoken(prices.output_micro_usd_per_mtoken)
+            }
+        }
     }))
+}
+
+/// A configured price in the unit of `provider.max_price`, US dollars for one million tokens.
+///
+/// The division is rounded once, so the number is written with the digits of the configured price and
+/// never above it. A price above `u32::MAX`, 4294 US dollars, gives that lower limit.
+pub(crate) fn dollars_per_mtoken(micro_usd_per_mtoken: u64) -> f64 {
+    f64::from(u32::try_from(micro_usd_per_mtoken).unwrap_or(u32::MAX)) / 1_000_000.0
+}
+
+/// Tells the operator that the configured price can be the reason for a `model_unavailable`:
+/// `OpenRouter` answers 404 for a model that it does not know and for a price that no provider accepts.
+pub(crate) fn warn_when_price_can_be_the_reason(
+    failure: &ProviderFailure,
+    model: &str,
+    max_input_micro_usd_per_mtoken: u64,
+    max_output_micro_usd_per_mtoken: Option<u64>,
+) {
+    if failure.class == ProviderFailureClass::ModelUnavailable {
+        tracing::warn!(
+            operation = "provider_call",
+            provider = "openrouter",
+            model,
+            max_input_micro_usd_per_mtoken,
+            max_output_micro_usd_per_mtoken,
+            "the model is unknown, or no provider serves the model at the configured price"
+        );
+    }
 }
 
 /// Wire-mapping failure that carries no request or response content.
@@ -186,6 +223,8 @@ pub struct OpenRouterSettings {
     pub credential: crate::ProviderSecret,
     /// Output token bound sent as `max_tokens`.
     pub max_output_tokens: u32,
+    /// The configured prices, sent as the most that a provider may charge.
+    pub prices: TokenPrices,
     /// Response byte cap enforced during streaming reads.
     pub response_byte_cap: usize,
     /// Per-try deadline covering request and response.
@@ -203,6 +242,7 @@ pub struct OpenRouterProvider {
     model: String,
     credential: crate::ProviderSecret,
     max_output_tokens: u32,
+    prices: TokenPrices,
     response_byte_cap: usize,
     call_deadline: Duration,
     retry: RetryPolicy,
@@ -240,6 +280,7 @@ impl OpenRouterProvider {
             model: settings.model,
             credential: settings.credential,
             max_output_tokens: settings.max_output_tokens,
+            prices: settings.prices,
             response_byte_cap: settings.response_byte_cap,
             call_deadline: settings.call_deadline,
             retry: settings.retry,
@@ -271,7 +312,14 @@ impl OpenRouterProvider {
         };
         let status = response.status();
         if !status.is_success() {
-            return Err(classify_error(status.as_u16()));
+            let failure = classify_error(status.as_u16());
+            warn_when_price_can_be_the_reason(
+                &failure,
+                &self.model,
+                self.prices.input_micro_usd_per_mtoken,
+                Some(self.prices.output_micro_usd_per_mtoken),
+            );
+            return Err(failure);
         }
         let bytes = read_capped(response, self.response_byte_cap).await?;
         parse_success_envelope(&bytes).map_err(|wire_error| ProviderFailure {
@@ -301,14 +349,12 @@ impl LlmProvider for OpenRouterProvider {
         &self,
         request: GenerationRequest,
     ) -> Result<ProviderResponse, ProviderFailure> {
-        let body =
-            chat_completion_body(&self.model, &request, self.max_output_tokens).map_err(|_| {
-                ProviderFailure {
-                    error: ProviderError::Permanent,
-                    class: ProviderFailureClass::RequestInvalid,
-                    http_status: None,
-                    ceiling: None,
-                }
+        let body = chat_completion_body(&self.model, &request, self.max_output_tokens, self.prices)
+            .map_err(|_| ProviderFailure {
+                error: ProviderError::Permanent,
+                class: ProviderFailureClass::RequestInvalid,
+                http_status: None,
+                ceiling: None,
             })?;
         let mut try_index = 0_u32;
         loop {

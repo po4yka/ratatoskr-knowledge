@@ -48,11 +48,16 @@ pub(crate) fn openrouter_provider(
         .as_ref()
         .ok_or(ProviderRuntimeError)?;
     let call_deadline = Duration::from_millis(config.limits.provider_timeout_ms);
+    let prices = TokenPrices {
+        input_micro_usd_per_mtoken: configured.input_micro_usd_per_mtoken,
+        output_micro_usd_per_mtoken: configured.output_micro_usd_per_mtoken,
+    };
     let inner = OpenRouterProvider::new(OpenRouterSettings {
         base_url: configured.base_url.clone(),
         model: configured.model.clone(),
         credential: configured.api_key.clone(),
         max_output_tokens: config.limits.provider_max_output_tokens,
+        prices,
         response_byte_cap: config.limits.raw_response_bytes,
         call_deadline,
         connect_timeout: call_deadline.min(Duration::from_secs(5)),
@@ -76,10 +81,7 @@ pub(crate) fn openrouter_provider(
                 daily_cost_micro_usd: config.limits.archive_daily_cost_micro_usd,
                 monthly_cost_micro_usd: config.limits.archive_monthly_cost_micro_usd,
             },
-            prices: TokenPrices {
-                input_micro_usd_per_mtoken: configured.input_micro_usd_per_mtoken,
-                output_micro_usd_per_mtoken: configured.output_micro_usd_per_mtoken,
-            },
+            prices,
             max_output_tokens: config.limits.provider_max_output_tokens,
         },
     )))

@@ -41,11 +41,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         )
         .await?;
         database.apply_schema().await?;
+        let prices = TokenPrices {
+            input_micro_usd_per_mtoken: openrouter.input_micro_usd_per_mtoken,
+            output_micro_usd_per_mtoken: openrouter.output_micro_usd_per_mtoken,
+        };
         let inner = OpenRouterProvider::new(OpenRouterSettings {
             base_url: openrouter.base_url.clone(),
             model: openrouter.model.clone(),
             credential: openrouter.api_key.clone(),
             max_output_tokens: config.limits.provider_max_output_tokens,
+            prices,
             response_byte_cap: config.limits.raw_response_bytes,
             call_deadline: Duration::from_millis(config.limits.provider_timeout_ms),
             connect_timeout: Duration::from_secs(5),
@@ -70,10 +75,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     daily_cost_micro_usd: config.limits.archive_daily_cost_micro_usd,
                     monthly_cost_micro_usd: config.limits.archive_monthly_cost_micro_usd,
                 },
-                prices: TokenPrices {
-                    input_micro_usd_per_mtoken: openrouter.input_micro_usd_per_mtoken,
-                    output_micro_usd_per_mtoken: openrouter.output_micro_usd_per_mtoken,
-                },
+                prices,
                 max_output_tokens: config.limits.provider_max_output_tokens,
             },
         );

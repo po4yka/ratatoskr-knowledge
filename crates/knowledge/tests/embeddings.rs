@@ -61,15 +61,19 @@ async fn openai_and_openrouter_send_one_batch_with_the_dimensions()
             recorded[0].authorization.as_deref(),
             Some(format!("Bearer {CREDENTIAL}").as_str())
         );
+        let mut expected = serde_json::json!({
+            "model": MODEL,
+            "input": ["first chunk", "second chunk"],
+            "dimensions": 4,
+            "encoding_format": "float",
+        });
+        if backend == EmbeddingsBackend::OpenRouter {
+            expected["provider"] = serde_json::json!({"max_price": {"prompt": 0.02}});
+        }
         assert_eq!(
             serde_json::from_slice::<serde_json::Value>(&recorded[0].body)?,
-            serde_json::json!({
-                "model": MODEL,
-                "input": ["first chunk", "second chunk"],
-                "dimensions": 4,
-                "encoding_format": "float",
-            }),
-            "the body holds the request and no credential"
+            expected,
+            "the body holds the request and no credential, and only OpenRouter gets a price limit"
         );
     }
     Ok(())
@@ -265,6 +269,61 @@ async fn transport_faults_are_classified() -> Result<(), Box<dyn std::error::Err
     Ok(())
 }
 
+/// The log lines of the current thread.
+#[derive(Clone, Default)]
+struct Log(Arc<std::sync::Mutex<Vec<u8>>>);
+
+impl std::io::Write for Log {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0
+            .lock()
+            .map_err(|_| std::io::Error::other("the log lock was poisoned"))?
+            .extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Only `OpenRouter` gets a price limit, so only there can the price be the reason for a 404.
+#[tokio::test]
+async fn a_404_of_openrouter_names_the_price_in_the_log() -> Result<(), Box<dyn std::error::Error>>
+{
+    for (backend, expected) in [
+        (EmbeddingsBackend::OpenRouter, true),
+        (EmbeddingsBackend::OpenAi, false),
+    ] {
+        let log = Log::default();
+        let writer = log.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .with_ansi(false)
+            .with_writer(move || writer.clone())
+            .finish();
+        let _guard = tracing::subscriber::set_default(subscriber);
+        let transport = replies(&[(404, r#"{"error":{"code":404}}"#)]).await?;
+        let provider = HttpEmbeddings::new(adapter_settings(backend, MODEL, &transport))?;
+
+        let failure = provider
+            .embed(vec!["chunk".to_owned()])
+            .await
+            .err()
+            .ok_or("expected a refusal")?;
+
+        assert_eq!(failure.class, ProviderFailureClass::ModelUnavailable);
+        let bytes = log.0.lock().map_err(|_| "poisoned")?.clone();
+        let text = String::from_utf8(bytes)?;
+        assert_eq!(
+            text.contains("max_input_micro_usd_per_mtoken=20000"),
+            expected,
+            "{text}"
+        );
+        assert!(!text.contains("LEAKME"), "no credential");
+    }
+    Ok(())
+}
+
 async fn replies(bodies: &[(u16, &str)]) -> Result<FakeTransport, std::io::Error> {
     FakeTransport::start(
         bodies
@@ -306,6 +365,7 @@ fn adapter_settings(
         base_url: format!("http://{}/api/v1", transport.local_addr()),
         model: model.to_owned(),
         credential: ProviderSecret::new(CREDENTIAL.to_owned()),
+        input_micro_usd_per_mtoken: 20_000,
         dimensions: 4,
         prompt_version: "none.v1".to_owned(),
         max_input_characters: 2_048,

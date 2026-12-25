@@ -9,8 +9,8 @@ leaves the process. [Provider pipeline](fake-provider-pipeline.md) describes wha
   separate. It speaks the OpenRouter chat completions protocol behind the
   provider-neutral boundary.
 - The fixed policy is the system message. The task, the output schema and the untrusted source content are in the
-  user message. The body carries the model id, a JSON-only response format and the output token bound, and never a
-  credential.
+  user message. The body carries the model id, a JSON-only response format, the output token bound and the
+  [price limit](#price-limit), and never a credential.
 - A success gives the content bytes, which are still untrusted, the input and output tokens and the provider
   request identity.
 - Contract tests check the mapping with recorded fixtures and make no live request.
@@ -74,6 +74,19 @@ Each classified answer keeps its HTTP status.
   queued, the next refused call raises it.
 - Embeddings calls are counted apart, against their own ceilings. The cost ceilings use the configured prices, so a call
   can be refused while tokens are left, and the other way round: with a cheap model the token ceiling comes first.
+
+### Price limit
+
+- The configured price is also the most that a provider may charge. OpenRouter serves one model through several
+  providers with different prices, so each request carries both prices as `provider.max_price` (`prompt` and
+  `completion`, in US dollars for one million tokens) and OpenRouter skips a provider that asks more.
+- The price `0` allows only free providers.
+- When no provider is within the price, OpenRouter answers 404. This is `model_unavailable`, the same as for an unknown
+  model: the work waits for the operator and the text is not at fault. The log then has the warning "the model is
+  unknown, or no provider serves the model at the configured price" with the model and the configured prices.
+- The limit covers the token prices only. The ledger does not count, and the limit does not stop, a cache write above
+  the input price, a higher price for a long prompt or for a time of day, a fee for each request, or a fee of
+  OpenRouter itself.
 
 ### Archive work
 

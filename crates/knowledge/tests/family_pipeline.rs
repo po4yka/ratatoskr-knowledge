@@ -639,6 +639,10 @@ async fn a_provider_response_above_the_response_cap_is_cut_before_it_is_stored()
         model: "openai/gpt-oss-20b".to_owned(),
         credential: ProviderSecret::new("sk-or-v1-LEAKME".to_owned()),
         max_output_tokens: 2_048,
+        prices: ratatoskr_knowledge::TokenPrices {
+            input_micro_usd_per_mtoken: 0,
+            output_micro_usd_per_mtoken: 0,
+        },
         response_byte_cap: 4_096,
         call_deadline: Duration::from_secs(2),
         connect_timeout: Duration::from_secs(2),

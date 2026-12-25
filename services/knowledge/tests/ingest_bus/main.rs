@@ -17,6 +17,7 @@ mod fixtures;
 mod harness;
 mod large_conversation;
 mod lifecycle;
+mod price_limit;
 mod recap_source;
 mod redelivery;
 mod repository;

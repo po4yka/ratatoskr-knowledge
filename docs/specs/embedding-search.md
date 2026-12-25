@@ -46,6 +46,10 @@ ranking for a tenant. [Search documents](search-documents.md) describes the text
   not spend each other's budget when one provider serves both. A refusal during indexing raises a `budget_reached`
   notification ([Spend](real-model-providers.md#spend)); a refused search query raises none.
 - An API key needs the input price of the model, as for [inference](real-model-providers.md#configuration).
+- With `openrouter` that price is also the most that a provider may charge: each request carries it as
+  `provider.max_price.prompt`. When no provider is that cheap, the answer 404 is `model_unavailable`. It ends the
+  indexing pass and spends no attempt of the source, a search query gets the text ranking, and the log has the warning
+  of the [price limit](real-model-providers.md#price-limit). `openai` and `gemini` have one price and get no limit.
 - An answer without token usage is charged by the estimate that admitted the request: one token for four
   characters.
 - An answer with another number, order or dimension of vectors than the request is `request_invalid`.

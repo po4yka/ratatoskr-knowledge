@@ -13,6 +13,7 @@ use serde_json::{Value, json};
 
 use crate::embeddings::projected_input_tokens;
 use crate::http_client::{read_capped, send_failure};
+use crate::openrouter::{dollars_per_mtoken, warn_when_price_can_be_the_reason};
 use crate::{
     EmbeddingIdentity, EmbeddingProvider, EmbeddingResponse, ProviderError, ProviderFailure,
     ProviderFailureClass, ProviderSecret, RetryPolicy, classify_error,
@@ -82,13 +83,28 @@ impl EmbeddingsBackend {
         Some((name, value))
     }
 
-    fn request_body(self, model: &str, dimensions: u16, inputs: &[String]) -> Value {
+    fn request_body(
+        self,
+        model: &str,
+        input_micro_usd_per_mtoken: u64,
+        dimensions: u16,
+        inputs: &[String],
+    ) -> Value {
         match self {
-            Self::OpenAi | Self::OpenRouter => json!({
+            Self::OpenAi => json!({
                 "model": model,
                 "input": inputs,
                 "dimensions": dimensions,
                 "encoding_format": "float",
+            }),
+            Self::OpenRouter => json!({
+                "model": model,
+                "input": inputs,
+                "dimensions": dimensions,
+                "encoding_format": "float",
+                "provider": {
+                    "max_price": {"prompt": dollars_per_mtoken(input_micro_usd_per_mtoken)},
+                },
             }),
             Self::Gemini => json!({
                 "content": {
@@ -129,6 +145,9 @@ pub struct EmbeddingsSettings {
     pub model: String,
     /// Credential that redacts itself everywhere but the header.
     pub credential: ProviderSecret,
+    /// The configured input price in micro-US dollars per million tokens. `OpenRouter` gets it as the
+    /// most that a provider may charge; the other backends have one price.
+    pub input_micro_usd_per_mtoken: u64,
     /// Vector dimensionality requested from the provider and enforced on every response.
     pub dimensions: u16,
     /// Reviewed prompt-version label recorded with every produced vector.
@@ -151,6 +170,7 @@ pub struct HttpEmbeddings {
     backend: EmbeddingsBackend,
     endpoint: String,
     model: String,
+    input_micro_usd_per_mtoken: u64,
     dimensions: u16,
     prompt_version: String,
     max_input_characters: usize,
@@ -193,6 +213,7 @@ impl HttpEmbeddings {
                 .endpoint(&settings.base_url, &settings.model),
             backend: settings.backend,
             model: settings.model,
+            input_micro_usd_per_mtoken: settings.input_micro_usd_per_mtoken,
             dimensions: settings.dimensions,
             prompt_version: settings.prompt_version,
             max_input_characters: settings.max_input_characters,
@@ -222,7 +243,12 @@ impl HttpEmbeddings {
         };
         let status = response.status();
         if !status.is_success() {
-            return Err(classify_error(status.as_u16()));
+            let failure = classify_error(status.as_u16());
+            if self.backend == EmbeddingsBackend::OpenRouter {
+                let price = self.input_micro_usd_per_mtoken;
+                warn_when_price_can_be_the_reason(&failure, &self.model, price, None);
+            }
+            return Err(failure);
         }
         let bytes = read_capped(response, self.response_byte_cap).await?;
         self.parse(&bytes, inputs).map_err(|_| ProviderFailure {
@@ -352,9 +378,12 @@ impl EmbeddingProvider for HttpEmbeddings {
         if oversized_input || inputs.len() > self.inputs_per_request() {
             return Err(invalid_request());
         }
-        let body = self
-            .backend
-            .request_body(&self.model, self.dimensions, &inputs);
+        let body = self.backend.request_body(
+            &self.model,
+            self.input_micro_usd_per_mtoken,
+            self.dimensions,
+            &inputs,
+        );
         let mut try_index = 0_u32;
         loop {
             match self.try_once(&body, &inputs).await {
