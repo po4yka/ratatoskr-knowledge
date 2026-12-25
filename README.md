@@ -352,9 +352,9 @@ The provider failure classes recorded on an attempt, and what the ingest worker 
 | 402 | `payment_required` | operator action | yes, without spending a call |
 | 404 | `model_unavailable` | operator action | yes, without spending a call |
 | spend ceiling | `budget_exhausted` | budget exhausted | yes, without spending a call |
+| one call larger than a whole spend ceiling | `budget_exhausted` | above ceiling | yes, without spending a call; a restart with a higher ceiling lets it through |
 | other 4xx, malformed envelope | `request_invalid` | permanent | no, rejected at the first delivery |
 | response above `RATATOSKR__LIMITS__RAW_RESPONSE_BYTES` | `size_limit` | permanent | no, rejected at the first delivery |
-| one call larger than a whole spend ceiling | `size_limit` | permanent | no, rejected at the first delivery |
 
 `knowledge.analysis.completed.v1`, `knowledge.ai_archive_analysis.completed.v1`, the two
 repository facts, the two channel recap facts and the deletion acknowledgement are rows of

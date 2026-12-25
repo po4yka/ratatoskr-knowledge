@@ -31,6 +31,7 @@ fn only_a_transient_budget_or_operator_provider_failure_is_worth_another_deliver
     for recovers in [
         ProviderError::Transient,
         ProviderError::BudgetExhausted,
+        ProviderError::AboveCeiling,
         ProviderError::OperatorAction,
     ] {
         assert!(!recovers.is_permanent(), "{recovers:?}");
