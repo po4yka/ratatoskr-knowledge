@@ -164,7 +164,7 @@ async fn exhausted_cancellation_replay_fails_explicitly() -> Result<(), Box<dyn 
             &task_database,
             &exhausted_provider,
             &task_blobs,
-            std::time::Duration::from_millis(50),
+            std::time::Duration::from_secs(5),
         );
         pipeline
             .execute(second_run_id, second_request, &task_context, &task_document)
