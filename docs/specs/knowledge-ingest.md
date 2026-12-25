@@ -139,6 +139,7 @@ Tests: `crates/knowledge/tests/social_removal.rs`, `services/knowledge/tests/ing
   row of a delivery that waits for a budget or an operator stays until the delivery ends.
 - The receipt of an archive tombstone stays, because the producer repeats the tombstone until it sees the
   acknowledgement. A later tombstone of the same subject or archive keeps it too.
+- The same pass deletes the [labels that wait](ai-archive-analysis.md#deletion) for a source that no repair brought back.
 - The receipt of a channel recap command stays with its run. Both hold no content, and they stop a second recap.
 
 Test: `crates/knowledge/tests/inbox_retention.rs`.

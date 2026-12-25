@@ -74,11 +74,21 @@ waits for a higher limit.
     erased before the new analysis. Until that analysis is accepted, the conversation has no search entry.
   - An earlier analysis stays when its messages have the digest of the repair and its title is the same. It answers
     again without a second model call.
-  - The tags, the favorite and the collection places move to an analysis that stays. When none stays they go with the
-    analyses that held them, as with every deletion, and do not wait for the new one. The highlights, the read state and
-    the feedback of a removed analysis go with it.
+  - The tags, the favorite and the collection places move to an analysis that stays. When none stays they wait for the
+    next analysis. The highlights, the read state and the feedback of a removed analysis go with it.
   - A redelivery of the repair removes nothing more. It finishes the erasure and the analysis. A repair that a later
     import overtook removes the same and leaves the later head.
+- What the user keeps also waits when the tombstone of an archive removes the analysis that holds it, because the repair
+  comes after the tombstone, and Knowledge does not know which conversations it will bring back:
+  - Only ids wait: the owner, the conversation or project, the tag, the collection with the position, and the favorite.
+    No title and no text stays with them.
+  - They move to the next analysis of the same source in the transaction in which search starts to show it. A tombstone
+    that arrives after its repair gives them at once to the analysis that search shows.
+  - A failed analysis changes nothing. They go on waiting for the next one as long as the source has a current fact.
+  - A source without a current fact is gone. Its labels are deleted by the hourly pass 8 days after the last archive
+    tombstone that removed its analysis or its current fact. The streams keep a message for 7 days, so no repair is later.
+  - The tombstone of the conversation or project itself and the deletion of the tenant delete them at once.
+  - [User content](user-content.md#labels-that-wait-for-an-analysis) says what the lists show meanwhile.
 - Any other fact that becomes the head after such a tombstone, for example of a later import, leaves the previous head
   with its search entry, its analysis and what the user keeps, until the new analysis is accepted. The archive service
   guarantees that the last fact after a deletion holds nothing that was deleted. The revisions before the previous
@@ -93,4 +103,5 @@ waits for a higher limit.
   project and an Artifact a new id when they import it again after a deletion.
 - An object that is missing from a later export is not deleted. Only an explicit tombstone removes data.
 
-Tests: `crates/knowledge/tests/archive_repair.rs`, `services/knowledge/tests/ingest_bus/tombstone.rs`.
+Tests: `crates/knowledge/tests/archive_repair.rs`, `crates/knowledge/tests/waiting_labels.rs`,
+`services/knowledge/tests/ingest_bus/tombstone.rs`.

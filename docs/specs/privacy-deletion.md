@@ -22,6 +22,10 @@ How Knowledge erases everything that it derived for a tenant, a source or an arc
   the new head, its delivery and an analysis of the same text and title. The first other new revision after the
   deletion runs one that also keeps the previous head. Each has its own audit row
   ([AI archive analysis](ai-archive-analysis.md#deletion)).
+- The tags, the favorite and the collection places of a source whose analyses an archive deletion removed wait without
+  any text for its next analysis, for 8 days when the source has no current fact
+  ([AI archive analysis](ai-archive-analysis.md#deletion)). A source or tenant deletion removes them, and the audit row
+  counts these sources. The audit row of the archive does not count what waits.
 - Known gap: a conversation or project that gets no new revision after the deletion keeps its superseded revisions,
   which search does not show and which can hold deleted text. A revision with the messages of a kept previous head
   and another title stays too.

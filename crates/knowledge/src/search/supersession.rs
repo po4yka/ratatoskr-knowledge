@@ -25,13 +25,8 @@ pub(crate) async fn show_output(
     projection: &SearchDocumentProjection,
 ) -> Result<(), sqlx::Error> {
     // Two revisions of one source that finish together must see each other.
-    sqlx::query("select pg_advisory_xact_lock(hashtextextended($1, 0))")
-        .bind(format!(
-            "source:{}:{}",
-            projection.tenant_ref, projection.document_id
-        ))
-        .execute(&mut **transaction)
-        .await?;
+    let source_id = projection.document_id.to_string();
+    lock_source(transaction, &projection.tenant_ref, &source_id).await?;
     record_search_projection_input(&mut **transaction, projection).await?;
     record_search_document(&mut **transaction, projection).await?;
     let current = current_revision(transaction, projection.source_ref_id).await?;
@@ -67,6 +62,24 @@ pub(crate) async fn show_output(
         Current::Revision(current) => current,
     };
     follow_source(transaction, current, superseded).await
+}
+
+/// Waits for the other transactions that change what search shows for a source, or what waits for
+/// its next analysis, and keeps them out until this one ends.
+///
+/// # Errors
+///
+/// Returns the underlying [`sqlx::Error`] when the database cannot be reached.
+pub(crate) async fn lock_source(
+    transaction: &mut Transaction<'_, Postgres>,
+    tenant_ref: &str,
+    source_id: &str,
+) -> Result<(), sqlx::Error> {
+    sqlx::query("select pg_advisory_xact_lock(hashtextextended($1, 0))")
+        .bind(format!("source:{tenant_ref}:{source_id}"))
+        .execute(&mut **transaction)
+        .await?;
+    Ok(())
 }
 
 /// Which revision of a source search may show.

@@ -169,6 +169,7 @@ create table if not exists knowledge.deletion_records (
     capture_operations_deleted integer not null default 0,
     budget_notices_deleted integer not null default 0,
     deferred_deliveries_deleted integer not null default 0,
+    waiting_sources_deleted integer not null default 0,
     blob_digests_removed integer not null,
     completed_at timestamptz not null default now(),
     constraint deletion_records_scope_check check (scope in ('tenant', 'source', 'archive'))
@@ -572,6 +573,30 @@ create table if not exists knowledge.analysis_taggings (
     primary key (tag_id, output_id)
 );
 
+-- What the user keeps on a source whose analysis a deletion removed, until search shows the next one.
+-- Only ids, never a text. It holds nothing for a source that has an analysis which search shows.
+create table if not exists knowledge.waiting_sources (
+    tenant_ref text not null,
+    source_id text not null,
+    favorite boolean not null,
+    waiting_since timestamptz not null default now(),
+    primary key (tenant_ref, source_id)
+);
+
+create table if not exists knowledge.waiting_taggings (
+    tag_id uuid not null references knowledge.tags(tag_id) on delete cascade,
+    tenant_ref text not null,
+    source_id text not null,
+    created_at timestamptz not null,
+    primary key (tag_id, source_id),
+    foreign key (tenant_ref, source_id) references knowledge.waiting_sources on delete cascade
+);
+
+do $$ begin if to_regclass('knowledge.waiting_taggings_source_idx') is null then
+    create index waiting_taggings_source_idx
+        on knowledge.waiting_taggings (tenant_ref, source_id);
+end if; end $$;
+
 do $$ begin if to_regclass('knowledge.analysis_taggings_tenant_output_idx') is null then
     create index analysis_taggings_tenant_output_idx
         on knowledge.analysis_taggings (tenant_ref, output_id);
@@ -601,16 +626,27 @@ create table if not exists knowledge.collection_items (
     tenant_ref text not null,
     output_id uuid references knowledge.analysis_outputs(output_id) on delete cascade,
     source_ref_id uuid references knowledge.source_refs(source_ref_id) on delete cascade,
+    -- The place of a source that waits for its next analysis. No list or count shows it.
+    waiting_source_id text,
     created_at timestamptz not null default now(),
+    foreign key (tenant_ref, waiting_source_id)
+        references knowledge.waiting_sources on delete cascade,
     constraint collection_items_collection_position_key unique (collection_id, position)
         deferrable initially immediate,
     constraint collection_items_position_check check (position >= 0),
     constraint collection_items_exactly_one_target_check check (
-        (output_id is not null)::integer + (source_ref_id is not null)::integer = 1
+        num_nonnulls(output_id, source_ref_id, waiting_source_id) = 1
     ),
     constraint collection_items_unique_output unique (collection_id, output_id),
-    constraint collection_items_unique_source unique (collection_id, source_ref_id)
+    constraint collection_items_unique_source unique (collection_id, source_ref_id),
+    constraint collection_items_unique_waiting unique (collection_id, waiting_source_id)
 );
+
+do $$ begin if to_regclass('knowledge.collection_items_waiting_idx') is null then
+    create index collection_items_waiting_idx
+        on knowledge.collection_items (tenant_ref, waiting_source_id)
+        where waiting_source_id is not null;
+end if; end $$;
 
 create table if not exists knowledge.analysis_user_states (
     tenant_ref text not null,

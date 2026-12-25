@@ -121,6 +121,8 @@ pub struct DeletionCounts {
     /// Deleted `knowledge.deferred_deliveries` rows, the deliveries that waited for a budget or an
     /// operator.
     pub deferred_deliveries: u64,
+    /// Deleted `knowledge.waiting_sources` rows, the sources whose labels waited for an analysis.
+    pub waiting_sources: u64,
     /// Deleted rows of the six `knowledge.channel_recap_*` tables.
     pub channel_recap_rows: u64,
     /// Deleted `knowledge.outbox` rows.
@@ -449,6 +451,7 @@ async fn run_child_first_deletion(
         capture_operations: inbox_state.capture_operations,
         budget_notices: inbox_state.budget_notices,
         deferred_deliveries: inbox_state.deferred_deliveries,
+        waiting_sources: inbox_state.waiting_sources,
         outbox: inbox_state.outbox,
         channel_recap_rows,
     };

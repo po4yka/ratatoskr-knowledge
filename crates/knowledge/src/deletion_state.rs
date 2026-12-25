@@ -26,6 +26,7 @@ pub(crate) struct InboxStateCounts {
     pub(crate) capture_operations: u64,
     pub(crate) budget_notices: u64,
     pub(crate) deferred_deliveries: u64,
+    pub(crate) waiting_sources: u64,
 }
 
 async fn delete_one(
@@ -144,6 +145,7 @@ async fn delete_tenant_state(
     let budget_notices = delete_tenant_rows(transaction, "budget_notices", tenant_ref).await?;
     let deferred_deliveries =
         delete_tenant_rows(transaction, "deferred_deliveries", tenant_ref).await?;
+    let waiting_sources = delete_tenant_rows(transaction, "waiting_sources", tenant_ref).await?;
     Ok(InboxStateCounts {
         source_analysis_inbox,
         source_analysis_heads,
@@ -157,6 +159,7 @@ async fn delete_tenant_state(
         capture_operations,
         budget_notices,
         deferred_deliveries,
+        waiting_sources,
     })
 }
 
@@ -214,7 +217,20 @@ async fn delete_source_state(
         spared,
     )
     .await?;
+    // A delivery that stays brings the next analysis, and the labels wait for it.
+    let waiting_sources = if spared.is_empty() {
+        delete_two(
+            transaction,
+            "delete from knowledge.waiting_sources where tenant_ref = $1 and source_id = $2",
+            tenant_ref,
+            source_document_id,
+        )
+        .await?
+    } else {
+        0
+    };
     Ok(InboxStateCounts {
+        waiting_sources,
         source_analysis_inbox,
         source_analysis_heads,
         ai_archive_object_inbox,
@@ -318,7 +334,8 @@ pub(crate) async fn inbox_state_survivors(
                  + (select count(*) from knowledge.notes_disconnections where tenant_ref = $1)
                  + (select count(*) from knowledge.capture_operations where tenant_ref = $1)
                  + (select count(*) from knowledge.budget_notices where tenant_ref = $1)
-                 + (select count(*) from knowledge.deferred_deliveries where tenant_ref = $1)",
+                 + (select count(*) from knowledge.deferred_deliveries where tenant_ref = $1)
+                 + (select count(*) from knowledge.waiting_sources where tenant_ref = $1)",
             )
             .bind(tenant_ref)
             .fetch_one(pool)
@@ -342,6 +359,8 @@ pub(crate) async fn inbox_state_survivors(
                  + (select count(*) from knowledge.repository_analysis_requests
                     where tenant_ref = $1 and repository_id::text = $2)
                  + (select count(*) from knowledge.deferred_deliveries
+                    where tenant_ref = $1 and source_id = $2)
+                 + (select count(*) from knowledge.waiting_sources
                     where tenant_ref = $1 and source_id = $2)"
             )))
             .bind(tenant_ref)
