@@ -167,7 +167,7 @@ async fn restore_head(
          select family, tenant_ref, source_id, content_digest_hex, observed_at, event_id
          from knowledge.source_analysis_inbox
          where tenant_ref = $1 and event_id = any($2)
-         order by coalesce(snapshot ->> 'text', '') ~ '\\S' desc, observed_at desc, event_id desc
+         order by coalesce(snapshot ->> 'text', '') ~ '\\S' desc, event_id desc
          limit 1
          on conflict (family, tenant_ref, source_id) do nothing",
     )

@@ -90,14 +90,15 @@ Tests: `services/knowledge/tests/ingest_bus/capture_operation.rs`,
 
 ## Order of revisions
 
-- For one social or archive source, a delivery becomes the head when its `observed_at` is later, or equal with
-  a greater event id. It is then `AcceptedCurrent` and is analysed. An equal digest moves the head too, but it
+- For one post, the delivery with the greatest event id is the head. The id is a UUIDv7 that the producer mints when it
+  writes the fact. `captured_at` does not decide, because it can come from the clock of a browser. For one archived
+  conversation, the later `imported_at` decides, and the greater event id when both are equal.
+- A delivery that becomes the head is `AcceptedCurrent` and is analysed. An equal digest moves the head too, but it
   is the same revision and is not analysed again.
 - A post without a text never replaces a head with one, and a post with a text always replaces a head without one,
-  whatever the times say. The time decides between two posts of the same kind.
-- A strictly older delivery, or an equal one with a smaller event id, is `AcceptedHistorical` and leaves the
-  head unchanged. A repeated event is a duplicate. An older social delivery is not analysed. When it has an operation,
-  or when it is a repeat, for example one that waited in the database, it sees to the analysis of the head instead.
+  whatever the event ids say. The event id decides between two posts of the same kind.
+- An older delivery is `AcceptedHistorical` and leaves the head unchanged. A repeated event is a duplicate. An older
+  social delivery is not analysed. When it has an operation, or when it is a repeat, for example one that waited in the database, it sees to the analysis of the head instead.
 - A source is searchable as its head only: the content digest and the archive of the head delivery. The analysis of the
   head removes the search entries and projection inputs of the other revisions in the same transaction. A revision that is stored after the head moved does not
   become searchable. The analyses of older revisions stay.

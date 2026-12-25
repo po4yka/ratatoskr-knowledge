@@ -224,19 +224,24 @@ async fn a_capture_after_an_applied_removal_is_analysed_like_a_new_one() -> Test
     Ok(())
 }
 
-/// A slow browser clock can leave the older capture as the current one. When the removal takes it,
-/// the capture that came after the removal takes its place.
+/// A capture without a text does not replace one with a text, so the removal can take the current
+/// one. The latest capture that stays takes its place, whatever the browser clocks said.
 #[tokio::test]
-async fn the_newer_capture_becomes_current_when_the_removal_takes_the_current_one() -> TestResult {
+async fn the_latest_capture_becomes_current_when_the_removal_takes_the_current_one() -> TestResult {
     let fixture = Fixture::create().await?;
     let old = post(BEFORE, 'a', "A useful post about zanzibar.")?;
     fixture.capture(BEFORE, &old).await?;
-    let slow = post("2026-08-16T10:00:00Z", 'b', "A useful post about quokkas.")?;
-    let (event, admission) = fixture.capture(AFTER, &slow).await?;
-    assert_eq!(admission, SourceInboxAdmission::AcceptedHistorical);
+    let mut latest = None;
+    for (minted_at, captured_at, digest) in [(AFTER, LATER, 'b'), (LATER, BEFORE, 'c')] {
+        let mut linked = post(captured_at, digest, "A link.")?;
+        linked.text = None;
+        let (event, admission) = fixture.capture(minted_at, &linked).await?;
+        assert_eq!(admission, SourceInboxAdmission::AcceptedHistorical);
+        latest = Some(event);
+    }
 
     fixture.remove().await?;
-    assert_eq!(fixture.head().await?, Some(event));
+    assert_eq!(fixture.head().await?, latest);
     assert_eq!(fixture.found("zanzibar").await?, 0);
     assert_eq!(fixture.count("source_refs").await?, 0);
     fixture.database.cleanup().await?;
