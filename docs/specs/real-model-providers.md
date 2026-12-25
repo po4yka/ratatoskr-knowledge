@@ -89,9 +89,11 @@ The fact alone decides, in one place (`AnalysisWork::of`). The length of the que
 - An operation says that a user waits, so it makes every post new work, also one that an import brought before. The
   waiting archive delivery of that post finds the finished analysis later and pays nothing.
 - `official_api` is the synchronization of X bookmarks and of the own posts of Instagram and Threads. The fact does not
-  tell a bookmark of today from an old one, so both are archive work.
+  tell a bookmark of today from an old one, so both are archive work. A new bookmark that waits while the archive limit
+  is used is therefore not a fault.
 - A repository request does not say where it comes from. The Catalog makes one for a repository that a user tracks and
-  for its later changes, so every request is new work.
+  for its later changes, so every request is new work. A request without a user's `track` would need an origin in the
+  fact before it could be archive work.
 - A note does not say whether the first synchronization of a vault brought it, so a large vault uses the limit of new
   work.
 - An analysis that a user asks for by hand is new work, also of an archive item. No route starts one today.
