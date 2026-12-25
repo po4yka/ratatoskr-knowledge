@@ -37,6 +37,9 @@ pub enum ProviderError {
     /// The configured spend budget refuses further provider calls.
     #[error("the provider spend budget is exhausted")]
     BudgetExhausted,
+    /// The call is larger than a whole configured ceiling, so only a higher ceiling admits it.
+    #[error("the call is larger than a whole spend ceiling")]
+    AboveCeiling,
     /// The provider refused the call for a reason only an operator can fix: a rejected
     /// credential, an exhausted balance or a withdrawn model.
     #[error("the provider needs an operator action")]
@@ -63,7 +66,7 @@ impl ProviderError {
     pub const fn is_permanent(&self) -> bool {
         !matches!(
             self,
-            Self::Transient | Self::BudgetExhausted | Self::OperatorAction
+            Self::Transient | Self::BudgetExhausted | Self::AboveCeiling | Self::OperatorAction
         )
     }
 
@@ -73,6 +76,7 @@ impl ProviderError {
     pub const fn defer_reason(&self) -> Option<DeferReason> {
         match self {
             Self::BudgetExhausted => Some(DeferReason::Budget),
+            Self::AboveCeiling => Some(DeferReason::Ceiling),
             Self::OperatorAction => Some(DeferReason::Operator),
             _ => None,
         }
@@ -99,8 +103,7 @@ pub enum ProviderFailureClass {
     ModelUnavailable,
     /// Knowledge sent something the provider rejects permanently.
     RequestInvalid,
-    /// The response exceeded the configured byte cap, or one call is larger than a whole spend
-    /// ceiling and was not made.
+    /// The response exceeded the configured byte cap.
     SizeLimit,
     /// The durable spend ledger refused or ended this call.
     BudgetExhausted,
@@ -209,7 +212,10 @@ impl ProviderFailure {
 
 impl From<ProviderError> for ProviderFailure {
     fn from(error: ProviderError) -> Self {
-        if error == ProviderError::BudgetExhausted {
+        if matches!(
+            error,
+            ProviderError::BudgetExhausted | ProviderError::AboveCeiling
+        ) {
             Self {
                 error,
                 class: ProviderFailureClass::BudgetExhausted,

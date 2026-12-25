@@ -7,8 +7,7 @@ to fix. [Knowledge ingest](knowledge-ingest.md) describes every other delivery.
 
 - The stream drops a message after 7 days, and a message that waits holds up its durable. So the delivery waits in
   `knowledge.deferred_deliveries`: the envelope is stored, and the message is acknowledged after that commit.
-- The wait for a budget or an operator has no limit in time. Work whose one call is
-  [larger than a whole ceiling](real-model-providers.md#spend) does not wait: it ends at once.
+- The wait for a budget or an operator has no limit in time.
 - A crash between the commit and the acknowledgement brings the message back. There is still one row, and the time
   since which it waits stays.
 - One worker gives the stored envelope to the handler of its family, so the facts, the reports, the notifications and
@@ -25,6 +24,7 @@ to fix. [Knowledge ingest](knowledge-ingest.md) describes every other delivery.
 | Refused by | Next attempt |
 |---|---|
 | a spend budget | the start of the next UTC day, also when the monthly ceiling refused |
+| a whole ceiling that is smaller than the one call | the start of the next UTC day, or of the process |
 | the provider, for an operator | after 5 minutes, doubling up to 1 hour |
 
 - The refusal of one delivery moves all that wait for the same reason, because they share the provider and its
@@ -32,6 +32,9 @@ to fix. [Knowledge ingest](knowledge-ingest.md) describes every other delivery.
   separate limits, so a budget refusal moves only the deliveries of the same work: neither waits for the limit of the
   other. An operator refusal moves both. A day on which the monthly ceiling still refuses costs one query and no
   provider call.
+- A delivery whose one call is [larger than a whole ceiling](real-model-providers.md#spend) moves only itself, because
+  a smaller one can still fit. Its reason in the table is `budget`. It ends its wait when the process starts with a
+  higher ceiling.
 - When a delivery that waited for the operator ends, the others that wait for the operator are due at once.
 - At the start of the process all of them are due, because the operator can have raised a ceiling or changed a
   credential. The first refusal moves them away again.

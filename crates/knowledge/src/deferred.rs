@@ -24,6 +24,9 @@ const TURNS_BEFORE_LAST: i32 = 3;
 pub enum DeferReason {
     /// A spend ceiling refused the call. The next window lifts it.
     Budget,
+    /// The call is larger than a whole spend ceiling. It waits like a budget refusal, for an operator
+    /// who raises the ceiling and starts the process again, but a smaller call can still fit.
+    Ceiling,
     /// The provider refused the call for a reason that only an operator can fix.
     Operator,
 }
@@ -33,7 +36,7 @@ impl DeferReason {
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
-            Self::Budget => "budget",
+            Self::Budget | Self::Ceiling => "budget",
             Self::Operator => "operator",
         }
     }
@@ -236,7 +239,8 @@ impl<'a> DeferredDeliveries<'a> {
 
     /// Records that `event_id` was refused again, and moves every delivery that waits for the same
     /// `reason` with it: the refusal is one of the provider, so the others would get it too. A budget
-    /// refusal moves only the same kind of work, because each kind has its own limit.
+    /// refusal moves only the same kind of work, because each kind has its own limit. A call above a
+    /// whole ceiling moves nothing else, because a smaller one can fit.
     ///
     /// # Errors
     ///
@@ -268,7 +272,8 @@ impl<'a> DeferredDeliveries<'a> {
              set next_attempt_at =
                  case reason when 'budget' then date_trunc('day', now()) + interval '1 day'
                  else now() + make_interval(secs => $2::double precision) end
-             where reason = $1
+             where (event_id = $3 or not $4)
+               and reason = $1
                and (reason <> 'budget'
                     or work = (select work from knowledge.deferred_deliveries
                                where event_id = $3))",
@@ -276,6 +281,7 @@ impl<'a> DeferredDeliveries<'a> {
         .bind(reason.as_str())
         .bind(retry.as_secs_f64())
         .bind(event_id)
+        .bind(reason == DeferReason::Ceiling)
         .execute(&mut *transaction)
         .await
         .map_err(PersistenceError::Query)?;

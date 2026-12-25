@@ -329,9 +329,9 @@ async fn archive_work_and_new_work_never_use_the_limit_of_the_other()
     Ok(())
 }
 
-/// Such a call would wait for a next window that can never admit it.
+/// The next window does not admit it either, so it is not the same as a used limit.
 #[tokio::test]
-async fn a_call_above_a_whole_limit_is_ended() -> Result<(), Box<dyn std::error::Error>> {
+async fn a_call_above_a_whole_limit_is_told_apart() -> Result<(), Box<dyn std::error::Error>> {
     let database = ratatoskr_knowledge::test_support::TestDatabase::create().await?;
     let provider = two_limits(
         &database,
@@ -342,11 +342,11 @@ async fn a_call_above_a_whole_limit_is_ended() -> Result<(), Box<dyn std::error:
     for request in [archive_request(), sample_request()] {
         let refused = provider.generate_json(request).await;
         let refused = refused.err().ok_or("29 tokens are above the limit of 28")?;
-        assert_eq!(refused.error, ProviderError::Permanent);
-        assert_eq!(refused.class, ProviderFailureClass::SizeLimit);
+        assert_eq!(refused.error, ProviderError::AboveCeiling);
+        assert_eq!(refused.class, ProviderFailureClass::BudgetExhausted);
         assert_eq!(
             refused.ceiling, None,
-            "nothing waits, so no owner is told that it does"
+            "the limit is not reached, so no owner is told that it is"
         );
     }
 
