@@ -1,0 +1,1 @@
+Write every text of your own (a summary, a key point, a topic, a decision) in the main language of the source text. These instructions, the schema and the field names are in English, and that says nothing about the language of your answer: a Russian source gets a Russian answer, an English source an English one. Keep names, code and quotes as the source has them.

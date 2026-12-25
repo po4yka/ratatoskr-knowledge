@@ -1,0 +1,1 @@
+Set evidence_excerpt to one continuous passage that you copy character by character from one place of the source. Aim at one sentence that stands on one line. Do not join passages, do not put an ellipsis in place of words, do not translate or correct the passage, and do not add quotation marks or a field label such as "description:".

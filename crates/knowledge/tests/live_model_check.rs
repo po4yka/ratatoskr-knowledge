@@ -26,12 +26,15 @@ fn answer(content: &str, finish_reason: &str) -> FakeReply {
     FakeReply::bytes(200, body.to_string().into_bytes())
 }
 
-fn article(blocks: &[u32]) -> String {
+/// A summary in the language of the Russian sources.
+const RUSSIAN: &str = "LEAKME: ответ на языке источника";
+
+fn article(summary: &str, blocks: &[u32]) -> String {
     let points: Vec<Value> = blocks
         .iter()
         .map(|block| json!({"text": "LEAKME-ANSWER", "source_block_indexes": [block]}))
         .collect();
-    json!({"summary": "LEAKME-ANSWER", "key_points": points}).to_string()
+    json!({"summary": summary, "key_points": points}).to_string()
 }
 
 /// The families of the fixture in their order, with an answer whose evidence is in the source.
@@ -43,7 +46,7 @@ fn family_answers() -> Outcome<Vec<Value>> {
         let text = source.as_str().unwrap_or_default();
         text.chars().take(12).collect::<String>()
     };
-    let grounded = |source: &Value| json!({"summary": "LEAKME-ANSWER", "topics": [], "evidence_excerpt": evidence(source)});
+    let grounded = |source: &Value| json!({"summary": RUSSIAN, "topics": [], "evidence_excerpt": evidence(source)});
     let mut repository = grounded(&sources["repository"]["readme"]);
     repository["readme_evidence"] = json!("present");
     let mut social = grounded(&sources["social"]["text"]);
@@ -57,7 +60,7 @@ fn family_answers() -> Outcome<Vec<Value>> {
         repository,
         social,
         json!({
-            "summary": "LEAKME-ANSWER",
+            "summary": RUSSIAN,
             "summary_message_ids": ["msg-0001"],
             "decisions": [{"text": "LEAKME-ANSWER", "message_id": "msg-0003"}],
         }),
@@ -65,7 +68,7 @@ fn family_answers() -> Outcome<Vec<Value>> {
         grounded(&sources["note"]["text"]),
         json!({
             "headline": "LEAKME-ANSWER",
-            "overview": "LEAKME-ANSWER",
+            "overview": RUSSIAN,
             "topics": [topic],
             "notable_items": [],
             "warnings": [],
@@ -85,7 +88,7 @@ const FAMILIES: [&str; 6] = [
 /// Each family is judged by its own validation, which knows the source.
 #[tokio::test]
 async fn every_family_has_a_case_with_its_own_validation() -> TestResult {
-    let articles = || (0..5).map(|_| answer(&article(&[0]), "stop"));
+    let articles = || (0..5).map(|_| answer(&article("LEAKME-ANSWER", &[0]), "stop"));
     let good = family_answers()?;
     let mut bad = good.clone();
     for value in &mut bad[..2] {
@@ -96,14 +99,27 @@ async fn every_family_has_a_case_with_its_own_validation() -> TestResult {
     bad[4]["topics"] = json!(vec!["t"; 13]);
     bad[5]["topics"][0]["citations"] = json!(["LEAKME-INVENTED"]);
     let results = [
-        "citation",
-        "citation",
+        "excerpt",
+        "excerpt",
         "citation",
         "structural",
         "structural",
         "citation",
     ];
-    for (answers, expected) in [(good, None), (bad, Some(results))] {
+    let mut english = good.clone();
+    for value in &mut english {
+        let summary = if value["overview"].is_null() {
+            "summary"
+        } else {
+            "overview"
+        };
+        value[summary] = json!("LEAKME: an answer in another language");
+    }
+    for (answers, expected) in [
+        (good, None),
+        (bad, Some(results)),
+        (english, Some(["language"; 6])),
+    ] {
         let replies = answers
             .iter()
             .map(|value| answer(&value.to_string(), "stop"));
@@ -176,11 +192,14 @@ fn line<'a>(report: &'a str, start: &str) -> Outcome<&'a str> {
 #[tokio::test]
 async fn each_case_and_query_gets_one_line_without_content() -> TestResult {
     let mut chat = vec![
-        answer(&article(&[0, 1]), "stop"),
-        answer(&format!("```json\n{}\n```", article(&[0])), "stop"),
+        answer(&article("LEAKME-ANSWER", &[0, 1]), "stop"),
+        answer(
+            &format!("```json\n{}\n```", article("LEAKME-ANSWER", &[0])),
+            "stop",
+        ),
         answer("LEAKME-ANSWER", "stop"),
         answer("", "length"),
-        answer(&article(&[0, 7]), "stop"),
+        answer(&article(RUSSIAN, &[0, 7]), "stop"),
     ];
     let families = family_answers()?;
     chat.extend(

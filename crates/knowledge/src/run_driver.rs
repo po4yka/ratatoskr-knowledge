@@ -744,7 +744,5 @@ impl<P: LlmProvider> RunDriver<'_, P> {
 fn push_repair(request: &mut GenerationRequest, code: &str) {
     request
         .task_instruction
-        .push_str("\nRepair validation code: ");
-    request.task_instruction.push_str(code);
-    request.task_instruction.push('.');
+        .push_str(&crate::prompt_rules::repair(code));
 }

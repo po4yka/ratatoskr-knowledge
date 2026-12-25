@@ -73,7 +73,7 @@ pub fn build_generation_request(
     Ok(GenerationRequest {
         prompt_version: PROMPT_VERSION.to_owned(),
         system_policy: SYSTEM_POLICY.to_owned(),
-        task_instruction: TASK_INSTRUCTION.to_owned(),
+        task_instruction: crate::prompt_rules::task(TASK_INSTRUCTION),
         output_schema: article_analysis_schema()?,
         source_content: context.source.clone(),
         work: crate::AnalysisWork::New,

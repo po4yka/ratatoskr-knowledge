@@ -1,6 +1,6 @@
 //! One case for each analysis family: the request of the service and the validation of the service.
 
-use ratatoskr_ai_archive_contracts::{AiConversation, AiProject};
+use ratatoskr_ai_archive_contracts::{AiContentPart, AiConversation, AiProject};
 use ratatoskr_document_contracts::{Document, DocumentAddress, DocumentBlock};
 use ratatoskr_github_contracts::RepositoryAnalysisRequested;
 use ratatoskr_identifiers::{
@@ -25,6 +25,8 @@ use super::Outcome;
 pub(crate) struct Case {
     pub(crate) id: String,
     pub(crate) request: GenerationRequest,
+    /// The text whose language the answer has to have.
+    pub(crate) source: String,
     pub(crate) judge: Box<dyn Fn(&Value) -> Judged>,
 }
 
@@ -44,6 +46,7 @@ pub(crate) fn article(case: EvalCase, context_characters: usize) -> Outcome<Case
     let context = prepare_context(&document(&case)?, context_characters)?;
     let request = build_generation_request(&context)?;
     let id = case.id.clone();
+    let source = case.source.blocks.join("\n");
     let schema = request.output_schema.clone();
     let judge = move |value: &Value| {
         let mut judged = Judged {
@@ -66,6 +69,7 @@ pub(crate) fn article(case: EvalCase, context_characters: usize) -> Outcome<Case
     Ok(Case {
         id,
         request,
+        source,
         judge: Box::new(judge),
     })
 }
@@ -115,11 +119,21 @@ pub(crate) fn others(sources: &[u8], config: &Config) -> Outcome<Vec<Case>> {
         recap,
     } = serde_json::from_slice(sources)?;
     let conversation = archive_context(&archive_conversation);
+    let said = archive_conversation
+        .messages
+        .iter()
+        .flat_map(|message| &message.parts)
+        .filter_map(|part| match part {
+            AiContentPart::Text { text } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
     let note = note_revision(note)?;
     Ok(vec![
         family(
             "repository",
             repository_generation_request(&request, Some(&readme))?,
+            readme.clone(),
             move |value| {
                 validate_repository_analysis(value, &request, Some(&readme))
                     .map(|analysis| analysis.summary)
@@ -129,6 +143,10 @@ pub(crate) fn others(sources: &[u8], config: &Config) -> Outcome<Vec<Case>> {
         family(
             "social",
             social_generation_request(&social)?,
+            social
+                .text
+                .as_ref()
+                .map_or_default(|text| text.as_str().to_owned()),
             move |value| {
                 validate_social_analysis(value, &social)
                     .map(|analysis| analysis.summary)
@@ -138,6 +156,7 @@ pub(crate) fn others(sources: &[u8], config: &Config) -> Outcome<Vec<Case>> {
         family(
             "archive-conversation",
             archive_generation_request(&conversation)?,
+            said,
             move |value| {
                 validate_archive_analysis(value, &conversation)
                     .map(|analysis| analysis.summary)
@@ -147,17 +166,23 @@ pub(crate) fn others(sources: &[u8], config: &Config) -> Outcome<Vec<Case>> {
         family(
             "archive-project",
             archive_project_generation_request(&archive_project)?,
+            archive_project.title.as_str().to_owned(),
             move |value| {
                 validate_archive_project_analysis(value, &archive_project)
                     .map(|analysis| analysis.summary)
                     .map_err(family_check)
             },
         ),
-        family("note", note_generation_request(&note)?, move |value| {
-            validate_note_analysis(value, &note.text)
-                .map(|analysis| analysis.summary)
-                .map_err(family_check)
-        }),
+        family(
+            "note",
+            note_generation_request(&note)?,
+            note.text.clone(),
+            move |value| {
+                validate_note_analysis(value, &note.text)
+                    .map(|analysis| analysis.summary)
+                    .map_err(family_check)
+            },
+        ),
         channel_recap(recap, config.limits.provider_max_output_tokens)?,
     ])
 }
@@ -165,6 +190,7 @@ pub(crate) fn others(sources: &[u8], config: &Config) -> Outcome<Vec<Case>> {
 fn family(
     id: &str,
     request: GenerationRequest,
+    source: String,
     validate: impl Fn(&Value) -> Result<String, &'static str> + 'static,
 ) -> Case {
     let schema = request.output_schema.clone();
@@ -182,6 +208,7 @@ fn family(
     Case {
         id: id.to_owned(),
         request,
+        source,
         judge: Box::new(judge),
     }
 }
@@ -191,6 +218,7 @@ const fn family_check(error: FamilyValidationError) -> &'static str {
         FamilyValidationError::Structural => "structural",
         FamilyValidationError::Decode => "decode",
         FamilyValidationError::Citation => "citation",
+        FamilyValidationError::Excerpt => "excerpt",
         FamilyValidationError::Evidence => "evidence",
         _ => "schema",
     }
@@ -229,6 +257,7 @@ fn note_revision(note: Note) -> Outcome<NoteRevision> {
 
 fn channel_recap(posts: Vec<Post>, max_output_tokens: u32) -> Outcome<Case> {
     let count = posts.len();
+    let source = posts.iter().map(|post| post.content.as_str()).collect();
     let sources: Vec<PreparedChannelRecapSource> = (0..)
         .zip(posts)
         .map(|(index, post): (u32, Post)| PreparedChannelRecapSource {
@@ -259,7 +288,7 @@ fn channel_recap(posts: Vec<Post>, max_output_tokens: u32) -> Outcome<Case> {
     let language = ChannelRecapOutputLanguage::Ru;
     let request = build_channel_recap_provider_request(&context, language, max_output_tokens)?
         .into_generation_request()?;
-    Ok(family("channel-recap", request, move |value| {
+    Ok(family("channel-recap", request, source, move |value| {
         validate_channel_recap_model_output(value, &context, &"0".repeat(64), language)
             .map(|recap| recap.overview)
             .map_err(recap_check)

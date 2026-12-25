@@ -17,8 +17,6 @@ use crate::{
     blob_registry::lock_and_verify, notification::raise_budget_reached, run_lock::RunLock,
 };
 
-const REPAIR_INSTRUCTION: &str = "\nRepair validation code: channel_recap_schema.";
-
 /// What a provider response is validated against: the prepared evidence and requested language.
 #[derive(Debug, Clone, Copy)]
 struct ValidationContext<'a> {
@@ -324,16 +322,16 @@ impl<'a, P: LlmProvider> ChannelRecapPipeline<'a, P> {
         attempt_count: i16,
         request: &mut ChannelRecapProviderRequest,
     ) -> Result<Recovery, ChannelRecapPipelineError> {
-        let newest: Option<(i16, String)> = sqlx::query_as(
-            "select ordinal, outcome from knowledge.channel_recap_attempts
+        let newest: Option<(i16, String, Option<String>)> = sqlx::query_as(
+            "select ordinal, outcome, validation_code from knowledge.channel_recap_attempts
              where recap_run_id = $1 order by ordinal desc limit 1",
         )
         .bind(recap_run_id)
         .fetch_optional(self.database.pool())
         .await
         .map_err(PersistenceError::Query)?;
-        let newest_outcome = newest.as_ref().map(|(_, outcome)| outcome.as_str());
-        if let Some((ordinal, _)) = newest
+        let newest_outcome = newest.as_ref().map(|(_, outcome, _)| outcome.as_str());
+        if let Some((ordinal, ..)) = newest
             .as_ref()
             .filter(|_| newest_outcome == Some("requested"))
         {
@@ -364,7 +362,8 @@ impl<'a, P: LlmProvider> ChannelRecapPipeline<'a, P> {
         }
         let repair = newest_outcome == Some("invalid");
         if repair {
-            request.task_instruction.push_str(REPAIR_INSTRUCTION);
+            let code = newest.as_ref().and_then(|(.., code)| code.as_deref());
+            push_repair(request, code.unwrap_or("schema"));
         }
         Ok(Recovery::Call {
             ordinal: attempt_count + 1,
@@ -621,7 +620,7 @@ impl<'a, P: LlmProvider> ChannelRecapPipeline<'a, P> {
                 .await?;
             self.transition(recap_run_id, "repaired", "model_requested")
                 .await?;
-            request.task_instruction.push_str(REPAIR_INSTRUCTION);
+            push_repair(request, validation_code);
             return Ok(true);
         }
         self.settle_failure(
@@ -816,6 +815,11 @@ impl<'a, P: LlmProvider> ChannelRecapPipeline<'a, P> {
             .map_err(PersistenceError::Query)?;
         Ok(())
     }
+}
+
+fn push_repair(request: &mut ChannelRecapProviderRequest, code: &str) {
+    let text = crate::prompt_rules::repair(code);
+    request.task_instruction.push_str(&text);
 }
 
 const fn validation_code(error: ChannelRecapResultError) -> &'static str {

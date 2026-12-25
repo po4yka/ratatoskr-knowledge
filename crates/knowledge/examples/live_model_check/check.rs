@@ -142,7 +142,7 @@ struct Verdict {
     failed: Vec<String>,
     /// `bare` JSON, anything in a code fence (`fenced`), `other` text, or `none`.
     content: &'static str,
-    /// The letters of the summary: the prompt does not name the language of the answer.
+    /// The letters of the summary: the answer has to be in the language of the source.
     script: &'static str,
     /// The numbers of the checks that failed.
     detail: String,
@@ -177,7 +177,12 @@ impl Verdict {
         let judged = (case.judge)(&value);
         verdict.failed = judged.failed;
         verdict.detail = judged.detail;
-        verdict.script = judged.summary.as_deref().map_or("none", script);
+        if let Some(summary) = &judged.summary {
+            verdict.script = script(summary);
+            if verdict.script != script(&case.source) {
+                verdict.failed.push("language".to_owned());
+            }
+        }
         verdict
     }
 }

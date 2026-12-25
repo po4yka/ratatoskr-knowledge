@@ -459,6 +459,7 @@ with the evaluation cases and one case for each family, and prints no content (`
 The committed result schema is
 [`schemas/article-analysis.v1.schema.json`](schemas/article-analysis.v1.schema.json), and prompt
 artifacts are under [`prompts/article-analysis.v1`](prompts/article-analysis.v1).
+The rules that several prompts share are under [`prompts/shared`](prompts/shared).
 The recap prompt is independently fixed under
 [`prompts/channel-digest-recap.v1`](prompts/channel-digest-recap.v1); source labels and untrusted
 complete revisions remain separate request fields, and external fetch is always disabled.

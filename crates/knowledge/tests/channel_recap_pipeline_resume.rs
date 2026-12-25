@@ -344,9 +344,14 @@ async fn resumes_from_schema_validated() -> Result<(), Box<dyn std::error::Error
 
 #[tokio::test]
 async fn resumes_from_repaired() -> Result<(), Box<dyn std::error::Error>> {
+    resume_from_repaired("schema", "no other property").await?;
+    resume_from_repaired("grounding", "revision_ref").await
+}
+
+async fn resume_from_repaired(code: &str, rule: &str) -> Result<(), Box<dyn std::error::Error>> {
     let harness = Harness::start().await?;
     harness
-        .seed_stored_response(br#"{"headline":""}"#, "repaired", "invalid", Some("schema"))
+        .seed_stored_response(br#"{"headline":""}"#, "repaired", "invalid", Some(code))
         .await?;
 
     let provider = ScriptedProvider::new([Ok(harness.valid_response("scripted-repair")?)]);
@@ -357,8 +362,10 @@ async fn resumes_from_repaired() -> Result<(), Box<dyn std::error::Error>> {
     let sent = requests.first().ok_or("the repair call was not made")?;
     assert!(
         sent.task_instruction
-            .contains("Repair validation code: channel_recap_schema"),
-        "the repair call carries the repair instruction"
+            .contains(&format!("Repair validation code: {code}."))
+            && sent.task_instruction.contains(rule),
+        "the repair call says which rule was broken: {}",
+        sent.task_instruction
     );
     assert_eq!(
         harness.attempts().await?,

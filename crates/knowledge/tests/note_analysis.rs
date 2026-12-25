@@ -175,7 +175,7 @@ fn the_validator_and_the_media_type_rule() {
     });
     assert!(matches!(
         validate_note_analysis(&absent, NOTE),
-        Err(FamilyValidationError::Citation)
+        Err(FamilyValidationError::Excerpt)
     ));
     let extra = serde_json::json!({
         "summary": "A garden plan.",

@@ -323,14 +323,14 @@ async fn one_shared_ledger_blocks_archive_after_social_usage()
     let archive = conversation_from_json(ARCHIVE)?;
     let controls = SpendControls {
         limits: BudgetLimits {
-            daily_tokens: 300,
-            monthly_tokens: 300,
+            daily_tokens: 1_000,
+            monthly_tokens: 1_000,
             daily_cost_micro_usd: 1,
             monthly_cost_micro_usd: 1,
         },
         archive_limits: BudgetLimits {
-            daily_tokens: 300,
-            monthly_tokens: 300,
+            daily_tokens: 1_000,
+            monthly_tokens: 1_000,
             daily_cost_micro_usd: 1,
             monthly_cost_micro_usd: 1,
         },
@@ -343,7 +343,7 @@ async fn one_shared_ledger_blocks_archive_after_social_usage()
     let ledger = BudgetLedger::new(database.database.pool().clone());
     let social_inner = ScriptedProvider::new([Ok(ProviderResponse {
         bytes: br#"{"summary":"Useful post.","topics":[],"evidence_excerpt":"useful post","confidence":"grounded"}"#.to_vec(),
-        request_id: Some("social-budget".to_owned()), usage: ProviderUsage { input_tokens: 250, output_tokens: 0 },
+        request_id: Some("social-budget".to_owned()), usage: ProviderUsage { input_tokens: 950, output_tokens: 0 },
     })]);
     let social_provider = ControlledProvider::new(
         social_inner,
