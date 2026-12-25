@@ -100,6 +100,68 @@ async fn owned_schema_applies_twice_without_cross_schema_objects()
     Ok(())
 }
 
+/// The operator jobs apply the schema next to the running service. The application holds its locks
+/// to its end, so a wait for a writer could be a deadlock with it.
+#[tokio::test]
+async fn a_repeated_application_waits_for_no_writer() -> Result<(), Box<dyn std::error::Error>> {
+    let database = TestDatabase::create().await?;
+    let tables: Vec<String> = sqlx::query_scalar(
+        "select format('%I.%I', schemaname, tablename) from pg_tables
+         where schemaname = 'knowledge' order by tablename",
+    )
+    .fetch_all(database.database.pool())
+    .await?;
+    assert!(tables.len() > 30, "the schema has its tables: {tables:?}");
+    let mut waited = Vec::new();
+    for table in tables {
+        let mut writer = database.database.pool().begin().await?;
+        // The name comes from the catalogue of the test database.
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "lock table {table} in row exclusive mode"
+        )))
+        .execute(&mut *writer)
+        .await?;
+        let applied = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            database.database.apply_schema(),
+        )
+        .await;
+        writer.rollback().await?;
+        match applied {
+            Ok(result) => result?,
+            Err(_) => waited.push(table),
+        }
+    }
+    assert!(waited.is_empty(), "waited for a writer of {waited:?}");
+    database.cleanup().await?;
+    Ok(())
+}
+
+/// A database of an earlier definition still gets the index that it lacks.
+#[tokio::test]
+async fn a_repeated_application_creates_a_missing_index() -> Result<(), Box<dyn std::error::Error>>
+{
+    let database = TestDatabase::create().await?;
+    let indexes = "select count(*) from pg_indexes where schemaname = 'knowledge'";
+    let before: i64 = sqlx::query_scalar(indexes)
+        .fetch_one(database.database.pool())
+        .await?;
+    sqlx::query(
+        "drop index knowledge.outbox_unpublished_idx, knowledge.one_accepted_output_per_run",
+    )
+    .execute(database.database.pool())
+    .await?;
+
+    database.database.apply_schema().await?;
+
+    let after: i64 = sqlx::query_scalar(indexes)
+        .fetch_one(database.database.pool())
+        .await?;
+    assert_eq!(after, before);
+    database.cleanup().await?;
+    Ok(())
+}
+
 #[tokio::test]
 async fn schema_creates_deletion_audit_table() -> Result<(), Box<dyn std::error::Error>> {
     let database = TestDatabase::create().await?;
