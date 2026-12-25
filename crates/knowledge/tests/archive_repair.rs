@@ -229,15 +229,20 @@ impl World {
 }
 
 /// The archive S had the deleted text, and the later archive O was announced with it because the
-/// row of the conversation held it. The tombstone names S only.
-async fn deleted_text_in_another_archive(world: &World) -> TestResult<Uuid> {
+/// row of the conversation held it.
+async fn text_in_another_archive(world: &World) -> TestResult<Uuid> {
     world.deliver(1, A, "Notes", &["Old"]).await?;
     world.analyse(1).await?;
     world.deliver(2, S, "Notes", &["Secret"]).await?;
     world.analyse(2).await?;
     world.deliver(3, O, "Notes", &["Secret", "Second"]).await?;
     world.analyse(3).await?;
-    let shown = world.found("Secret").await?.ok_or("not shown")?;
+    Ok(world.found("Secret").await?.ok_or("not shown")?)
+}
+
+/// The same after the deletion of S. The tombstone names S only.
+async fn deleted_text_in_another_archive(world: &World) -> TestResult<Uuid> {
+    let shown = text_in_another_archive(world).await?;
     world.delete_archive(4, S).await?;
     assert_eq!(
         world.found("Secret").await?,
@@ -382,6 +387,80 @@ async fn a_repair_that_a_later_import_overtook_still_removes_the_deleted_text() 
     assert!(world.inbox().is_current_head(event(6)).await?);
     assert_eq!(world.analyse(6).await?, 1);
     assert!(world.found("Later").await?.is_some());
+    world.database.cleanup().await?;
+    Ok(())
+}
+
+/// The tombstone failed at first, and its repair was handled before it.
+#[tokio::test]
+async fn a_tombstone_after_its_repair_removes_the_deleted_text() -> TestResult {
+    let world = World::create().await?;
+    let secret = text_in_another_archive(&world).await?;
+    world.deliver(5, A, "Notes", &["Old", "Second"]).await?;
+    assert_eq!(world.found("Secret").await?, Some(secret));
+
+    world.delete_archive(4, S).await?;
+
+    assert_eq!(world.found("Secret").await?, None);
+    assert!(!world.is_readable(secret).await?);
+    assert!(!world.holds("Secret").await?);
+    world.assert_only_delivery(5).await?;
+    assert_eq!(world.analyse(5).await?, 1);
+    assert!(world.found("Second").await?.is_some());
+    world.database.cleanup().await?;
+    Ok(())
+}
+
+/// The repair has its analysis when the tombstone comes. That analysis stays.
+#[tokio::test]
+async fn a_tombstone_after_an_analysed_repair_keeps_that_analysis() -> TestResult {
+    let world = World::create().await?;
+    let secret = text_in_another_archive(&world).await?;
+    world.deliver(5, A, "Notes", &["Old", "Second"]).await?;
+    world.analyse(5).await?;
+    let new = world.found("Second").await?.ok_or("not shown")?;
+
+    world.delete_archive(4, S).await?;
+
+    assert!(!world.is_readable(secret).await?);
+    assert!(!world.holds("Secret").await?);
+    assert_eq!(world.found("Second").await?, Some(new));
+    assert!(world.is_readable(new).await?);
+    world.database.cleanup().await?;
+    Ok(())
+}
+
+/// The repair and a later import were both handled before the tombstone.
+#[tokio::test]
+async fn a_late_tombstone_finds_its_repair_behind_a_later_import() -> TestResult {
+    let world = World::create().await?;
+    let secret = text_in_another_archive(&world).await?;
+    world.deliver(5, A, "Notes", &["Old"]).await?;
+    world.deliver(6, LATER, "Notes", &["Old", "Later"]).await?;
+    assert_eq!(world.found("Secret").await?, Some(secret));
+
+    world.delete_archive(4, S).await?;
+
+    assert!(!world.holds("Secret").await?);
+    assert!(world.inbox().is_current_head(event(6)).await?);
+    world.database.cleanup().await?;
+    Ok(())
+}
+
+/// No fact repairs the conversation, so the deletion did not touch it.
+#[tokio::test]
+async fn a_late_tombstone_leaves_a_later_import_and_the_analysis_before_it() -> TestResult {
+    let world = World::create().await?;
+    world.deliver(1, A, "Notes", &["Old"]).await?;
+    world.analyse(1).await?;
+    let old = world.found("Old").await?.ok_or("not shown")?;
+    world.deliver(5, LATER, "Notes", &["Old", "Later"]).await?;
+
+    world.delete_archive(4, S).await?;
+
+    assert_eq!(world.found("Old").await?, Some(old));
+    assert!(world.is_readable(old).await?);
+    assert!(world.inbox().is_current_head(event(5)).await?);
     world.database.cleanup().await?;
     Ok(())
 }

@@ -8,7 +8,9 @@ use ratatoskr_event_envelope::{EnvelopeError, EventEnvelope, EventPayload};
 use ratatoskr_identifiers::{ContentDigest, WireTimestamp};
 use ratatoskr_social_contracts::SocialSourceSnapshot;
 
-use crate::archive_repair::{ArchiveFact, PreviousHead, remove_earlier_revisions};
+use crate::archive_repair::{
+    ArchiveFact, PreviousHead, apply_delivered_repairs, remove_earlier_revisions,
+};
 use crate::social_removal::{capture_instant, removal_blocks};
 use crate::{Database, DeletionError, DeletionScope, PersistenceError, execute_deletion};
 
@@ -355,6 +357,15 @@ impl<'a> SourceInbox<'a> {
         }
         record_tombstone(&mut transaction, event_id, tombstone).await?;
         execute_deletion(&mut transaction, &deletion_scope).await?;
+        if matches!(deletion_scope, DeletionScope::Archive { .. }) {
+            apply_delivered_repairs(
+                &mut transaction,
+                event_id,
+                &delivery.tenant_ref,
+                tombstone.observed_at,
+            )
+            .await?;
+        }
         transaction
             .commit()
             .await
