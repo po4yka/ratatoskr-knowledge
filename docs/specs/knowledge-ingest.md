@@ -106,7 +106,7 @@ Tests: `services/knowledge/tests/ingest_bus/capture_operation.rs`,
   head removes the search entries and projection inputs of the other revisions in the same transaction. A revision that is stored after the head moved does not
   become searchable. The analyses of older revisions stay.
 - After the deletion of an archive, the archive service announces a conversation or a project again without the deleted
-  part. When that fact becomes the head, everything that was derived from the earlier revisions goes in the same
+  part. When Knowledge admits that fact, everything that was derived from the earlier revisions goes in the same
   transaction, before the new analysis runs. [AI archive analysis](ai-archive-analysis.md#deletion) describes it.
 
 ## Removals

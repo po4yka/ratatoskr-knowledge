@@ -8,7 +8,7 @@ use ratatoskr_event_envelope::{EnvelopeError, EventEnvelope, EventPayload};
 use ratatoskr_identifiers::{ContentDigest, WireTimestamp};
 use ratatoskr_social_contracts::SocialSourceSnapshot;
 
-use crate::archive_repair::{NewHead, remove_earlier_revisions};
+use crate::archive_repair::{ArchiveFact, PreviousHead, remove_earlier_revisions};
 use crate::social_removal::{capture_instant, removal_blocks};
 use crate::{Database, DeletionError, DeletionScope, PersistenceError, execute_deletion};
 
@@ -511,8 +511,8 @@ impl<'a> SourceInbox<'a> {
                 .map_err(PersistenceError::Query)?;
             return Ok(SourceInboxAdmission::Tombstoned);
         }
-        let previous: Option<uuid::Uuid> = sqlx::query_scalar(
-            "select inbox_event_id from knowledge.source_analysis_heads
+        let previous: Option<PreviousHead> = sqlx::query_as(
+            "select inbox_event_id, content_digest_hex from knowledge.source_analysis_heads
              where family = $1 and tenant_ref = $2 and source_id = $3 for update",
         )
         .bind(delivery.family)
@@ -546,18 +546,19 @@ impl<'a> SourceInbox<'a> {
         .bind(delivery.observed_at.to_string()).bind(delivery.event_id)
         .execute(&mut *transaction).await.map_err(PersistenceError::Query)?;
         let current = updated.rows_affected() == 1;
-        if current && delivery.family == "ai_archive" {
+        if delivery.family == "ai_archive" {
             let title = ["/conversation/title", "/project/title"]
                 .iter()
                 .find_map(|path| delivery.snapshot.pointer(path)?.as_str());
-            let head = NewHead {
+            let fact = ArchiveFact {
                 event_id: delivery.event_id,
                 tenant_ref: &delivery.tenant_ref,
                 source_id: &delivery.source_id,
                 digest_hex: &delivery.content_digest_hex,
                 title,
+                imported_at: delivery.observed_at,
             };
-            remove_earlier_revisions(&mut transaction, previous, &head).await?;
+            remove_earlier_revisions(&mut transaction, previous, &fact, current).await?;
         }
         transaction
             .commit()

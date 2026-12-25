@@ -34,6 +34,15 @@ const O: Import = Import(
     "018f0000-0000-7000-8000-0000000004a3",
     "2026-08-19T10:00:00Z",
 );
+/// Imported at the instant of the tombstones, and after them.
+const AT_DELETION: Import = Import(
+    "018f0000-0000-7000-8000-0000000004a4",
+    "2026-08-27T06:00:00Z",
+);
+const LATER: Import = Import(
+    "018f0000-0000-7000-8000-0000000004a5",
+    "2026-09-01T10:00:00Z",
+);
 const TOMBSTONE: &str =
     include_str!("fixtures/ai_archive.subject.tombstoned.v1/conversation-tombstoned.json");
 
@@ -309,6 +318,70 @@ async fn without_a_deletion_the_old_analysis_answers_until_the_new_one_is_there(
     world.analyse(2).await?;
     assert_eq!(world.found("Old").await?, None);
     assert!(world.found("New").await?.is_some());
+    world.database.cleanup().await?;
+    Ok(())
+}
+
+/// An import after the deletion is an ordinary revision: the head before it was right already.
+#[tokio::test]
+async fn a_later_import_after_a_deletion_keeps_the_analysis_until_the_new_one_is_there()
+-> TestResult {
+    let world = World::create().await?;
+    world.deliver(1, O, "Notes", &["Secret"]).await?;
+    world.analyse(1).await?;
+    let secret = world.found("Secret").await?.ok_or("not shown")?;
+    world.deliver(2, A, "Notes", &["Old"]).await?;
+    world.analyse(2).await?;
+    let old = world.found("Old").await?.ok_or("not shown")?;
+    let tag = create_tag(world.pool(), OWNER, tag_name("kept")?).await?;
+    tag_analysis(world.pool(), OWNER, tag, old).await?;
+    world.delete_archive(3, S).await?;
+
+    world.deliver(4, LATER, "Notes", &["Old", "Later"]).await?;
+
+    assert_eq!(world.found("Old").await?, Some(old));
+    let view = read_analysis(&world.database.database, OWNER, old).await?;
+    assert_eq!(view.tags.len(), 1);
+    assert!(!world.is_readable(secret).await?, "an older revision goes");
+    assert!(!world.holds("Secret").await?);
+
+    assert_eq!(world.analyse(4).await?, 1);
+    let new = world.found("Later").await?.ok_or("not shown")?;
+    let view = read_analysis(&world.database.database, OWNER, new).await?;
+    assert_eq!(view.tags.len(), 1, "the tag is on the new analysis");
+    world.database.cleanup().await?;
+    Ok(())
+}
+
+/// The repair of an archive that was never announced carries the instant of the deletion.
+#[tokio::test]
+async fn a_fact_with_the_instant_of_the_tombstone_is_a_repair() -> TestResult {
+    let world = World::create().await?;
+    deleted_text_in_another_archive(&world).await?;
+    world.deliver(5, AT_DELETION, "Notes", &["Old"]).await?;
+    assert!(!world.holds("Secret").await?);
+    world.database.cleanup().await?;
+    Ok(())
+}
+
+/// The repair failed at first, and a later import overtook it. The later import spared the head
+/// before it, because nothing said that the repair was still to come.
+#[tokio::test]
+async fn a_repair_that_a_later_import_overtook_still_removes_the_deleted_text() -> TestResult {
+    let world = World::create().await?;
+    deleted_text_in_another_archive(&world).await?;
+    world.deliver(6, LATER, "Notes", &["Old", "Later"]).await?;
+    assert!(world.holds("Secret").await?);
+
+    assert_eq!(
+        world.deliver(5, A, "Notes", &["Old"]).await?,
+        SourceInboxAdmission::AcceptedHistorical
+    );
+
+    assert!(!world.holds("Secret").await?);
+    assert!(world.inbox().is_current_head(event(6)).await?);
+    assert_eq!(world.analyse(6).await?, 1);
+    assert!(world.found("Later").await?.is_some());
     world.database.cleanup().await?;
     Ok(())
 }

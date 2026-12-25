@@ -63,20 +63,28 @@ waits for a higher limit.
   conversation stays searchable.
 - The deleted text can also be in a revision that was announced under another archive, because a fact describes the
   conversation as it stood. The tombstone does not remove that revision. The fact with which the archive service
-  repairs the conversation or project does, when it becomes the head:
-  - It applies when the owner has a tombstone of an archive with a greater event id than the previous head, whatever
-    the order of arrival. Without a previous head, because the tombstone took it, each archive tombstone of the
-    owner counts. The tombstone does not say which conversations it touched, so the first new revision of any
-    conversation of that owner after a deletion counts as a repair.
+  repairs the conversation or project does:
+  - A fact is a repair when the owner has a tombstone of an archive whose event id is between those of the previous
+    head and the fact, and whose `observed_at` is not before the `imported_at` of the fact. A repair names an archive that
+    was imported before the deletion, and a later import carries its own later time. Without a previous head, because
+    the tombstone took it, each earlier tombstone counts. The order of arrival does not matter.
   - One transaction moves the head and removes the search entries, projection inputs, embeddings, analyses, attempts,
     waiting deliveries and inbox snapshots of the earlier revisions. The raw responses and the source snapshots are
     erased before the new analysis. Until that analysis is accepted, the conversation has no search entry.
-  - An earlier analysis stays when its messages have the digest of the new head and its title is the same. It answers
+  - An earlier analysis stays when its messages have the digest of the repair and its title is the same. It answers
     again without a second model call.
   - The tags, the favorite and the collection places move to an analysis that stays. When none stays they go with the
     analyses that held them, as with every deletion, and do not wait for the new one. The highlights, the read state and
     the feedback of a removed analysis go with it.
-  - A redelivery of the repair removes nothing more. It finishes the erasure and the analysis.
+  - A redelivery of the repair removes nothing more. It finishes the erasure and the analysis. A repair that a later
+    import overtook removes the same and leaves the later head.
+- Any other fact that becomes the head after such a tombstone, for example of a later import, leaves the previous head
+  with its search entry, its analysis and what the user keeps, until the new analysis is accepted. The archive service
+  guarantees that the last fact after a deletion holds nothing that was deleted. The revisions before the previous
+  head are removed, also when search still shows one because the previous head waits for its analysis. When the
+  tombstone took the head, nothing earlier stays.
+- A fact that a later import causes can name an earlier archive, because the import completed the files of its
+  conversation. It then counts as a repair and removes more than it must.
 - Without such a tombstone the previous analysis stays searchable until the new one is accepted.
 - A tombstone whose owner is not the stored owner of the subject records no deletion and changes the data of
   neither tenant.

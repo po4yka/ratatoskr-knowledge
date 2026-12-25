@@ -4,7 +4,11 @@
 //! announced under another archive, because a fact describes the record as it stood and not only
 //! what its archive holds. No tombstone removes that revision. The repair fact does, and it does not
 //! wait for its own analysis, which can need days under the archive spend limit.
+//!
+//! A repair names an archive that was imported before the deletion, or carries the instant of the
+//! deletion. A later import carries its own later time. Both times come from the same service.
 
+use ratatoskr_identifiers::WireTimestamp;
 use sqlx::{Postgres, Transaction};
 use uuid::Uuid;
 
@@ -14,76 +18,122 @@ use crate::{DeletionScope, PersistenceError, SourceInboxError};
 
 const OWNER_CONTEXT: &str = "ratatoskr-knowledge";
 
-/// The archive fact that became the head of its source.
-pub(crate) struct NewHead<'a> {
+/// An archive fact that was admitted just now.
+pub(crate) struct ArchiveFact<'a> {
     pub(crate) event_id: Uuid,
     pub(crate) tenant_ref: &'a str,
     pub(crate) source_id: &'a str,
     pub(crate) digest_hex: &'a str,
     /// The title of the conversation or project. The digest of a conversation does not cover it.
     pub(crate) title: Option<&'a str>,
+    pub(crate) imported_at: WireTimestamp,
 }
 
-/// Removes everything that was derived from the earlier revisions of the source of `head`, when the
-/// tenant deleted an archive after the producer wrote the `previous` head. Without a previous head
-/// the deletion took it, and any deleted archive counts.
+/// The delivery that was the head of the source before the fact, with its digest.
+pub(crate) type PreviousHead = (Uuid, String);
+
+/// Removes what can hold deleted text from the earlier revisions of the source of `fact`, when the
+/// tenant deleted an archive between the `previous` head and the fact. `current` says whether the
+/// fact became the head.
 ///
-/// The event ids decide: a producer mints them in order, whatever the order of their arrival. An
-/// analysis of the same text with the same title stays, and what the user keeps moves to it.
+/// - A repair takes every earlier revision. One that a later fact overtook leaves that later head.
+/// - Any other new head leaves the previous one, which the producer made right after the deletion.
+/// - Without a previous head the deletion took it, and nothing earlier stays.
+///
+/// The event ids decide what is between: a producer mints them in order, whatever the order of
+/// their arrival. An analysis of the same text with the same title stays. What the user keeps moves
+/// to an analysis that stays.
 ///
 /// # Errors
 ///
 /// Returns [`SourceInboxError`] when a read or a delete fails.
 pub(crate) async fn remove_earlier_revisions(
     transaction: &mut Transaction<'_, Postgres>,
-    previous: Option<Uuid>,
-    head: &NewHead<'_>,
+    previous: Option<PreviousHead>,
+    fact: &ArchiveFact<'_>,
+    current: bool,
 ) -> Result<(), SourceInboxError> {
-    let deleted: bool = sqlx::query_scalar(
-        "select exists (
-             select 1 from knowledge.ai_archive_tombstones
-             where tenant_ref = $1 and subject_kind = 'archive'
-               and event_id > coalesce($2, '00000000-0000-0000-0000-000000000000'::uuid)
-         ) and (
-             exists (select 1 from knowledge.source_refs
-                     where tenant_ref = $1 and owner_context = $5 and source_document_id = $3)
-             or exists (select 1 from knowledge.source_analysis_inbox
-                        where family = 'ai_archive' and tenant_ref = $1 and source_id = $3
-                          and event_id <> $4))",
-    )
-    .bind(head.tenant_ref)
-    .bind(previous)
-    .bind(head.source_id)
-    .bind(head.event_id)
-    .bind(OWNER_CONTEXT)
-    .fetch_one(&mut **transaction)
-    .await
-    .map_err(PersistenceError::Query)?;
-    if !deleted {
+    let since = previous.as_ref().filter(|_| current).map(|(id, _)| *id);
+    let (deleted, repair) = deletion_before(transaction, since, fact).await?;
+    if !deleted || !(current || repair) {
         return Ok(());
     }
     let mut spared = Spared {
-        event_ids: vec![head.event_id],
+        event_ids: vec![fact.event_id],
         digests: Vec::new(),
     };
-    if says_the_same(transaction, head).await? {
-        spared.digests.push(head.digest_hex.to_owned());
-        keep_user_content(transaction, head).await?;
+    if let Some((event_id, digest)) = previous.filter(|_| !(current && repair)) {
+        spared.event_ids.push(event_id);
+        spared.digests.push(digest);
     }
+    if says_the_same(transaction, fact).await? {
+        spared.digests.push(fact.digest_hex.to_owned());
+    }
+    if !has_more(transaction, fact, &spared).await? {
+        return Ok(());
+    }
+    keep_user_content(transaction, fact, &spared.digests).await?;
     let scope = DeletionScope::Source {
-        tenant_ref: head.tenant_ref.to_owned(),
+        tenant_ref: fact.tenant_ref.to_owned(),
         owner_context: OWNER_CONTEXT.to_owned(),
-        source_document_id: head.source_id.to_owned(),
+        source_document_id: fact.source_id.to_owned(),
     };
     execute_deletion_except(transaction, &scope, &spared).await?;
     Ok(())
 }
 
-/// Whether each stored revision with the digest of `head` has an accepted analysis with its title.
+/// Whether the tenant deleted an archive after the event `since` and before the fact, and whether
+/// the fact repairs what such a deletion left.
+async fn deletion_before(
+    transaction: &mut Transaction<'_, Postgres>,
+    since: Option<Uuid>,
+    fact: &ArchiveFact<'_>,
+) -> Result<(bool, bool), SourceInboxError> {
+    Ok(sqlx::query_as(
+        "select count(*) > 0, coalesce(bool_or(observed_at >= $4::timestamptz), false)
+         from knowledge.ai_archive_tombstones
+         where tenant_ref = $1 and subject_kind = 'archive'
+           and event_id > coalesce($2, '00000000-0000-0000-0000-000000000000'::uuid)
+           and event_id < $3",
+    )
+    .bind(fact.tenant_ref)
+    .bind(since)
+    .bind(fact.event_id)
+    .bind(fact.imported_at.to_string())
+    .fetch_one(&mut **transaction)
+    .await
+    .map_err(PersistenceError::Query)?)
+}
+
+/// Whether the source has a revision or a delivery that is not `spared`.
+async fn has_more(
+    transaction: &mut Transaction<'_, Postgres>,
+    fact: &ArchiveFact<'_>,
+    spared: &Spared,
+) -> Result<bool, SourceInboxError> {
+    Ok(sqlx::query_scalar(
+        "select exists (select 1 from knowledge.source_refs
+                        where tenant_ref = $1 and owner_context = $2 and source_document_id = $3
+                          and content_digest_hex <> all($4))
+             or exists (select 1 from knowledge.source_analysis_inbox
+                        where family = 'ai_archive' and tenant_ref = $1 and source_id = $3
+                          and event_id <> all($5))",
+    )
+    .bind(fact.tenant_ref)
+    .bind(OWNER_CONTEXT)
+    .bind(fact.source_id)
+    .bind(&spared.digests)
+    .bind(&spared.event_ids)
+    .fetch_one(&mut **transaction)
+    .await
+    .map_err(PersistenceError::Query)?)
+}
+
+/// Whether each stored revision with the digest of `fact` has an accepted analysis with its title.
 /// One without an analysis can have a response about another title, so it does not stay.
 async fn says_the_same(
     transaction: &mut Transaction<'_, Postgres>,
-    head: &NewHead<'_>,
+    fact: &ArchiveFact<'_>,
 ) -> Result<bool, SourceInboxError> {
     Ok(sqlx::query_scalar(
         "select coalesce(bool_and(output.output_id is not null
@@ -95,24 +145,25 @@ async fn says_the_same(
          where revision.tenant_ref = $1 and revision.owner_context = $2
            and revision.source_document_id = $3 and revision.content_digest_hex = $4",
     )
-    .bind(head.tenant_ref)
+    .bind(fact.tenant_ref)
     .bind(OWNER_CONTEXT)
-    .bind(head.source_id)
-    .bind(head.digest_hex)
-    .bind(head.title)
+    .bind(fact.source_id)
+    .bind(fact.digest_hex)
+    .bind(fact.title)
     .fetch_one(&mut **transaction)
     .await
     .map_err(PersistenceError::Query)?)
 }
 
 /// Moves the tags, the favorite and the collection places of the analyses that go to the newest one
-/// that stays.
+/// with one of `digests`.
 async fn keep_user_content(
     transaction: &mut Transaction<'_, Postgres>,
-    head: &NewHead<'_>,
+    fact: &ArchiveFact<'_>,
+    digests: &[String],
 ) -> Result<(), SourceInboxError> {
     let outputs: Vec<(Uuid, bool)> = sqlx::query_as(
-        "select output.output_id, revision.content_digest_hex = $4 and output.accepted
+        "select output.output_id, revision.content_digest_hex = any($4) and output.accepted
          from knowledge.source_refs revision
          join knowledge.analysis_runs run on run.source_ref_id = revision.source_ref_id
          join knowledge.analysis_outputs output on output.run_id = run.run_id
@@ -120,10 +171,10 @@ async fn keep_user_content(
            and revision.source_document_id = $3
          order by output.created_at desc, output.output_id desc",
     )
-    .bind(head.tenant_ref)
+    .bind(fact.tenant_ref)
     .bind(OWNER_CONTEXT)
-    .bind(head.source_id)
-    .bind(head.digest_hex)
+    .bind(fact.source_id)
+    .bind(digests)
     .fetch_all(&mut **transaction)
     .await
     .map_err(PersistenceError::Query)?;

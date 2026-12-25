@@ -312,8 +312,7 @@ of its source; a delayed older delivery is kept as a receipt and never regresses
 of one source are ordered by the event id, a UUIDv7 that the producer mints when it writes the fact (a
 post without a text never replaces one with a text). The import time of an archive orders nothing: the
 re-announcement of a conversation after a privacy deletion names the earliest retained archive and
-still replaces the stale head. When the owner deleted an archive after the previous head was written,
-the new head removes the analyses of the earlier revisions at once
+still replaces the stale head, and removes the analyses of the earlier revisions at once
 ([AI archive analysis](docs/specs/ai-archive-analysis.md#deletion)). An older delivery is kept as
 historical. The
 analysis revision is keyed by the content digest, so a changed digest is analysed again and an
