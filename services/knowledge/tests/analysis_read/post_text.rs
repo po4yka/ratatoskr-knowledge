@@ -124,6 +124,7 @@ async fn a_newer_capture_without_a_text_stops_no_analysis_that_waits() -> TestRe
                 source_id: SOURCE,
                 archive_id: None,
                 operation_id: None,
+                work: ratatoskr_knowledge::AnalysisWork::New,
                 envelope: b"{}",
             },
             DeferReason::Budget,

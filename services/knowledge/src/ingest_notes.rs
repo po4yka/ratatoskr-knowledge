@@ -79,7 +79,7 @@ impl<P: LlmProvider> IngestContext<P> {
                 Err(error) => inbox_failure(&error, REMOVAL),
             };
         }
-        let outcome = self.analyse(tenant, change, &guard).await;
+        let outcome = self.analyse(&envelope, tenant, change, &guard).await;
         if outcome != Outcome::Done {
             return outcome;
         }
@@ -95,6 +95,7 @@ impl<P: LlmProvider> IngestContext<P> {
     /// Reads the bytes of a Markdown revision and runs its one analysis.
     async fn analyse(
         &self,
+        envelope: &EventEnvelope,
         tenant: TenantRef,
         change: FileChanged,
         guard: &NoteChange<'_>,
@@ -125,7 +126,7 @@ impl<P: LlmProvider> IngestContext<P> {
             blob,
             text,
         };
-        match self.pipeline().execute_note(&note).await {
+        match self.pipeline(envelope).execute_note(&note).await {
             Ok(_) => Outcome::Done,
             Err(error) => analysis_failure(&error, "note_analysis"),
         }

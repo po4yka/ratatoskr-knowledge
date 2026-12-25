@@ -27,7 +27,9 @@ to fix. [Knowledge ingest](knowledge-ingest.md) describes every other delivery.
 | the provider, for an operator | after 5 minutes, doubling up to 1 hour |
 
 - The refusal of one delivery moves all that wait for the same reason, because they share the provider and its
-  ceilings. So one delivery asks for all. A day on which the monthly ceiling still refuses costs one query and no
+  ceilings. So one delivery asks for all. New work and [archive work](real-model-providers.md#archive-work) have
+  separate limits, so a budget refusal moves only the deliveries of the same work: neither waits for the limit of the
+  other. An operator refusal moves both. A day on which the monthly ceiling still refuses costs one query and no
   provider call.
 - When a delivery that waited for the operator ends, the others that wait for the operator are due at once.
 - At the start of the process all of them are due, because the operator can have raised a ceiling or changed a
@@ -40,7 +42,8 @@ to fix. [Knowledge ingest](knowledge-ingest.md) describes every other delivery.
 ## Order
 
 - The tenants take turns, one delivery each.
-- Inside a tenant a document or post whose capture handed its operation over comes first, then the other documents,
+- Inside a tenant new work comes before archive work, so an import does not hold back a link.
+- In each of the two a document or post whose capture handed its operation over comes first, then the other documents,
   notes, repositories, archive objects and social posts. In each group the one that waits longest comes first.
 - A delivery that was tried from the table three times without an end goes behind all others, so that one which can
   never succeed does not stop the rest.
@@ -54,7 +57,7 @@ to fix. [Knowledge ingest](knowledge-ingest.md) describes every other delivery.
 | Repository | The request is pending at the requester. The search shows the last analysed revision |
 | Archive object, other social post | The search shows the last analysed revision, or nothing for a new source |
 
-A used budget also raises one `budget_reached` notification for each owner and window ([Real model
+A used budget also raises one `budget_reached` notification for each owner, limit and window ([Real model
 providers](real-model-providers.md#spend)).
 
 ## What ends it early
@@ -79,4 +82,4 @@ providers](real-model-providers.md#spend)).
   the log or in a metric.
 
 Tests: `crates/knowledge/tests/deferred.rs`, `services/knowledge/tests/ingest_bus/waiting.rs`,
-`services/knowledge/tests/ingest_bus/social_operation.rs`.
+`services/knowledge/tests/ingest_bus/social_operation.rs`, `services/knowledge/tests/ingest_bus/archive_budget.rs`.

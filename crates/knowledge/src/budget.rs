@@ -39,16 +39,19 @@ pub enum BudgetWindow {
 /// What a ledger accounts for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BudgetPurpose {
-    /// Model calls that analyse a source.
+    /// Model calls that analyse new work.
     Inference,
+    /// Model calls that analyse archive work.
+    Archive,
     /// Calls that embed text for the semantic search.
     Embeddings,
 }
 
 impl BudgetPurpose {
-    const fn as_str(self) -> &'static str {
+    pub(crate) const fn as_str(self) -> &'static str {
         match self {
             Self::Inference => "inference",
+            Self::Archive => "archive",
             Self::Embeddings => "embeddings",
         }
     }
@@ -106,8 +109,8 @@ impl TokenPrices {
 
 /// Knowledge-owned durable usage ledger backing the spend ceilings.
 ///
-/// Inference and embeddings have separate ceilings, and one provider can serve both, so a ledger
-/// reads and writes the rows of one purpose.
+/// New work, archive work and embeddings have separate ceilings, and one provider can serve them all,
+/// so a ledger reads and writes the rows of one purpose.
 #[derive(Debug, Clone)]
 pub struct BudgetLedger {
     pool: PgPool,
@@ -115,12 +118,21 @@ pub struct BudgetLedger {
 }
 
 impl BudgetLedger {
-    /// Creates the inference ledger over the owned database pool.
+    /// Creates the ledger of the new analysis work over the owned database pool.
     #[must_use]
     pub const fn new(pool: PgPool) -> Self {
         Self {
             pool,
             purpose: BudgetPurpose::Inference,
+        }
+    }
+
+    /// The ledger of the archive analysis work over the same database.
+    #[must_use]
+    pub fn for_archives(self) -> Self {
+        Self {
+            purpose: BudgetPurpose::Archive,
+            ..self
         }
     }
 

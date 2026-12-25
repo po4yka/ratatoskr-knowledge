@@ -70,6 +70,12 @@ pub(crate) fn openrouter_provider(
                 daily_cost_micro_usd: config.limits.provider_daily_cost_micro_usd,
                 monthly_cost_micro_usd: config.limits.provider_monthly_cost_micro_usd,
             },
+            archive_limits: BudgetLimits {
+                daily_tokens: config.limits.archive_daily_token_budget,
+                monthly_tokens: config.limits.archive_monthly_token_budget,
+                daily_cost_micro_usd: config.limits.archive_daily_cost_micro_usd,
+                monthly_cost_micro_usd: config.limits.archive_monthly_cost_micro_usd,
+            },
             prices: TokenPrices {
                 input_micro_usd_per_mtoken: configured.input_micro_usd_per_mtoken,
                 output_micro_usd_per_mtoken: configured.output_micro_usd_per_mtoken,

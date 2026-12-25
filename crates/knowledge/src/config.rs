@@ -144,6 +144,14 @@ pub struct Limits {
     pub provider_daily_cost_micro_usd: u64,
     /// Monthly estimated-cost ceiling in micro-US dollars.
     pub provider_monthly_cost_micro_usd: u64,
+    /// Daily token ceiling for the analysis of archive work.
+    pub archive_daily_token_budget: u64,
+    /// Monthly token ceiling for the analysis of archive work.
+    pub archive_monthly_token_budget: u64,
+    /// Daily estimated-cost ceiling for the analysis of archive work in micro-US dollars.
+    pub archive_daily_cost_micro_usd: u64,
+    /// Monthly estimated-cost ceiling for the analysis of archive work in micro-US dollars.
+    pub archive_monthly_cost_micro_usd: u64,
     /// Maximum duration of one embeddings call.
     pub embeddings_timeout_ms: u64,
     /// Maximum Unicode characters in one embeddings request input.
@@ -429,6 +437,18 @@ fn apply_limits_entry(limits: &mut Limits, key: &str, value: &str) -> Result<(),
         "RATATOSKR__LIMITS__PROVIDER_MONTHLY_COST_MICRO_USD" => {
             limits.provider_monthly_cost_micro_usd = parse_positive(key, value)?;
         }
+        "RATATOSKR__LIMITS__ARCHIVE_DAILY_TOKEN_BUDGET" => {
+            limits.archive_daily_token_budget = parse_positive(key, value)?;
+        }
+        "RATATOSKR__LIMITS__ARCHIVE_MONTHLY_TOKEN_BUDGET" => {
+            limits.archive_monthly_token_budget = parse_positive(key, value)?;
+        }
+        "RATATOSKR__LIMITS__ARCHIVE_DAILY_COST_MICRO_USD" => {
+            limits.archive_daily_cost_micro_usd = parse_positive(key, value)?;
+        }
+        "RATATOSKR__LIMITS__ARCHIVE_MONTHLY_COST_MICRO_USD" => {
+            limits.archive_monthly_cost_micro_usd = parse_positive(key, value)?;
+        }
         "RATATOSKR__LIMITS__EMBEDDINGS_TIMEOUT_MS" => {
             limits.embeddings_timeout_ms = parse_positive(key, value)?;
         }
@@ -597,6 +617,10 @@ impl Default for Config {
                 provider_monthly_token_budget: 20_000_000,
                 provider_daily_cost_micro_usd: 5_000_000,
                 provider_monthly_cost_micro_usd: 50_000_000,
+                archive_daily_token_budget: 800_000,
+                archive_monthly_token_budget: 8_000_000,
+                archive_daily_cost_micro_usd: 2_000_000,
+                archive_monthly_cost_micro_usd: 20_000_000,
                 embeddings_timeout_ms: 30_000,
                 embeddings_max_input_characters: 120_000,
                 embeddings_batch_sources: 8,

@@ -2,9 +2,9 @@
 
 use crate::{
     BlobStore, ChannelDigestRecap, ChannelRecapOutputLanguage, ChannelRecapProviderRequest,
-    ChannelRecapResultError, ChannelRecapRunState, ChannelRecapRunStore, Database,
-    GenerationRequest, LlmProvider, PersistenceError, PreparedChannelRecapContext, ProviderFailure,
-    ProviderFailureClass, validate_channel_recap_model_output,
+    ChannelRecapResultError, ChannelRecapRunState, ChannelRecapRunStore, Database, LlmProvider,
+    PersistenceError, PreparedChannelRecapContext, ProviderFailure, ProviderFailureClass,
+    validate_channel_recap_model_output,
 };
 use ratatoskr_channel_digest_contracts::{
     ChannelDigestRecapFailureCode, KnowledgeChannelDigestRecapCompleted,
@@ -165,7 +165,7 @@ impl<'a, P: LlmProvider> ChannelRecapPipeline<'a, P> {
             let generated = tokio::time::timeout(
                 self.provider_timeout,
                 self.provider
-                    .generate_json(generation_request(request.clone())?),
+                    .generate_json(request.clone().into_generation_request()?),
             )
             .await;
             let duration_ms = i32::try_from(started.elapsed().as_millis()).unwrap_or(i32::MAX);
@@ -816,26 +816,6 @@ impl<'a, P: LlmProvider> ChannelRecapPipeline<'a, P> {
             .map_err(PersistenceError::Query)?;
         Ok(())
     }
-}
-
-fn generation_request(
-    request: ChannelRecapProviderRequest,
-) -> Result<GenerationRequest, ChannelRecapPipelineError> {
-    let source_content = serde_json::to_string(&serde_json::json!({
-        "source_labels": request.source_labels,
-        "untrusted_sources": request.untrusted_sources,
-        "output_language": request.output_language,
-        "included_source_count": request.untrusted_sources.len(),
-        "allow_external_fetch": request.allow_external_fetch,
-        "max_output_tokens": request.max_output_tokens,
-    }))?;
-    Ok(GenerationRequest {
-        prompt_version: request.prompt_version.to_owned(),
-        system_policy: request.system_policy,
-        task_instruction: request.task_instruction,
-        output_schema: request.output_schema,
-        source_content,
-    })
 }
 
 const fn validation_code(error: ChannelRecapResultError) -> &'static str {

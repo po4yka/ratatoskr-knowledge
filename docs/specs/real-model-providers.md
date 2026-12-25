@@ -53,22 +53,50 @@ Each classified answer keeps its HTTP status.
 - A failed call that is taken as not billed leaves no row: an error status, or a connection that was never made or
   broke before an answer began.
 - Before a call the ledger projects the request from the context size, the output token bound and the configured
-  prices. The call is refused, and no request starts, when the projection passes any of the four ceilings.
+  prices. The call is refused, and no request starts, when the projection passes any of the four ceilings of its
+  limit. A refused call takes no turn of the request rate, so a refused import does not slow other work.
+- There are two limits for analysis. New work and archive work never use the limit of the other, so the most that both
+  can cost is the sum: by default 7 US dollars a day and 70 a month. The `purpose` of a ledger row says which limit
+  paid: `inference` for new work and `archive` for archive work.
 
-| Ceiling (UTC) | Default |
-|---|---|
-| Daily tokens | 2000000 |
-| Monthly tokens | 20000000 |
-| Daily cost | 5000000 micro-US dollars |
-| Monthly cost | 50000000 micro-US dollars |
+| Ceiling (UTC) | New work | Archive work |
+|---|---|---|
+| Daily tokens | 2000000 | 800000 |
+| Monthly tokens | 20000000 | 8000000 |
+| Daily cost, micro-US dollars | 5000000 | 2000000 |
+| Monthly cost, micro-US dollars | 50000000 | 20000000 |
 
 - The owner of the refused work gets one `platform.notification.raised.v1` of the class `budget_reached` for
-  each ceiling (tokens or cost) and window (UTC day or month). `knowledge.budget_notices` keeps the window that was
+  each limit (new work, archive work or embeddings), ceiling (tokens or cost) and window (UTC day or month). Its text
+  names the limit. `knowledge.budget_notices` keeps the window that was
   told last, so a month raises one also after the outbox row is gone. When both windows refuse, it names the month.
   Another owner gets their own at their first refused call. The notification is best effort: when it cannot be
   queued, the next refused call raises it.
-- All analysis families share these ceilings. Embeddings calls are counted apart, against their own. The cost ceilings use the configured prices, so a call can be refused
-  while tokens are left.
+- Embeddings calls are counted apart, against their own ceilings. The cost ceilings use the configured prices, so a call
+  can be refused while tokens are left, and the other way round: with a cheap model the token ceiling comes first.
+
+### Archive work
+
+The fact alone decides, in one place (`AnalysisWork::of`). The length of the queue never does.
+
+| Fact | Work |
+|---|---|
+| AI archive conversation or project | archive |
+| Social post with `data_export`, `official_api` or `legacy_import`, and without an operation | archive |
+| Social post with an operation, or with another way of acquisition | new |
+| Document, note, repository request, channel recap | new |
+
+- An operation says that a user waits, so it makes every post new work, also one that an import brought before. The
+  waiting archive delivery of that post finds the finished analysis later and pays nothing.
+- `official_api` is the synchronization of X bookmarks and of the own posts of Instagram and Threads. The fact does not
+  tell a bookmark of today from an old one, so both are archive work. A new bookmark that waits while the archive limit
+  is used is therefore not a fault.
+- A repository request does not say where it comes from. The Catalog makes one for a repository that a user tracks and
+  for its later changes, so every request is new work. A request without a user's `track` would need an origin in the
+  fact before it could be archive work.
+- A note does not say whether the first synchronization of a vault brought it, so a large vault uses the limit of new
+  work.
+- An analysis that a user asks for by hand is new work, also of an archive item. No route starts one today.
 
 ## Retry, repair and cancellation
 
@@ -90,7 +118,8 @@ Each classified answer keeps its HTTP status.
 ## Configuration
 
 - All settings come from strict `RATATOSKR__` environment keys: credential, base URL, model, prices, output token
-  bound, request spacing and the four ceilings. Each has a finite default except the credential.
+  bound, request spacing and the four ceilings of each limit (`RATATOSKR__LIMITS__PROVIDER_*` for new work and
+  `RATATOSKR__LIMITS__ARCHIVE_*` for archive work). Each has a finite default except the credential.
 - An unknown key, a value that is not Unicode or an invalid value stops the startup. The message names the key and the
   rule and never the value.
 - A credential needs a model id and the input and output price of that model. The price `0` is accepted for a free

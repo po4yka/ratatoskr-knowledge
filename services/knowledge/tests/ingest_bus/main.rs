@@ -9,6 +9,7 @@ mod ingest_support;
 #[path = "../log_capture/mod.rs"]
 mod log_capture;
 
+mod archive_budget;
 mod authorized;
 mod capture_operation;
 mod deletion_ack;

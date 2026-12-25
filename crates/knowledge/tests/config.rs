@@ -48,6 +48,37 @@ fn invalid_environment_is_reported_without_its_value() {
 }
 
 #[test]
+fn archive_work_has_its_own_ceilings() -> Result<(), Box<dyn std::error::Error>> {
+    let ceilings = |config: &Config| {
+        let limits = &config.limits;
+        (
+            limits.archive_daily_token_budget,
+            limits.archive_monthly_token_budget,
+            limits.archive_daily_cost_micro_usd,
+            limits.archive_monthly_cost_micro_usd,
+        )
+    };
+    let default = Config::default();
+    assert_eq!(
+        ceilings(&default),
+        (800_000, 8_000_000, 2_000_000, 20_000_000)
+    );
+
+    let changed = Config::from_environment([
+        ("RATATOSKR__LIMITS__ARCHIVE_DAILY_TOKEN_BUDGET", "1"),
+        ("RATATOSKR__LIMITS__ARCHIVE_MONTHLY_TOKEN_BUDGET", "2"),
+        ("RATATOSKR__LIMITS__ARCHIVE_DAILY_COST_MICRO_USD", "3"),
+        ("RATATOSKR__LIMITS__ARCHIVE_MONTHLY_COST_MICRO_USD", "4"),
+    ])?;
+    assert_eq!(ceilings(&changed), (1, 2, 3, 4));
+    assert_eq!(
+        changed.limits.provider_daily_cost_micro_usd,
+        default.limits.provider_daily_cost_micro_usd
+    );
+    Ok(())
+}
+
+#[test]
 fn provider_keys_are_finite_strict_and_secret() -> Result<(), Box<dyn std::error::Error>> {
     let config = Config::default();
 

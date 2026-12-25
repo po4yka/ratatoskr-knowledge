@@ -20,8 +20,8 @@ only `knowledge.*` objects:
   `BlobRef`;
 - `analysis_outputs` stores the accepted typed JSON, its raw-response reference and the exact document that
   was analyzed, as ordered blocks ([analysis read](specs/analysis-read.md));
-- `provider_usage` records one row per provider call that can be billed, with purpose (inference or
-  embeddings), provider, model, input and output
+- `provider_usage` records one row per provider call that can be billed, with purpose (inference for
+  new work, archive or embeddings), provider, model, input and output
   tokens, estimated cost in micro-US dollars, and recording time, indexed for UTC day and month
   windows that back the pre-call spend ceilings.
 - `channel_recap_inbox` deduplicates transport and semantic owner/run/manifest requests;
@@ -48,10 +48,11 @@ only `knowledge.*` objects:
   cancelled: the run it waits for, the cancel, the reported status and the time of its
   `analysis_ready` notification. The row outlives the run, and
   only a tenant deletion removes it;
-- `budget_notices` holds, for each tenant and spend ceiling, the window for which the tenant was told
+- `budget_notices` holds, for each tenant, limit and ceiling, the window for which the tenant was told
   last that the ceiling is reached. Only a tenant deletion removes it;
 - `deferred_deliveries` holds the envelope of each ingest delivery that waits for a spend budget or an operator, with
-  its source, the operation of a waiting user, the reason and the time of the next attempt. Its message is acknowledged, so the row alone brings the
+  its source, the operation of a waiting user, the reason, the spend limit that pays (`work`)
+  and the time of the next attempt. Its message is acknowledged, so the row alone brings the
   analysis back. It goes when the handler finished, and with every deletion of its source;
 - `outbox` holds every message that Knowledge publishes, as a complete event envelope: the completion
   and failure facts, the operation reports and the deletion acknowledgements, committed with the state change that produced

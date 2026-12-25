@@ -37,6 +37,7 @@ fn refusing(database: &TestDatabase, limits: BudgetLimits) -> ControlledProvider
         BudgetLedger::new(database.database.pool().clone()),
         SpendControls {
             limits,
+            archive_limits: limits,
             prices: TokenPrices {
                 input_micro_usd_per_mtoken: 0,
                 output_micro_usd_per_mtoken: 0,

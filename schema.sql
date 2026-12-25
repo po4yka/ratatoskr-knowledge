@@ -178,7 +178,9 @@ create table if not exists knowledge.provider_usage (
     output_tokens bigint not null,
     estimated_cost_micro_usd bigint not null,
     recorded_at timestamptz not null default now(),
-    constraint provider_usage_purpose_check check (purpose in ('inference', 'embeddings')),
+    constraint provider_usage_purpose_check check (
+        purpose in ('inference', 'archive', 'embeddings')
+    ),
     constraint provider_usage_tokens_check check (
         input_tokens >= 0 and output_tokens >= 0
     ),
@@ -840,7 +842,9 @@ create table if not exists knowledge.budget_notices (
     budget_window text        not null,
     window_start  timestamptz not null,
     primary key (tenant_ref, purpose, measure, budget_window),
-    constraint budget_notices_purpose_check check (purpose in ('inference', 'embeddings')),
+    constraint budget_notices_purpose_check check (
+        purpose in ('inference', 'archive', 'embeddings')
+    ),
     constraint budget_notices_measure_check check (measure in ('token', 'cost')),
     constraint budget_notices_window_check check (budget_window in ('daily', 'monthly'))
 );
@@ -858,6 +862,8 @@ create table if not exists knowledge.deferred_deliveries (
     operation_id    uuid,
     envelope        bytea       not null,
     reason          text        not null,
+    -- The spend limit that pays for the analysis.
+    work            text        not null,
     attempts        integer     not null default 0,
     failing         interval    not null default interval '0',
     waiting_since   timestamptz not null default now(),
@@ -866,7 +872,8 @@ create table if not exists knowledge.deferred_deliveries (
     constraint deferred_deliveries_family_check check (family in (
         'documents', 'notes_files', 'repository', 'ai_archive', 'social'
     )),
-    constraint deferred_deliveries_reason_check check (reason in ('budget', 'operator', 'failure'))
+    constraint deferred_deliveries_reason_check check (reason in ('budget', 'operator', 'failure')),
+    constraint deferred_deliveries_work_check check (work in ('new', 'archive'))
 );
 
 create index if not exists deferred_deliveries_due_idx

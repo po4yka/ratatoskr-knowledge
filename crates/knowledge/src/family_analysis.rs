@@ -282,6 +282,7 @@ pub fn repository_generation_request(
         task_instruction: REPOSITORY_TASK.to_owned(),
         output_schema: repository_analysis_schema()?,
         source_content: repository_context(request, readme),
+        work: crate::AnalysisWork::New,
     })
 }
 
@@ -353,6 +354,7 @@ pub fn social_generation_request(
         task_instruction: SOCIAL_TASK.to_owned(),
         output_schema: social_analysis_schema()?,
         source_content: social_context(snapshot),
+        work: crate::AnalysisWork::New,
     })
 }
 
@@ -404,6 +406,7 @@ pub fn archive_generation_request(
         task_instruction: ARCHIVE_TASK.to_owned(),
         output_schema: archive_analysis_schema()?,
         source_content: archive_context(conversation),
+        work: crate::AnalysisWork::New,
     })
 }
 
@@ -430,6 +433,7 @@ pub fn archive_project_generation_request(
         task_instruction: PROJECT_TASK.to_owned(),
         output_schema: archive_project_analysis_schema()?,
         source_content: archive_project_context(project),
+        work: crate::AnalysisWork::New,
     })
 }
 

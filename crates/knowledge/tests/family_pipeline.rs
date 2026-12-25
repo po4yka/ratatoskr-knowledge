@@ -328,6 +328,12 @@ async fn one_shared_ledger_blocks_archive_after_social_usage()
             daily_cost_micro_usd: 1,
             monthly_cost_micro_usd: 1,
         },
+        archive_limits: BudgetLimits {
+            daily_tokens: 300,
+            monthly_tokens: 300,
+            daily_cost_micro_usd: 1,
+            monthly_cost_micro_usd: 1,
+        },
         prices: TokenPrices {
             input_micro_usd_per_mtoken: 0,
             output_micro_usd_per_mtoken: 0,

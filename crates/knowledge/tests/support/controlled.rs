@@ -34,6 +34,12 @@ pub(crate) fn controlled_openrouter(
                 daily_cost_micro_usd: u64::MAX - 1,
                 monthly_cost_micro_usd: u64::MAX - 1,
             },
+            archive_limits: BudgetLimits {
+                daily_tokens: u64::MAX - 1,
+                monthly_tokens: u64::MAX - 1,
+                daily_cost_micro_usd: u64::MAX - 1,
+                monthly_cost_micro_usd: u64::MAX - 1,
+            },
             prices: TokenPrices {
                 input_micro_usd_per_mtoken: 0,
                 output_micro_usd_per_mtoken: 0,

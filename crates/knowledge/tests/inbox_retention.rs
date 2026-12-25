@@ -154,8 +154,8 @@ async fn only_old_deliveries_that_nothing_needs_are_deleted() -> TestResult {
     // The analysis of the replaced one waits for a budget, and still sees to the current revision.
     sqlx::query(
         "insert into knowledge.deferred_deliveries
-             (event_id, family, tenant_ref, source_id, envelope, reason, next_attempt_at)
-         values ($1, 'social', 'user:a', 'post', ''::bytea, 'budget', now())",
+             (event_id, family, tenant_ref, source_id, envelope, reason, work, next_attempt_at)
+         values ($1, 'social', 'user:a', 'post', ''::bytea, 'budget', 'new', now())",
     )
     .bind(replaced)
     .execute(pool)

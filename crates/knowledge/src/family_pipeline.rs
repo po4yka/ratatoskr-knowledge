@@ -26,9 +26,9 @@ use crate::repository_analysis::repository_digest;
 use crate::run_driver::{DriveFailure, Rejected, RunDriver};
 use crate::search::{SearchDocumentProjection, show_output};
 use crate::{
-    AnalysisIdentity, BlobError, BlobStore, Database, DeferReason, EventCause, EventOutboxError,
-    FamilyValidationError, GenerationRequest, LlmProvider, NoteAnalysis, NoteRevision,
-    PersistenceError, ProviderError, RepositoryAnalysis, RepositoryAnalysisAdmission,
+    AnalysisIdentity, AnalysisWork, BlobError, BlobStore, Database, DeferReason, EventCause,
+    EventOutboxError, FamilyValidationError, GenerationRequest, LlmProvider, NoteAnalysis,
+    NoteRevision, PersistenceError, ProviderError, RepositoryAnalysis, RepositoryAnalysisAdmission,
     RepositoryAnalysisConsumer, RepositoryAnalysisError, SourceInbox, SourceInboxError,
     SourceReference, archive_generation_request, archive_project_generation_request,
     note_context_version, note_generation_request, repository_generation_request,
@@ -206,6 +206,7 @@ pub struct FamilyPipeline<'a, P> {
     blobs: &'a BlobStore,
     provider_timeout: std::time::Duration,
     operation: Option<&'a CaptureOperation>,
+    work: AnalysisWork,
 }
 
 impl<'a, P: LlmProvider> FamilyPipeline<'a, P> {
@@ -224,7 +225,14 @@ impl<'a, P: LlmProvider> FamilyPipeline<'a, P> {
             blobs,
             provider_timeout,
             operation: None,
+            work: AnalysisWork::New,
         }
+    }
+
+    /// The same worker, whose calls are paid by the spend limit of `work`.
+    #[must_use]
+    pub const fn for_work(self, work: AnalysisWork) -> Self {
+        Self { work, ..self }
     }
 
     /// Executes one archive delivery already claimed by the durable inbox.
@@ -628,7 +636,7 @@ impl<'a, P: LlmProvider> FamilyPipeline<'a, P> {
     async fn execute_value<F>(
         &self,
         run_id: Uuid,
-        request: GenerationRequest,
+        mut request: GenerationRequest,
         fields: SearchFields,
         document: AnalyzedDocument,
         validate: F,
@@ -636,6 +644,7 @@ impl<'a, P: LlmProvider> FamilyPipeline<'a, P> {
     where
         F: Fn(&serde_json::Value) -> Result<serde_json::Value, FamilyValidationError>,
     {
+        request.work = self.work;
         let driver = RunDriver {
             database: self.database,
             provider: self.provider,

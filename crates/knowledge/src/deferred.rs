@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use uuid::Uuid;
 
-use crate::{Database, PersistenceError};
+use crate::{AnalysisWork, Database, PersistenceError};
 
 /// How long a waiting delivery may fail for another reason than a refusal before it is given up,
 /// like a message on the stream. The time that it waited for a budget or an operator is not part
@@ -54,6 +54,8 @@ pub struct NewDeferredDelivery<'a> {
     pub archive_id: Option<&'a str>,
     /// The operation of the user who waits for the analysis.
     pub operation_id: Option<Uuid>,
+    /// Which spend limit pays for the analysis.
+    pub work: AnalysisWork,
     /// The message as it was delivered.
     pub envelope: &'a [u8],
 }
@@ -125,8 +127,8 @@ impl<'a> DeferredDeliveries<'a> {
         sqlx::query(
             "insert into knowledge.deferred_deliveries
                  (event_id, family, tenant_ref, source_id, archive_id, envelope, reason,
-                  operation_id, next_attempt_at)
-             values ($1, $2, $3, $4, $5, $6, $7, $9,
+                  operation_id, work, next_attempt_at)
+             values ($1, $2, $3, $4, $5, $6, $7, $9, $10,
                  case $7 when 'budget' then date_trunc('day', now()) + interval '1 day'
                  else coalesce(
                      (select min(next_attempt_at) from knowledge.deferred_deliveries
@@ -143,6 +145,7 @@ impl<'a> DeferredDeliveries<'a> {
         .bind(reason.as_str())
         .bind(retry.as_secs_f64())
         .bind(delivery.operation_id)
+        .bind(delivery.work.as_str())
         .execute(self.database.pool())
         .await
         .map_err(PersistenceError::Query)?;
@@ -169,9 +172,10 @@ impl<'a> DeferredDeliveries<'a> {
 
     /// The due delivery whose turn it is, or nothing.
     ///
-    /// The tenants take turns, and `after_tenant` had the last one. Inside a tenant a capture that
-    /// a user waits for comes first, then documents, notes, repositories, archive objects and
-    /// social posts, and the one that waits longest comes first in each group.
+    /// The tenants take turns, and `after_tenant` had the last one. Inside a tenant new work comes
+    /// before archive work. In each of them a capture that a user waits for comes first, then
+    /// documents, notes, repositories, archive objects and social posts, and the one that waits
+    /// longest comes first in each group.
     ///
     /// # Errors
     ///
@@ -189,7 +193,7 @@ impl<'a> DeferredDeliveries<'a> {
              from knowledge.deferred_deliveries
              where next_attempt_at <= now()
              order by attempts >= $3, tenant_ref <= $1, tenant_ref,
-                      operation_id is null,
+                      work = 'archive', operation_id is null,
                       array_position(array['documents', 'notes_files', 'repository',
                                            'ai_archive', 'social'], family),
                       waiting_since, event_id
@@ -231,7 +235,8 @@ impl<'a> DeferredDeliveries<'a> {
     }
 
     /// Records that `event_id` was refused again, and moves every delivery that waits for the same
-    /// `reason` with it: the refusal is one of the provider, so the others would get it too.
+    /// `reason` with it: the refusal is one of the provider, so the others would get it too. A budget
+    /// refusal moves only the same kind of work, because each kind has its own limit.
     ///
     /// # Errors
     ///
@@ -263,10 +268,14 @@ impl<'a> DeferredDeliveries<'a> {
              set next_attempt_at =
                  case reason when 'budget' then date_trunc('day', now()) + interval '1 day'
                  else now() + make_interval(secs => $2::double precision) end
-             where reason = $1",
+             where reason = $1
+               and (reason <> 'budget'
+                    or work = (select work from knowledge.deferred_deliveries
+                               where event_id = $3))",
         )
         .bind(reason.as_str())
         .bind(retry.as_secs_f64())
+        .bind(event_id)
         .execute(&mut *transaction)
         .await
         .map_err(PersistenceError::Query)?;

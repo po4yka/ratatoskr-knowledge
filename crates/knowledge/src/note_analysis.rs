@@ -124,6 +124,7 @@ pub fn note_generation_request(
         task_instruction: NOTE_TASK.to_owned(),
         output_schema: note_analysis_schema()?,
         source_content: note_context(note),
+        work: crate::AnalysisWork::New,
     })
 }
 
