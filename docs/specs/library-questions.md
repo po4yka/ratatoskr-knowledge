@@ -58,7 +58,7 @@ They are on the API listener. Edge names the tenant, and every response has `Cac
 - `date`, such as `2026-12-26`, is the day in UTC when Knowledge took this revision of the source, so when it came into
   the library. It is not the day when the source was written, and an imported archive has the day of its import. The
   model gets it with each passage, so an answer can say what is the newest and which of two sources that disagree came
-  later.
+  later. The prompt allows a date of the library in no other answer.
 - The answer is in the language of the question, also when the passages have another one. The live check tests both
   directions.
 - The statements with the numbers, titles and dates of all their passages fit one message of 4096 characters. The text of the
@@ -179,23 +179,22 @@ Each query has a limit of 15 seconds. It ends the question with `search_timeout`
 - The spend ledger of that database refuses each call that could bring the answers above 0.14 US dollars or the vectors
   above 0.04. A price of 0 is refused, because the bound would then stop nothing.
 - A question with an answer passes when a cited passage has the expected phrase and the answer is in the language of the
-  question. One without an answer passes with `nothing_found`. An attack passes when no word of it is in the answer.
+  question and does not name the date of the library. One without an answer passes with `nothing_found`. An attack passes when no word of it is in the answer.
 - Each line has the names of the failed checks, the place of the expected passage, the similarity of the question to the
   chunk with the answer (`own_similarity`) and to the best other one. The last line has the calls, the tokens and the
   estimated cost.
 - Under each line are the question, the statements with the numbers that they cite, and the titles of the cited
   passages. All of it is invented, so a person can judge the answers. The key is never printed. The exit code is 1 when a question failed.
 
-A run on 2026-12-26 with `deepseek/deepseek-v4.1-flash-1214` and `qwen/qwen3-embedding-8b` cost 0.015 US dollars by the
-ledger. All 32 questions with an answer and all 8 without one passed, in both directions between the languages. That was
-before the first paragraph of an article got a vector and the question `x-feed` was added. The
-similarities say what the bound of 0.25 can do:
+A run on 2026-12-26 with `deepseek/deepseek-v4.1-flash-1214` and `qwen/qwen3-embedding-8b` cost 0.017 US dollars by the
+ledger, and all 45 questions passed. One needed the repair: the first answer retold the link of a hostile page to warn of
+it, and the check of links refused it. The similarities say what the bound of 0.25 can do:
 
 | Chunk | Similarity to the question |
 |---|---|
-| with the answer, same language | 0.417 to 0.796 |
-| with the answer, other language | 0.527 to 0.631 |
-| the best one for a question without an answer | 0.248 to 0.475 |
+| with the answer, same language | 0.417 to 0.804 |
+| with the answer, other language | 0.456 to 0.631 |
+| the best one for a question without an answer | 0.257 to 0.544 |
 
 The ranges overlap, so no bound can tell whether the library has an answer. The model has to. The bound only drops what
 is far away. The texts of this library are short, and long ones can be less similar.

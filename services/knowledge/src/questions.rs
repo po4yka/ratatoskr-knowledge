@@ -60,7 +60,7 @@ pub fn questions_router(api: QuestionsApi) -> Router {
 }
 
 /// Starts the worker when questions are enabled, and the deletion of the old ones when they
-/// have a retention time./// Returns the signal that wakes the worker.
+/// have a retention time. Returns the signal that wakes the worker.
 ///
 /// # Errors
 ///

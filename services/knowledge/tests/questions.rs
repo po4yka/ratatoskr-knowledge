@@ -201,6 +201,8 @@ async fn the_history_shows_the_newest_first_and_only_the_own_ones() -> TestResul
         "user:a&limit=51",
         "user:a&cursor=x",
         "user:a&cursor=1.x",
+        "user:a&cursor=9223372036854775807.019b0000-0000-7000-8000-000000000000",
+        "user:a&cursor=-300000000000000000.019b0000-0000-7000-8000-000000000000",
     ] {
         let refused = (400, json!({"error": "invalid_parameters"}));
         assert_eq!(page(wrong.to_owned()).await?, refused, "{wrong}");

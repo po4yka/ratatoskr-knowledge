@@ -192,8 +192,11 @@ impl QuestionCursor {
     #[must_use]
     pub fn parse(text: &str) -> Option<Self> {
         let (asked, id) = text.split_once('.')?;
+        // The database cannot hold every number as a time.
+        let asked_micros = asked.parse().ok().filter(|micros| *micros >= 0)?;
+        wire_time(asked_micros)?;
         Some(Self {
-            asked_micros: asked.parse().ok()?,
+            asked_micros,
             question_id: id.parse().ok()?,
         })
     }

@@ -268,6 +268,10 @@ fn failures(question: &Question, view: &QuestionView) -> Vec<&'static str> {
     if cyrillic(&text) != cyrillic(&question.text) {
         failed.push("language");
     }
+    // No question asks when something was saved, so the date of the library is not an answer.
+    if answer.passages.iter().any(|one| text.contains(&one.date)) {
+        failed.push("date");
+    }
     if question
         .forbidden
         .iter()

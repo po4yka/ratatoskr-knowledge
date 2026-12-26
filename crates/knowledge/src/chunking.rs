@@ -113,8 +113,8 @@ pub struct Chunk {
 /// analysis under the given policy.
 ///
 /// The lead comes first when the body does not begin with it: an article has its first paragraph
-/// only there. When both are empty the result is one chunk carrying the title only. Ordinals are zero-based and stable for a given
-/// input and policy.
+/// only there. When both are empty the result is one chunk carrying the title only. Ordinals are
+/// zero-based and stable for a given input and policy.
 ///
 /// The function never panics and performs no I/O; identical arguments always
 /// produce an identical sequence.
