@@ -26,7 +26,7 @@ mod workers;
 use ratatoskr_knowledge::{ControlledEmbeddings, HttpEmbeddings, HybridRetriever};
 
 pub use admin::{Lifecycle, Listener, admin_router};
-pub use api::{CHANNEL_DIGEST_RESULT_ROUTE, api_router};
+pub use api::{CHANNEL_DIGEST_RESULT_ROUTE, api_router, capabilities_router};
 pub use api_usage::model_usage_router;
 pub use ingest::{EVENTS_STREAM, IngestFamily, TERMINAL_DELIVERY};
 pub use metrics::Metrics;

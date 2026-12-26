@@ -20,6 +20,8 @@ The configuration, listeners, readiness, schema and telemetry of the Knowledge p
 
 - Both addresses must be loopback and must differ. A wrong API address is refused with a message that names
   `RATATOSKR__API__LISTEN_ADDRESS`.
+- The capability document has `library.search` and `library.read_state`, and `library.ask` when
+  [questions](library-questions.md#configuration) are enabled.
 - A route of one listener answers 404 on the other.
 - Operator responses must not be cached.
 

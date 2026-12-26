@@ -10,7 +10,7 @@ use http_body_util::BodyExt as _;
 use ratatoskr_knowledge::test_support::{FakeReply, FakeTransport, TestDatabase};
 use ratatoskr_knowledge::{Config, ControlledEmbeddings, HttpEmbeddings, Questions};
 use ratatoskr_knowledge_service::{
-    QuestionsApi, inference_limiter, questions_router, spawn_questions,
+    QuestionsApi, capabilities_router, inference_limiter, questions_router, spawn_questions,
 };
 use ratatoskr_service_runtime::{Readiness, Supervisor};
 use serde_json::{Value, json};
@@ -206,6 +206,30 @@ async fn the_history_shows_the_newest_first_and_only_the_own_ones() -> TestResul
     ] {
         let refused = (400, json!({"error": "invalid_parameters"}));
         assert_eq!(page(wrong.to_owned()).await?, refused, "{wrong}");
+    }
+    Ok(())
+}
+
+/// Platform reads the document to know whether it can offer questions.
+#[tokio::test]
+async fn the_capabilities_name_questions_only_when_they_are_taken() -> TestResult {
+    let database = TestDatabase::create().await?;
+    for (wake, names, asked) in [
+        (None, json!(["library.search", "library.read_state"]), 503),
+        (
+            Some(Arc::new(Notify::new())),
+            json!(["library.search", "library.read_state", "library.ask"]),
+            202,
+        ),
+    ] {
+        let api = QuestionsApi::new(&database.database, wake);
+        let app = capabilities_router(&api).merge(questions_router(api));
+        let document = call(&app, Method::GET, "/v1/capabilities", "").await?;
+        let expected = json!({"service": "knowledge", "capabilities": names});
+        assert_eq!(document, (200, expected));
+        let body = asking("user:a", Uuid::now_v7(), "Where?");
+        let answer = call(&app, Method::POST, "/internal/questions", &body).await?;
+        assert_eq!(answer.0, asked);
     }
     Ok(())
 }

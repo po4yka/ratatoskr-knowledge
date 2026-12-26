@@ -14,7 +14,8 @@ use ratatoskr_knowledge::{
 };
 use ratatoskr_knowledge_service::{
     BusWorkers, HybridSearchRetriever, Lifecycle, Listener, Metrics, QuestionsApi, admin_router,
-    api_router, inference_limiter, model_usage_router, questions_router, spawn_questions,
+    api_router, capabilities_router, inference_limiter, model_usage_router, questions_router,
+    spawn_questions,
 };
 use ratatoskr_service_runtime::{Readiness, Supervisor};
 use tokio_util::sync::CancellationToken;
@@ -589,6 +590,7 @@ async fn serve_listeners(
     let api = axum::serve(
         listeners.api,
         api_router(database, metrics, retriever, result_reader_secret)
+            .merge(capabilities_router(&questions))
             .merge(model_usage_router(model_usage))
             .merge(questions_router(questions)),
     )

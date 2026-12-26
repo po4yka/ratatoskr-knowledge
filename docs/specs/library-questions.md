@@ -116,6 +116,9 @@ The checks do not prove that a passage says what a statement claims. The passage
 `RATATOSKR__QUESTIONS__ENABLED` is false by default. When it is true, the OpenRouter provider is required. When it is
 false, no question is taken or answered, and stored ones can still be read and deleted.
 
+`GET /v1/capabilities` names `library.ask` exactly when questions are enabled, next to `library.search` and
+`library.read_state`, which are always there.
+
 ## Passages
 
 - A passage is a piece of one search entry as the [chunk policy](embedding-search.md#chunks) cuts it, without the

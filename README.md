@@ -438,7 +438,7 @@ pagination. This is a loopback adapter for Platform, not a public client API. It
 contract is `docs/specs/library-search-read-state.md` of `ratatoskr-workspace`.
 `GET /v1/capabilities` is the bounded loopback document Platform samples; it names both
 `library.search` and `library.read_state`, and a partial document is not sufficient for either
-public capability.
+public capability. It names `library.ask` as well when questions are enabled.
 
 Highlights include only source revision identity, a stable Document IR block id, Unicode-scalar
 offsets, and style (`yellow`, `green`, `blue`, `pink`, `purple`, or `underline`). The command
