@@ -106,6 +106,7 @@ Each classified answer keeps its HTTP status.
 | Daily cost, micro-US dollars | 5000000 | 2000000 |
 | Monthly cost, micro-US dollars | 50000000 | 20000000 |
 
+- [Model usage](model-usage.md) shows the use of each limit and the ledger by day to the owner of the installation.
 - The owner of the refused work gets one `platform.notification.raised.v1` of the class `budget_reached` for
   each limit (new work, archive work or embeddings), ceiling (tokens or cost) and window (UTC day or month). Its text
   names the limit. `knowledge.budget_notices` keeps the window that was

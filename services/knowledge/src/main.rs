@@ -9,12 +9,12 @@ use std::time::Duration;
 use ratatoskr_knowledge::{
     BlobStore, BudgetLedger, BudgetLimits, ChunkPolicy, Config, ControlledEmbeddings, Database,
     DeletionReceipt, EmbeddingsSettings, HttpEmbeddings, HybridRetriever, Indexer, IndexerLimits,
-    IndexingIdentity, RateLimiter, ResultReaderSecret, RetryPolicy, TokenPrices,
+    IndexingIdentity, ModelUsage, RateLimiter, ResultReaderSecret, RetryPolicy, TokenPrices,
     collect_pending_blobs, init_telemetry,
 };
 use ratatoskr_knowledge_service::{
     BusWorkers, HybridSearchRetriever, Lifecycle, Listener, Metrics, admin_router, api_router,
-    inference_limiter,
+    inference_limiter, model_usage_router,
 };
 use ratatoskr_service_runtime::{Readiness, Supervisor};
 use tokio_util::sync::CancellationToken;
@@ -89,6 +89,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             metrics,
             retriever,
             result_reader_secret: config.channel_recap.result_reader_service_secret.clone(),
+            model_usage: ModelUsage::new(database.clone(), &config),
         },
         &shutdown,
         shutdown_timeout,
@@ -442,12 +443,7 @@ fn build_embeddings_stack(
         settings,
         limiter: Arc::new(RateLimiter::new(spacing)),
         ledger: BudgetLedger::new(database.pool().clone()),
-        limits: BudgetLimits {
-            daily_tokens: config.limits.embeddings_daily_token_budget,
-            monthly_tokens: config.limits.embeddings_monthly_token_budget,
-            daily_cost_micro_usd: config.limits.embeddings_daily_cost_micro_usd,
-            monthly_cost_micro_usd: config.limits.embeddings_monthly_cost_micro_usd,
-        },
+        limits: config.limits.embeddings_budget(),
         prices: TokenPrices {
             input_micro_usd_per_mtoken: embeddings.input_micro_usd_per_mtoken,
             output_micro_usd_per_mtoken: 0,
@@ -556,6 +552,7 @@ struct Planes {
     metrics: Arc<Metrics>,
     retriever: Option<Arc<HybridSearchRetriever>>,
     result_reader_secret: Option<ResultReaderSecret>,
+    model_usage: ModelUsage,
 }
 
 /// Serves both listeners until a signal begins the shutdown, then waits for both to
@@ -572,6 +569,7 @@ async fn serve_listeners(
         metrics,
         retriever,
         result_reader_secret,
+        model_usage,
     } = planes;
     let operator = axum::serve(
         listeners.operator,
@@ -581,7 +579,8 @@ async fn serve_listeners(
     .into_future();
     let api = axum::serve(
         listeners.api,
-        api_router(database, metrics, retriever, result_reader_secret),
+        api_router(database, metrics, retriever, result_reader_secret)
+            .merge(model_usage_router(model_usage)),
     )
     .with_graceful_shutdown(shutdown.clone().cancelled_owned())
     .into_future();

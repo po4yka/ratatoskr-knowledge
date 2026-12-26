@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use ratatoskr_knowledge::{
-    BudgetLedger, BudgetLimits, Config, ControlledProvider, Database, ExtractiveArticleProvider,
+    BudgetLedger, Config, ControlledProvider, Database, ExtractiveArticleProvider,
     GenerationRequest, IngestProviderMode, LlmProvider, OpenRouterProvider, OpenRouterSettings,
     ProviderFailure, ProviderIdentity, ProviderResponse, RateLimiter, RetryPolicy, SpendControls,
     TokenPrices,
@@ -70,18 +70,8 @@ pub(crate) fn openrouter_provider(
         limiter,
         BudgetLedger::new(database.pool().clone()),
         SpendControls {
-            limits: BudgetLimits {
-                daily_tokens: config.limits.provider_daily_token_budget,
-                monthly_tokens: config.limits.provider_monthly_token_budget,
-                daily_cost_micro_usd: config.limits.provider_daily_cost_micro_usd,
-                monthly_cost_micro_usd: config.limits.provider_monthly_cost_micro_usd,
-            },
-            archive_limits: BudgetLimits {
-                daily_tokens: config.limits.archive_daily_token_budget,
-                monthly_tokens: config.limits.archive_monthly_token_budget,
-                daily_cost_micro_usd: config.limits.archive_daily_cost_micro_usd,
-                monthly_cost_micro_usd: config.limits.archive_monthly_cost_micro_usd,
-            },
+            limits: config.limits.new_work_budget(),
+            archive_limits: config.limits.archive_budget(),
             prices,
             max_output_tokens: config.limits.provider_max_output_tokens,
         },

@@ -23,7 +23,8 @@ only `knowledge.*` objects:
 - `provider_usage` records one row per provider call that can be billed, with purpose (inference for
   new work, archive or embeddings), provider, model, input and output
   tokens, estimated cost in micro-US dollars, and recording time, indexed for UTC day and month
-  windows that back the pre-call spend ceilings.
+  windows that back the pre-call spend ceilings, and by time for the [report](specs/model-usage.md). No row is
+  removed later, except the one of a call that was not billed.
 - `channel_recap_inbox` deduplicates transport and semantic owner/run/manifest requests;
 - `channel_recap_runs` carries monotonic manifest, context, provider, persistence, and terminal
   states plus the immutable analysis identity;

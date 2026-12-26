@@ -7,6 +7,7 @@ mod admin;
 mod api;
 mod api_analyses;
 mod api_library;
+mod api_usage;
 mod bus;
 mod cancels;
 mod channel_recap;
@@ -25,6 +26,7 @@ use ratatoskr_knowledge::{ControlledEmbeddings, HttpEmbeddings, HybridRetriever}
 
 pub use admin::{Lifecycle, Listener, admin_router};
 pub use api::{CHANNEL_DIGEST_RESULT_ROUTE, api_router};
+pub use api_usage::model_usage_router;
 pub use ingest::{EVENTS_STREAM, IngestFamily, TERMINAL_DELIVERY};
 pub use metrics::Metrics;
 pub use provider_runtime::{IngestProvider, ProviderRuntimeError, inference_limiter};

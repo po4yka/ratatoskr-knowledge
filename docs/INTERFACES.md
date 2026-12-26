@@ -23,6 +23,8 @@ routes the Knowledge domain API to) exposes only:
 - `POST /internal/user-content/command`, every change of the user content;
 - `GET /internal/user-content/tags`, `GET /internal/user-content/collections` and
   `GET /internal/user-content/collection`, the lists of the [user content](specs/user-content.md);
+- `GET /internal/model-usage?days=<n>`, what the models cost the whole installation, without a tenant and
+  for its owner only ([model usage](specs/model-usage.md));
 - `GET /internal/channel-digest-results/{analysis_id}` when the dedicated result-reader secret is
   configured.
 
