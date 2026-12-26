@@ -63,7 +63,7 @@ fn config(chat: &FakeTransport, vectors: Option<&FakeTransport>, price: u64) -> 
 
 async fn report(config: &Config) -> Outcome<(bool, String)> {
     let mut output = Vec::new();
-    let passed = check::run(config, &mut output).await?;
+    let passed = check::run(config, None, &mut output).await?;
     let report = String::from_utf8(output)?;
     assert!(!report.contains("LEAKME"), "{report}");
     for question in questions()? {
@@ -168,7 +168,29 @@ async fn a_dear_model_is_not_called_and_a_free_one_has_no_bound() -> Outcome<()>
     assert!(bread.contains(" reason=limit_reached "), "{bread}");
     assert_eq!(model.request_count()?, 0);
 
-    let free = check::run(&config(&model, None, 0)?, &mut Vec::new()).await;
+    let free = check::run(&config(&model, None, 0)?, None, &mut Vec::new()).await;
     assert!(free.is_err_and(|error| error.to_string().contains("bound")));
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_questions_of_one_kind_can_be_asked_again() -> Outcome<()> {
+    let model = FakeTransport::start(chat(&json!({"statements": []}))).await?;
+    let arguments = ["no_answer".to_owned(), "2".to_owned()];
+    let mut output = Vec::new();
+    let repeated = check::repeated(&arguments)?;
+    assert!(check::run(&config(&model, None, 1)?, repeated, &mut output).await?);
+    let report = String::from_utf8(output)?;
+    assert_eq!(report.matches("question=n-piano ").count(), 2, "{report}");
+    assert!(
+        line(&report, "total ")?.contains(" questions=16/16 "),
+        "{report}"
+    );
+
+    assert_eq!(check::repeated(&[])?, None);
+    for wrong in [&["no_answer"][..], &["any", "2"], &["no_answer", "0"]] {
+        let wrong: Vec<String> = wrong.iter().map(|word| (*word).to_owned()).collect();
+        assert!(check::repeated(&wrong).is_err(), "{wrong:?}");
+    }
     Ok(())
 }

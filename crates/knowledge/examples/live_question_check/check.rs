@@ -2,6 +2,7 @@
 
 use std::cmp::Ordering;
 use std::io::Write;
+use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -58,8 +59,24 @@ struct Found {
     best_other: Option<f32>,
 }
 
+/// Reads the arguments `<kind> <times>`: the kind of the questions to ask, and how often each.
+pub(crate) fn repeated(arguments: &[String]) -> Outcome<Option<(Kind, NonZeroUsize)>> {
+    match arguments {
+        [] => Ok(None),
+        [kind, times] => {
+            let kind = serde_json::from_value(serde_json::Value::from(kind.as_str()))?;
+            Ok(Some((kind, times.parse()?)))
+        }
+        _ => Err("give no argument, or a kind such as cross_language and a number".into()),
+    }
+}
+
 /// Runs the check, writes the result and the answer of each question, and returns whether all of them passed.
-pub(crate) async fn run(config: &Config, output: &mut dyn Write) -> Outcome<bool> {
+pub(crate) async fn run(
+    config: &Config,
+    repeated: Option<(Kind, NonZeroUsize)>,
+    output: &mut dyn Write,
+) -> Outcome<bool> {
     let database = TestDatabase::create().await?;
     let tenant = support::tenant();
     let policy = ChunkPolicy::new(
@@ -73,6 +90,10 @@ pub(crate) async fn run(config: &Config, output: &mut dyn Write) -> Outcome<bool
             store(&database, &tenant, source).await?;
         }
         asked.push(question);
+    }
+    if let Some((kind, times)) = repeated {
+        asked.retain(|question| question.kind == kind);
+        asked = vec![asked; times.get()].concat();
     }
     let chunks = fill(config, &database, &tenant, policy).await?;
     let embeddings = || embeddings(config, &handle);
