@@ -154,6 +154,7 @@ async fn nothing_found_passes_only_for_a_question_without_an_answer() -> Outcome
     assert!(bread.contains(" result=fail:state "), "{bread}");
     assert!(bread.contains(" own_similarity=none "), "{bread}");
     let total = line(&report, "total ")?;
+    assert!(total.contains(" repairs=0 "), "{total}");
     let calls = format!(" calls={} ", model.request_count()?);
     assert!(total.contains(&calls), "{total}");
     assert!(total.ends_with(" bound_micro_usd=180000"), "{total}");
@@ -192,5 +193,23 @@ async fn the_questions_of_one_kind_can_be_asked_again() -> Outcome<()> {
         let wrong: Vec<String> = wrong.iter().map(|word| (*word).to_owned()).collect();
         assert!(check::repeated(&wrong).is_err(), "{wrong:?}");
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_last_line_counts_the_repairs() -> Outcome<()> {
+    let damaged = json!({"statements": [{"text": "It is so. Natural:", "passages": [1]}]});
+    let model = FakeTransport::start(chat(&damaged)).await?;
+    let repeated = check::repeated(&["no_answer".to_owned(), "1".to_owned()])?;
+    let mut output = Vec::new();
+    assert!(!check::run(&config(&model, None, 1)?, repeated, &mut output).await?);
+    let report = String::from_utf8(output)?;
+    let total = line(&report, "total ")?;
+    let found = report.matches(" reason=invalid_answer ").count();
+    assert!(found > 0, "{report}");
+    assert!(
+        total.contains(&format!(" calls={} repairs={found} ", 2 * found)),
+        "{total}"
+    );
     Ok(())
 }

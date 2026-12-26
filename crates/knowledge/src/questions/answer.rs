@@ -15,6 +15,9 @@ pub const QUESTION_PROMPT_VERSION: &str = "question_prompt_v1";
 /// The words in a row that two texts do not share by chance.
 const COPIED_WORDS: usize = 8;
 
+/// The characters of a statement. The provider cuts a longer one there.
+const STATEMENT_CHARACTERS: usize = 400;
+
 /// One statement of an answer.
 #[derive(
     Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
@@ -23,7 +26,7 @@ const COPIED_WORDS: usize = 8;
 #[schemars(deny_unknown_fields)]
 pub struct AnswerStatement {
     /// What the passages say, in the language of the question.
-    #[schemars(length(min = 1, max = 400))]
+    #[schemars(length(min = 1, max = STATEMENT_CHARACTERS))]
     pub text: String,
     /// The numbers of the passages that say it.
     #[schemars(length(min = 1, max = 4))]
@@ -100,7 +103,7 @@ fn answer_schema() -> Result<serde_json::Value, serde_json::Error> {
 ///
 /// Returns the closed code of the rule that the answer breaks: `json_syntax`, `nul_character`,
 /// `schema`, `passage` for a number that was not sent or that comes twice, `link` for an address in
-/// a statement, and `uncited` for words that stand only in a passage that the statement does not
+/// a statement, `unfinished` for a statement that breaks off, and `uncited` for words that stand only in a passage that the statement does not
 /// cite.
 pub fn validate_question_answer(
     bytes: &[u8],
@@ -129,6 +132,9 @@ pub fn validate_question_answer(
         if holds_address(&statement.text) {
             return Err("link");
         }
+        if breaks_off(&statement.text) {
+            return Err("unfinished");
+        }
         if copies_uncited(&statement.text, question, passages, &cited) {
             return Err("uncited");
         }
@@ -153,6 +159,20 @@ fn holds_address(text: &str) -> bool {
                     && zone.chars().count() > 1
                     && zone.chars().all(char::is_alphabetic)
             })
+}
+
+/// Whether the text stops before its end: it announces something that does not come, or it has the
+/// full length without the end of a sentence, because the schema cut it. The schema leaves the model
+/// no place for a remark, and one inside a statement ends like this.
+fn breaks_off(text: &str) -> bool {
+    let end = text.trim_end();
+    if end.ends_with(['{', '[', '(', ':', ',', ';']) {
+        return true;
+    }
+    text.chars().count() >= STATEMENT_CHARACTERS
+        && !end
+            .trim_end_matches(['"', '\'', '”', '“', '’', '»', ')', ']'])
+            .ends_with(['.', '!', '?', '…'])
 }
 
 /// Whether the text repeats a run of words of a passage that it does not cite. A run that a cited

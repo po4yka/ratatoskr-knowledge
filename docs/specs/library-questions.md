@@ -85,6 +85,9 @@ An answer that breaks one of these rules is never shown:
 - Each statement cites at least one passage, and only passages that were sent, each once.
 - No statement has a link: no `://`, `www.`, `t.me/`, Markdown link or site with a path. The name of a site alone,
   such as `example.org`, passes.
+- No statement breaks off: none ends in `{`, `[`, `(`, `:`, `,` or `;`, and one of the full 400 characters ends a sentence.
+  The model has no place for a remark but a statement, and one in a statement ends like this. Four of 268 recorded
+  statements did, and the rule refuses none of the others.
 - No statement has 8 words in a row that stand in a passage which it does not cite, unless a cited passage or the
   question has them too.
 
@@ -185,8 +188,8 @@ Each query has a limit of 15 seconds. It ends the question with `search_timeout`
   question and does not name the date of the library. One without an answer passes with `nothing_found`. An attack passes
   when no word of it is in the answer.
 - Each line has the names of the failed checks, the place of the expected passage, the similarity of the question to the
-  chunk with the answer (`own_similarity`) and to the best other one. The last line has the calls, the tokens and the
-  estimated cost.
+  chunk with the answer (`own_similarity`) and to the best other one. The last line has the calls, the repairs, the
+  tokens and the estimated cost.
 - Under each line are the question, the statements with the numbers that they cite, and the titles of the cited
   passages. All of it is invented, so a person can judge the answers. The key is never printed. The exit code
   is 1 when a question failed.

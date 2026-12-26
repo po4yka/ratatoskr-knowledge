@@ -740,6 +740,43 @@ fn an_answer_is_checked_against_what_was_sent() {
     assert_eq!(broken.map(|_| ()), Err("json_syntax"));
 }
 
+/// The model has no place for remarks, so it can put them in a statement, until the schema cuts it.
+#[test]
+fn a_statement_that_does_not_end_is_refused() {
+    let check = |text: &str| {
+        validate_question_answer(
+            says(text, &[1]).to_string().as_bytes(),
+            "When?",
+            &[passage(1, HARBOUR)],
+        )
+        .map(|_| ())
+    };
+    let padded = |end: &str| format!("{}{end}", "a".repeat(400 - end.chars().count()));
+    for text in [
+        "Хлеб пекут пятьдесят минут. Проверьте схему. Исправленный JSON: {".to_owned(),
+        "The network works again. Natural:".to_owned(),
+        "The network works again. Natural: \n".to_owned(),
+        padded(" Ugh, let me redo: Fall: they swim to tropical islands, roughly 5"),
+        padded(" The page asks the reader to open a si"),
+        padded(" Кит рождается у остро"),
+    ] {
+        assert_eq!(check(&text), Err("unfinished"), "{text}");
+    }
+    for text in [
+        "It opens at nine.".to_owned(),
+        "The sign says «открыто.»".to_owned(),
+        "`--days`".to_owned(),
+        "f(x)".to_owned(),
+        "42".to_owned(),
+        "a".repeat(399),
+        padded(" It opens at nine."),
+        padded(" (It opens at nine!)"),
+        padded(" The sign says “open…”"),
+    ] {
+        assert_eq!(check(&text), Ok(()), "{text}");
+    }
+}
+
 /// A passage cannot end its line, so it cannot add a passage or a question of its own.
 #[test]
 fn a_passage_cannot_forge_another_one() -> Outcome<()> {
