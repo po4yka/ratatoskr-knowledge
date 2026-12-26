@@ -345,6 +345,9 @@ async fn resumes_from_schema_validated() -> Result<(), Box<dyn std::error::Error
 #[tokio::test]
 async fn resumes_from_repaired() -> Result<(), Box<dyn std::error::Error>> {
     resume_from_repaired("schema", "no other property").await?;
+    resume_from_repaired("language", "in the language that").await?;
+    resume_from_repaired("wordless", "in words").await?;
+    resume_from_repaired("unfinished", "whole sentences").await?;
     resume_from_repaired("grounding", "revision_ref").await
 }
 

@@ -830,5 +830,6 @@ const fn validation_code(error: ChannelRecapResultError) -> &'static str {
         ChannelRecapResultError::Citation
         | ChannelRecapResultError::Linkage
         | ChannelRecapResultError::ForbiddenLink => "grounding",
+        ChannelRecapResultError::Text(fault) => fault.code(),
     }
 }

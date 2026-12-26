@@ -8,8 +8,9 @@ use ratatoskr_knowledge::test_support::recap::{
 use ratatoskr_knowledge::test_support::{TemporaryBlobRoot, TestDatabase};
 use ratatoskr_knowledge::{
     BlobStore, ChannelRecapContextPolicy, ChannelRecapOutputLanguage, ChannelRecapPipeline,
-    ChannelRecapWarning, ScriptedProvider, build_channel_recap_provider_request,
-    prepare_channel_recap_context, validate_channel_recap_model_output,
+    ChannelRecapWarning, PreparedChannelRecapContext, ScriptedProvider,
+    build_channel_recap_provider_request, prepare_channel_recap_context,
+    validate_channel_recap_model_output,
 };
 
 fn policy(max_characters: usize) -> ChannelRecapContextPolicy {
@@ -18,6 +19,26 @@ fn policy(max_characters: usize) -> ChannelRecapContextPolicy {
         max_channels: 20,
         max_characters,
     }
+}
+
+/// The scripted output of a recap in Russian.
+fn russian_output(context: &PreparedChannelRecapContext) -> serde_json::Value {
+    let mut output = model_output(context, &[]);
+    for (place, text) in [
+        (
+            "/overview",
+            "Источник рассказывает об одном событии в гавани.",
+        ),
+        (
+            "/topics/0/summary",
+            "Краткое изложение по одному полному сообщению.",
+        ),
+    ] {
+        if let Some(value) = output.pointer_mut(place) {
+            *value = text.into();
+        }
+    }
+    output
 }
 
 /// A real model returns only the text it authored. The stored recap still carries the run's
@@ -35,7 +56,7 @@ async fn model_output_without_digest_language_or_coverage_composes_and_validates
     .await?;
     let context = prepare_channel_recap_context(&seeded.verified, policy(100_000))?;
     let provider = ScriptedProvider::new([Ok(provider_response(
-        &model_output(&context, &[]),
+        &russian_output(&context),
         "scripted-compose",
     )?)]);
     let root = TemporaryBlobRoot::create().await?;
@@ -160,7 +181,7 @@ async fn provider_request_carries_the_requested_language_and_a_model_output_sche
     assert_eq!(request.output_language, ChannelRecapOutputLanguage::Ru);
 
     let provider = ScriptedProvider::new([Ok(provider_response(
-        &model_output(&context, &[]),
+        &russian_output(&context),
         "scripted-language",
     )?)]);
     let root = TemporaryBlobRoot::create().await?;
@@ -237,15 +258,16 @@ async fn an_accepted_recap_is_the_contract_document_without_a_loss()
     assert_eq!((citations.len(), context.omitted_count), (10, 1));
     // The bounds count characters, and each of these has two bytes.
     let text = |length: usize| "ж".repeat(length);
+    let sentence = |length: usize| format!("{}.", text(length - 1));
     let topic = serde_json::json!({
-        "label": text(80), "summary": text(400), "citations": citations
+        "label": text(80), "summary": sentence(400), "citations": citations
     });
     let item = serde_json::json!({
-        "title": text(160), "summary": text(320), "citations": citations
+        "title": text(160), "summary": sentence(320), "citations": citations
     });
     let longest = serde_json::json!({
         "headline": text(160),
-        "overview": text(1_600),
+        "overview": sentence(1_600),
         "topics": vec![topic; 5],
         "notable_items": vec![item; 5],
         "warnings": [
@@ -254,7 +276,7 @@ async fn an_accepted_recap_is_the_contract_document_without_a_loss()
         ]
     });
 
-    for answer in [model_output(&context, &[]), longest] {
+    for answer in [russian_output(&context), longest] {
         let stored = serde_json::to_value(validate_channel_recap_model_output(
             &answer,
             &context,
@@ -278,7 +300,7 @@ async fn an_answer_with_nul_is_repaired_before_it_is_stored()
     let sources = vec![fixture_source(601, 1, "bounded composition fixture")];
     let seeded = seed_recap_run(&database.database, sources, "ru").await?;
     let context = prepare_channel_recap_context(&seeded.verified, policy(100_000))?;
-    let clean = model_output(&context, &[]);
+    let clean = russian_output(&context);
     let mut dirty = clean.clone();
     dirty["headline"] = "Grounded\u{0}recap".into();
     let provider = ScriptedProvider::new([

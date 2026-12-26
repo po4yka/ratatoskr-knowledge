@@ -85,9 +85,9 @@ An answer that breaks one of these rules is never shown:
 - Each statement cites at least one passage, and only passages that were sent, each once.
 - No statement has a link: no `://`, `www.`, `t.me/`, Markdown link or site with a path. The name of a site alone,
   such as `example.org`, passes.
-- No statement breaks off: none ends in `{`, `[`, `(`, `:`, `,` or `;`, and one of the full 400 characters ends a sentence.
-  The model has no place for a remark but a statement, and one in a statement ends like this. Four of 268 recorded
-  statements did, and the rule refuses none of the others.
+- The [rules for the own texts of the model](analysis-runs.md#rules-for-the-own-texts-of-the-model) hold: no statement is
+  without a word or breaks off, and the answer is in the script of the question. A question of one or two words asks for
+  no script, because it can be a name.
 - No statement has 8 words in a row that stand in a passage which it does not cite, unless a cited passage or the
   question has them too.
 

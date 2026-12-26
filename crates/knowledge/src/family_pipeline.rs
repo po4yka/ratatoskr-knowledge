@@ -795,5 +795,6 @@ const fn validation_code(error: FamilyValidationError) -> &'static str {
         FamilyValidationError::Citation => "message_id",
         FamilyValidationError::Excerpt => "excerpt",
         FamilyValidationError::Evidence => "evidence",
+        FamilyValidationError::Text(fault) => fault.code(),
     }
 }

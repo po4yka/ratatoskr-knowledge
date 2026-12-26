@@ -1,7 +1,8 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::PreparedContext;
+use crate::text_rules::{OwnTexts, POINT_CHARACTERS, SUMMARY_CHARACTERS, Script};
+use crate::{PreparedContext, TextFault};
 
 /// Strict version-one article analysis.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -9,7 +10,7 @@ use crate::PreparedContext;
 #[schemars(deny_unknown_fields)]
 pub struct ArticleAnalysis {
     /// Human-readable source-grounded summary.
-    #[schemars(length(min = 1, max = 2_000))]
+    #[schemars(length(min = 1, max = SUMMARY_CHARACTERS))]
     pub summary: String,
     /// Ordered source-grounded key points.
     #[schemars(length(min = 1, max = 10))]
@@ -22,7 +23,7 @@ pub struct ArticleAnalysis {
 #[schemars(deny_unknown_fields)]
 pub struct KeyPoint {
     /// Human-readable key point text.
-    #[schemars(length(min = 1, max = 500))]
+    #[schemars(length(min = 1, max = POINT_CHARACTERS))]
     pub text: String,
     /// Unique zero-based indexes into the supplied Document IR blocks.
     #[schemars(length(min = 1, max = 8))]
@@ -45,6 +46,9 @@ pub enum ArticleValidationError {
     /// A citation is duplicate or not present in provider-visible context.
     #[error("the article response contains an invalid citation")]
     Citation,
+    /// A text of the model breaks a rule for its own texts.
+    #[error("the article response has a text that breaks a rule")]
+    Text(TextFault),
 }
 
 /// Generates the canonical version-one article JSON Schema.
@@ -96,4 +100,26 @@ pub fn validate_article_citations(
         }
     }
     Ok(())
+}
+
+/// Applies the rules for the own texts of the model after structural validation.
+///
+/// # Errors
+///
+/// Returns [`ArticleValidationError::Text`] with the rule that a text breaks.
+pub fn validate_article_texts(
+    article: &ArticleAnalysis,
+    context: &PreparedContext,
+) -> Result<(), ArticleValidationError> {
+    let points = article.key_points.iter();
+    OwnTexts {
+        script: Script::of_source(&context.prose()),
+        summary: Some((&article.summary, SUMMARY_CHARACTERS)),
+        points: points
+            .map(|point| (point.text.as_str(), POINT_CHARACTERS))
+            .collect(),
+        names: Vec::new(),
+    }
+    .check()
+    .map_err(ArticleValidationError::Text)
 }

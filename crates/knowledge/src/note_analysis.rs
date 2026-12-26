@@ -10,7 +10,8 @@ use sha2::{Digest as _, Sha256};
 use tokio::io::AsyncReadExt as _;
 
 use crate::GenerationRequest;
-use crate::family_analysis::{FamilyValidationError, validate_schema};
+use crate::family_analysis::{FamilyValidationError, check_texts, validate_schema};
+use crate::text_rules::SUMMARY_CHARACTERS;
 
 const NOTE_SYSTEM: &str = include_str!("../../../prompts/note-analysis.v1/system.txt");
 const NOTE_TASK: &str = include_str!("../../../prompts/note-analysis.v1/task.txt");
@@ -32,7 +33,7 @@ const NOTE_LEAD_CHARACTERS: usize = 280;
 #[schemars(deny_unknown_fields)]
 pub struct NoteAnalysis {
     /// Grounded summary of this note only.
-    #[schemars(length(min = 1, max = 2_000))]
+    #[schemars(length(min = 1, max = SUMMARY_CHARACTERS))]
     pub summary: String,
     /// Bounded topics that the note text supports.
     #[schemars(length(max = 12))]
@@ -147,6 +148,7 @@ pub fn validate_note_analysis(
     if !text.contains(&analysis.evidence_excerpt) {
         return Err(FamilyValidationError::Excerpt);
     }
+    check_texts(text, &analysis.summary, &analysis.topics)?;
     Ok(analysis)
 }
 

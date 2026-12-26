@@ -62,6 +62,7 @@ A run moves only through these states. `failed` is always an explicit state.
 | `excerpt` (repository, social post, archive project, note) | the [rule of the passage](#rules-that-the-prompts-share) |
 | `message_id` (archive conversation) | only an id of a supplied message |
 | `evidence` (repository) | when `readme_evidence` is `present` and when `absent` |
+| `wordless`, `language`, `unfinished` | the [rule for the own texts](#rules-for-the-own-texts-of-the-model) |
 | `grounding` (channel recap) | only a supplied `revision_ref`, no repeated warning, no link |
 
 - An answer with U+0000 in a string is invalid (`nul_character`) and gets its one repair, because PostgreSQL
@@ -75,7 +76,25 @@ A run moves only through these states. `failed` is always an explicit state.
 - The rule of the passage goes to every family that has an `evidence_excerpt`. The excerpt is one continuous passage,
   copied character by character from one place, about one sentence long. It has no joined parts, no ellipsis in place of
   words and no field label.
-- The validation checks the passage and not the language. An excerpt that is not an exact part of the source is refused
-  and never corrected, also when only the white space differs. An answer in another language is accepted.
+- The validation checks the passage. An excerpt that is not an exact part of the source is refused
+  and never corrected, also when only the white space differs.
 
-Tests: `crates/knowledge/tests/prompt_rules.rs`.
+## Rules for the own texts of the model
+
+These rules hold in every family and in the [answers to questions](library-questions.md#checks-of-an-answer). They never
+look at a quoted excerpt. Stored texts are not checked again.
+
+- **`wordless`:** each text has a letter or a digit. This holds for a summary, key point, decision, topic, headline, label
+  and title.
+- **`unfinished`:** a summary, key point or decision does not break off. It breaks off when it ends in `{`, `[`, `(`, `:`,
+  `,` or `;`. It also does when it does not end a sentence and has its maximum length, or holds the end of an earlier
+  sentence. A closing quote or bracket can follow the end of a sentence. A short word before the mark, as in `Dr. Smith`,
+  and a small letter after it are no end of a sentence. A text without any sentence end, such as `--days`, is good.
+- **`language`:** the summary, and the other sentences together, are in the script of the source. Only Cyrillic and Latin
+  are told apart. The rule refuses a text of at least 40 letters when three quarters of them are of the other script. The
+  source says a script when it has at least 40 letters and 90 % of them are of one script. Code, addresses and the names
+  of our own fields do not count. A mixed source asks for no script, and neither does a conversation whose attachments
+  change the result.
+- The command of a channel recap names its language, so the posts do not decide it.
+
+Tests: `crates/knowledge/tests/prompt_rules.rs`, `crates/knowledge/tests/text_rules.rs`.

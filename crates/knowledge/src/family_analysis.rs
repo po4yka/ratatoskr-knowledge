@@ -4,7 +4,8 @@ use ratatoskr_ai_archive_contracts::{AiAuthorRole, AiContentPart, AiMessage, AiP
 use ratatoskr_github_contracts::{RepositoryAnalysisAttributes, RepositoryAnalysisRequested};
 use ratatoskr_social_contracts::SocialSourceSnapshot;
 
-use crate::{ArchiveContext, GenerationRequest};
+use crate::text_rules::{OwnTexts, POINT_CHARACTERS, SUMMARY_CHARACTERS, Script};
+use crate::{ArchiveContext, GenerationRequest, TextFault};
 
 const SOCIAL_SYSTEM: &str = include_str!("../../../prompts/social-analysis.v1/system.txt");
 const SOCIAL_TASK: &str = include_str!("../../../prompts/social-analysis.v1/task.txt");
@@ -24,7 +25,7 @@ const REPOSITORY_TASK: &str = include_str!("../../../prompts/repository-analysis
 #[schemars(deny_unknown_fields)]
 pub struct RepositoryAnalysis {
     /// Grounded explanation of the repository's purpose and current shape.
-    #[schemars(length(min = 1, max = 2_000))]
+    #[schemars(length(min = 1, max = SUMMARY_CHARACTERS))]
     pub summary: String,
     /// Bounded technologies or domains supported by metadata or README evidence.
     #[schemars(length(max = 12))]
@@ -56,7 +57,7 @@ pub enum RepositoryReadmeEvidence {
 #[schemars(deny_unknown_fields)]
 pub struct SocialAnalysis {
     /// Grounded summary of this post only; linked material is not source evidence.
-    #[schemars(length(min = 1, max = 2_000))]
+    #[schemars(length(min = 1, max = SUMMARY_CHARACTERS))]
     pub summary: String,
     /// Bounded topics explicitly grounded in the normalized post.
     #[schemars(length(max = 12))]
@@ -88,7 +89,7 @@ pub enum SocialConfidence {
 #[schemars(deny_unknown_fields)]
 pub struct ArchiveAnalysis {
     /// Grounded conversation-level summary.
-    #[schemars(length(min = 1, max = 2_000))]
+    #[schemars(length(min = 1, max = SUMMARY_CHARACTERS))]
     pub summary: String,
     /// Message identities that ground the conversation-level summary.
     #[schemars(length(min = 1, max = 20))]
@@ -106,7 +107,7 @@ pub struct ArchiveAnalysis {
 #[schemars(deny_unknown_fields)]
 pub struct ArchiveDecision {
     /// Bounded decision statement.
-    #[schemars(length(min = 1, max = 500))]
+    #[schemars(length(min = 1, max = POINT_CHARACTERS))]
     pub text: String,
     /// Provider message identifier from the supplied conversation only.
     #[schemars(length(min = 1, max = 256))]
@@ -121,7 +122,7 @@ pub struct ArchiveDecision {
 #[schemars(deny_unknown_fields)]
 pub struct ArchiveProjectAnalysis {
     /// Grounded project-level summary.
-    #[schemars(length(min = 1, max = 2_000))]
+    #[schemars(length(min = 1, max = SUMMARY_CHARACTERS))]
     pub summary: String,
     /// Bounded topics explicitly grounded in project metadata.
     #[schemars(length(max = 12))]
@@ -273,6 +274,12 @@ pub fn validate_repository_analysis(
     if !readme.is_some_and(|text| text.contains(&analysis.evidence_excerpt)) && !metadata_matches {
         return Err(FamilyValidationError::Excerpt);
     }
+    let description = request.repository_attributes.description.as_ref();
+    let source = [
+        description.map_or("", |text| text.as_str()),
+        readme.unwrap_or_default(),
+    ];
+    check_texts(&source.join("\n"), &analysis.summary, &analysis.topics)?;
     Ok(analysis)
 }
 
@@ -325,6 +332,8 @@ pub fn validate_social_analysis(
     {
         return Err(FamilyValidationError::Excerpt);
     }
+    let source = snapshot.text.as_ref().map_or("", |text| text.as_str());
+    check_texts(source, &analysis.summary, &analysis.topics)?;
     Ok(analysis)
 }
 
@@ -414,6 +423,7 @@ pub fn validate_archive_project_analysis(
     {
         return Err(FamilyValidationError::Excerpt);
     }
+    check_texts(&metadata.join("\n"), &analysis.summary, &analysis.topics)?;
     Ok(analysis)
 }
 
@@ -440,7 +450,28 @@ pub fn validate_archive_analysis(
     if cited.any(|message_id| !context.has(message_id)) {
         return Err(FamilyValidationError::Citation);
     }
+    let decisions = analysis.decisions.iter();
+    OwnTexts {
+        script: context.script(),
+        summary: Some((&analysis.summary, SUMMARY_CHARACTERS)),
+        points: decisions
+            .map(|decision| (decision.text.as_str(), POINT_CHARACTERS))
+            .collect(),
+        names: Vec::new(),
+    }
+    .check()?;
     Ok(analysis)
+}
+
+/// Checks the texts of a family that has a summary and topics.
+pub(crate) fn check_texts(source: &str, summary: &str, topics: &[String]) -> Result<(), TextFault> {
+    OwnTexts {
+        script: Script::of_source(source),
+        summary: Some((summary, SUMMARY_CHARACTERS)),
+        points: Vec::new(),
+        names: topics.iter().map(String::as_str).collect(),
+    }
+    .check()
 }
 
 /// Validation failure for a family-specific model response.
@@ -465,6 +496,9 @@ pub enum FamilyValidationError {
     /// The result claims a source-evidence state different from the supplied source.
     #[error("the family response claims unavailable evidence")]
     Evidence,
+    /// A text of the model breaks a rule for its own texts.
+    #[error("the family response has a text that breaks a rule")]
+    Text(TextFault),
 }
 
 pub(crate) fn validate_schema(
@@ -478,4 +512,10 @@ pub(crate) fn validate_schema(
     validator
         .validate(value)
         .map_err(|_| FamilyValidationError::Structural)
+}
+
+impl From<TextFault> for FamilyValidationError {
+    fn from(fault: TextFault) -> Self {
+        Self::Text(fault)
+    }
 }

@@ -4,6 +4,7 @@ use std::collections::HashSet;
 
 use crate::family_analysis::validate_schema;
 use crate::nul_text::holds_nul;
+use crate::text_rules::{OwnTexts, Script, TextFault};
 use crate::{AnalysisWork, GenerationRequest, LibraryFamily};
 
 const SYSTEM: &str = include_str!("../../../../prompts/question-answer.v1/system.txt");
@@ -103,7 +104,7 @@ fn answer_schema() -> Result<serde_json::Value, serde_json::Error> {
 ///
 /// Returns the closed code of the rule that the answer breaks: `json_syntax`, `nul_character`,
 /// `schema`, `passage` for a number that was not sent or that comes twice, `link` for an address in
-/// a statement, `unfinished` for a statement that breaks off, and `uncited` for words that stand only in a passage that the statement does not
+/// a statement, `uncited` for words that stand only in a passage that the statement does not
 /// cite.
 pub fn validate_question_answer(
     bytes: &[u8],
@@ -132,13 +133,21 @@ pub fn validate_question_answer(
         if holds_address(&statement.text) {
             return Err("link");
         }
-        if breaks_off(&statement.text) {
-            return Err("unfinished");
-        }
         if copies_uncited(&statement.text, question, passages, &cited) {
             return Err("uncited");
         }
     }
+    let texts = answer.statements.iter();
+    OwnTexts {
+        script: Script::of_question(question),
+        summary: None,
+        points: texts
+            .map(|statement| (statement.text.as_str(), STATEMENT_CHARACTERS))
+            .collect(),
+        names: Vec::new(),
+    }
+    .check()
+    .map_err(TextFault::code)?;
     Ok(answer)
 }
 
@@ -159,20 +168,6 @@ fn holds_address(text: &str) -> bool {
                     && zone.chars().count() > 1
                     && zone.chars().all(char::is_alphabetic)
             })
-}
-
-/// Whether the text stops before its end: it announces something that does not come, or it has the
-/// full length without the end of a sentence, because the schema cut it. The schema leaves the model
-/// no place for a remark, and one inside a statement ends like this.
-fn breaks_off(text: &str) -> bool {
-    let end = text.trim_end();
-    if end.ends_with(['{', '[', '(', ':', ',', ';']) {
-        return true;
-    }
-    text.chars().count() >= STATEMENT_CHARACTERS
-        && !end
-            .trim_end_matches(['"', '\'', '”', '“', '’', '»', ')', ']'])
-            .ends_with(['.', '!', '?', '…'])
 }
 
 /// Whether the text repeats a run of words of a passage that it does not cite. A run that a cited
