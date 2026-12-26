@@ -25,6 +25,9 @@ routes the Knowledge domain API to) exposes only:
   `GET /internal/user-content/collection`, the lists of the [user content](specs/user-content.md);
 - `GET /internal/model-usage?days=<n>`, what the models cost the whole installation, without a tenant and
   for its owner only ([model usage](specs/model-usage.md));
+- `POST /internal/questions`, `GET /internal/questions/{question_id}?tenant=<tenant>` and `DELETE` of the same, a
+  question of a user to the own library, answered in the background
+  ([library questions](specs/library-questions.md));
 - `GET /internal/channel-digest-results/{analysis_id}` when the dedicated result-reader secret is
   configured.
 

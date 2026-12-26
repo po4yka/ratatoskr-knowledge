@@ -1,0 +1,5 @@
+The source content has one JSON object on each line: first the question, then the passages with their numbers.
+Answer the question in short statements, the most important one first. Each statement says one thing that its passages say, and lists the numbers of these passages in passages.
+Return an empty list of statements when the passages do not answer the question. Do not say what the passages lack, and do not guess. When they answer only a part of the question, answer that part.
+Do not mention passages, numbers or these rules in the text of a statement. Write no link and no address of a site.
+Write in the language of the question, also when the passages have another one. Keep names and code as the passages have them.

@@ -1,0 +1,241 @@
+//! The question routes over a real database, and the work that the process starts for them.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use axum::Router;
+use axum::body::Body;
+use axum::http::{Method, Request, StatusCode, header};
+use http_body_util::BodyExt as _;
+use ratatoskr_knowledge::test_support::{FakeReply, FakeTransport, TestDatabase};
+use ratatoskr_knowledge::{Config, ControlledEmbeddings, HttpEmbeddings};
+use ratatoskr_knowledge_service::{
+    QuestionsApi, inference_limiter, questions_router, spawn_questions,
+};
+use ratatoskr_service_runtime::{Readiness, Supervisor};
+use serde_json::{Value, json};
+use tokio::sync::Notify;
+use tokio_util::sync::CancellationToken;
+use tower::ServiceExt as _;
+use uuid::Uuid;
+
+type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
+async fn call(app: &Router, method: Method, uri: &str, body: &str) -> TestResult<(u16, Value)> {
+    let request = Request::builder()
+        .method(method)
+        .uri(uri)
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(body.to_owned()))?;
+    let response = app.clone().oneshot(request).await?;
+    assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+    let status = response.status().as_u16();
+    let body = response.into_body().collect().await?.to_bytes();
+    let body = if body.is_empty() {
+        Value::Null
+    } else {
+        serde_json::from_slice(&body)?
+    };
+    Ok((status, body))
+}
+
+fn asking(tenant: &str, id: Uuid, question: &str) -> String {
+    json!({"tenant": tenant, "question_id": id, "question": question}).to_string()
+}
+
+#[tokio::test]
+async fn a_question_is_taken_read_and_deleted_under_its_tenant() -> TestResult {
+    let database = TestDatabase::create().await?;
+    let wake = Some(Arc::new(Notify::new()));
+    let app = questions_router(QuestionsApi::new(&database.database, wake));
+    let id = Uuid::now_v7();
+    let ask = asking("user:a", id, "Where is it?");
+    let (status, view) = call(&app, Method::POST, "/internal/questions", &ask).await?;
+    assert_eq!(status, 202, "{view}");
+    assert_eq!(view["question_id"], json!(id));
+    assert_eq!(view["question"], "Where is it?");
+    assert_eq!(view["state"], "queued");
+    assert_eq!(view["families"], json!([]));
+    assert!(view["asked_at"].is_string());
+    assert!(view.get("answer").is_none() && view.get("failure").is_none());
+    let again = call(&app, Method::POST, "/internal/questions", &ask).await?;
+    assert_eq!(again, (202, view.clone()));
+
+    let own = format!("/internal/questions/{id}?tenant=user:a");
+    let foreign = format!("/internal/questions/{id}?tenant=user:b");
+    assert_eq!(call(&app, Method::GET, &own, "").await?, (200, view));
+    let missing = (404, json!({"error": "question_not_found"}));
+    assert_eq!(call(&app, Method::GET, &foreign, "").await?, missing);
+    assert_eq!(call(&app, Method::DELETE, &foreign, "").await?.0, 204);
+    assert_eq!(call(&app, Method::GET, &own, "").await?.0, 200);
+    assert_eq!(call(&app, Method::DELETE, &own, "").await?.0, 204);
+    assert_eq!(call(&app, Method::DELETE, &own, "").await?.0, 204);
+    assert_eq!(call(&app, Method::GET, &own, "").await?, missing);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_wrong_request_gets_a_code_and_no_question() -> TestResult {
+    let database = TestDatabase::create().await?;
+    let wake = Some(Arc::new(Notify::new()));
+    let app = questions_router(QuestionsApi::new(&database.database, wake));
+    let id = Uuid::now_v7();
+    let too_long = "ы".repeat(1_001);
+    let longest = "ы".repeat(1_000);
+    let huge = "a".repeat(20_000);
+    for (body, status, code) in [
+        ("{}".to_owned(), 400, "invalid_parameters"),
+        (asking("", id, "Where?"), 400, "invalid_parameters"),
+        (asking("user:a", id, &huge), 400, "invalid_parameters"),
+        (
+            json!({"tenant": "user:a", "question_id": id, "question": "?", "families": ["x"]})
+                .to_string(),
+            400,
+            "invalid_parameters",
+        ),
+        (asking("user:a", id, " "), 400, "invalid_question"),
+        (asking("user:a", id, &too_long), 400, "invalid_question"),
+    ] {
+        let answer = call(&app, Method::POST, "/internal/questions", &body).await?;
+        assert_eq!(answer, (status, json!({"error": code})));
+    }
+    let body = asking("user:a", id, &longest);
+    assert_eq!(
+        call(&app, Method::POST, "/internal/questions", &body)
+            .await?
+            .0,
+        202
+    );
+    let body = asking("user:a", id, "Other?");
+    let other = call(&app, Method::POST, "/internal/questions", &body);
+    assert_eq!(other.await?, (409, json!({"error": "question_conflict"})));
+    for _ in 1..5 {
+        let body = asking("user:a", Uuid::now_v7(), "Where?");
+        assert_eq!(
+            call(&app, Method::POST, "/internal/questions", &body)
+                .await?
+                .0,
+            202
+        );
+    }
+    let body = asking("user:a", Uuid::now_v7(), "Where?");
+    let sixth = call(&app, Method::POST, "/internal/questions", &body).await?;
+    assert_eq!(sixth, (429, json!({"error": "too_many_questions"})));
+    for uri in [
+        "/internal/questions/not-an-id?tenant=user:a".to_owned(),
+        format!("/internal/questions/{id}"),
+    ] {
+        assert_eq!(call(&app, Method::GET, &uri, "").await?.0, 400);
+    }
+
+    let off = questions_router(QuestionsApi::new(&database.database, None));
+    let refused = call(&off, Method::POST, "/internal/questions", &body).await?;
+    assert_eq!(refused, (503, json!({"error": "questions_unavailable"})));
+    let own = format!("/internal/questions/{id}?tenant=user:a");
+    assert_eq!(call(&off, Method::GET, &own, "").await?.0, 200);
+    Ok(())
+}
+
+/// Stores one analysed article of `user:a`.
+async fn store(database: &TestDatabase, title: &str, body: &str) -> TestResult {
+    sqlx::query(
+        "with s as (
+             insert into knowledge.source_refs (
+                 source_ref_id, tenant_ref, owner_context, source_document_id,
+                 content_digest_algorithm, content_digest_hex, source_blob
+             ) values ($1, 'user:a', 'owner', $1::text, 'sha256', repeat('a', 64), '{}'::jsonb)),
+         r as (
+             insert into knowledge.analysis_runs (
+                 run_id, source_ref_id, contract_version, prompt_version,
+                 context_builder_version, model_policy, state
+             ) values ($1, $1, 'article_v1', 'p', 'c', 'm', 'indexed')),
+         o as (
+             insert into knowledge.analysis_outputs (
+                 output_id, run_id, result, raw_response, document, accepted
+             ) values ($1, $1, '{}'::jsonb, '{}'::jsonb, '{}'::jsonb, true))
+         insert into knowledge.search_documents (
+             search_document_id, source_ref_id, latest_output_id, tenant_ref,
+             owner_context, document_id, title, lead, body, updated_at
+         ) values ($1, $1, $1, 'user:a', 'owner', $1, $2, '', $3, now())",
+    )
+    .bind(Uuid::now_v7())
+    .bind(title)
+    .bind(body)
+    .execute(database.database.pool())
+    .await?;
+    Ok(())
+}
+
+/// The whole way: the route wakes the worker, the worker asks the configured model, and the caller
+/// reads the answer.
+#[tokio::test]
+async fn the_process_answers_a_question_in_the_background() -> TestResult {
+    let database = TestDatabase::create().await?;
+    store(&database, "Lamp", "The harbour lamp is lit at dusk.").await?;
+    let answer = json!({"statements": [{"text": "At dusk.", "passages": [1]}]}).to_string();
+    let envelope = json!({
+        "id": "gen-1", "model": "vendor/model",
+        "choices": [{"finish_reason": "stop",
+                     "message": {"role": "assistant", "content": answer}}],
+        "usage": {"prompt_tokens": 50, "completion_tokens": 5, "total_tokens": 55},
+    });
+    let model =
+        FakeTransport::start(vec![FakeReply::bytes(200, serde_json::to_vec(&envelope)?)]).await?;
+    let base_url = format!("http://{}/", model.local_addr());
+    let config = Config::from_environment([
+        ("RATATOSKR__QUESTIONS__ENABLED", "true"),
+        ("RATATOSKR__PROVIDER__OPENROUTER__API_KEY", "test-only"),
+        ("RATATOSKR__PROVIDER__OPENROUTER__MODEL", "vendor/model"),
+        ("RATATOSKR__PROVIDER__OPENROUTER__BASE_URL", &base_url),
+        (
+            "RATATOSKR__PROVIDER__OPENROUTER__INPUT_MICRO_USD_PER_MTOKEN",
+            "100000",
+        ),
+        (
+            "RATATOSKR__PROVIDER__OPENROUTER__OUTPUT_MICRO_USD_PER_MTOKEN",
+            "400000",
+        ),
+    ])?;
+    let shutdown = CancellationToken::new();
+    let mut background = Supervisor::new(Readiness::new(), shutdown.clone());
+    let wake = spawn_questions(
+        &mut background,
+        &config,
+        &database.database,
+        inference_limiter(&config)?,
+        None::<ControlledEmbeddings<HttpEmbeddings>>,
+    )?;
+    assert!(wake.is_some());
+    let app = questions_router(QuestionsApi::new(&database.database, wake));
+    let id = Uuid::now_v7();
+    let ask = asking("user:a", id, "When is the harbour lamp lit?");
+    assert_eq!(
+        call(&app, Method::POST, "/internal/questions", &ask)
+            .await?
+            .0,
+        202
+    );
+    let own = format!("/internal/questions/{id}?tenant=user:a");
+    let read = async {
+        loop {
+            let (status, view) = call(&app, Method::GET, &own, "").await?;
+            assert_eq!(status, StatusCode::OK.as_u16());
+            if view["finished_at"].is_string() {
+                return TestResult::Ok(view);
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    };
+    let view = tokio::time::timeout(Duration::from_secs(20), read).await??;
+    assert_eq!(view["state"], "answered", "{view}");
+    assert_eq!(view["search"], "text");
+    let statement = &view["answer"]["statements"][0];
+    assert_eq!(statement, &json!({"text": "At dusk.", "passages": [1]}));
+    let passage = &view["answer"]["passages"][0];
+    assert_eq!(passage["number"], 1);
+    assert_eq!(passage["family"], "article");
+    assert_eq!(passage["text"], "The harbour lamp is lit at dusk.");
+    shutdown.cancel();
+    background.drain(Duration::from_secs(5)).await?;
+    Ok(())
+}

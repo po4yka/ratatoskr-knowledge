@@ -105,8 +105,8 @@ pub struct ModelUsageReport {
 #[derive(Debug, Clone)]
 struct ConfiguredLimit {
     name: SpendLimitName,
-    /// The purposes that the ceilings add up.
-    purposes: &'static [BudgetPurpose],
+    /// A purpose of the limit. The ceilings add up every one that shares them.
+    purpose: BudgetPurpose,
     identity: ProviderIdentity,
     ceilings: BudgetLimits,
     waits: Waits,
@@ -144,10 +144,10 @@ impl ModelUsage {
             config.ingest.enabled && config.ingest.provider_mode == IngestProviderMode::OpenRouter;
         let mut limits = Vec::new();
         if let Some(provider) = &config.provider.openrouter {
-            let mut analysis = |name, purposes, ceilings, work| {
+            let mut analysis = |name, purpose, ceilings, work| {
                 limits.push(ConfiguredLimit {
                     name,
-                    purposes,
+                    purpose,
                     identity: ProviderIdentity {
                         provider: OPENROUTER.to_owned(),
                         model: provider.model.clone(),
@@ -156,10 +156,10 @@ impl ModelUsage {
                     waits: Waits::Deliveries(work),
                 });
             };
-            if ingest || recap {
+            if ingest || recap || config.questions.enabled {
                 analysis(
                     SpendLimitName::NewWork,
-                    &[BudgetPurpose::Inference],
+                    BudgetPurpose::Inference,
                     config.limits.new_work_budget(),
                     AnalysisWork::New,
                 );
@@ -167,7 +167,7 @@ impl ModelUsage {
             if ingest {
                 analysis(
                     SpendLimitName::ArchiveWork,
-                    &[BudgetPurpose::Archive],
+                    BudgetPurpose::Archive,
                     config.limits.archive_budget(),
                     AnalysisWork::Archive,
                 );
@@ -181,7 +181,7 @@ impl ModelUsage {
             };
             limits.push(ConfiguredLimit {
                 name: SpendLimitName::Embeddings,
-                purposes: &[BudgetPurpose::Embeddings],
+                purpose: BudgetPurpose::Embeddings,
                 identity: ProviderIdentity {
                     provider: identity.provider.clone(),
                     model: identity.model.clone(),
@@ -277,11 +277,7 @@ impl ConfiguredLimit {
         connection: &mut PgConnection,
         clock: &Clock,
     ) -> Result<LimitUsage, PersistenceError> {
-        let purposes: Vec<&'static str> = self
-            .purposes
-            .iter()
-            .map(|purpose| purpose.as_str())
-            .collect();
+        let purposes = self.purpose.sharing_names();
         let (day_tokens, day_cost, month_tokens, month_cost): (i64, i64, i64, i64) =
             sqlx::query_as(
                 "select coalesce(sum(input_tokens + output_tokens)

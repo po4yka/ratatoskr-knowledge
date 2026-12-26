@@ -97,7 +97,8 @@ Each classified answer keeps its HTTP status.
   Embeddings do not tell the two cases apart.
 - There are two limits for analysis. New work and archive work never use the limit of the other, so the most that both
   can cost is the sum: by default 7 US dollars a day and 70 a month. The `purpose` of a ledger row says which limit
-  paid: `inference` for new work and `archive` for archive work.
+  paid: `inference` and `question` for new work, which a [question of a user](library-questions.md#money) is too, and
+  `archive` for archive work.
 
 | Ceiling (UTC) | New work | Archive work |
 |---|---|---|

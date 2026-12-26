@@ -156,7 +156,7 @@ async fn each_limit_shows_its_own_use_ceilings_and_waiting_work() -> TestResult 
     let body = report(&database, &config, "").await?;
 
     let new_work = limit(&body, "new_work");
-    assert_eq!(new_work["purposes"], json!(["inference"]));
+    assert_eq!(new_work["purposes"], json!(["inference", "question"]));
     assert_eq!(new_work["provider"], "openrouter");
     assert_eq!(new_work["model"], "vendor/model");
     assert_eq!(new_work["waiting"], 2);

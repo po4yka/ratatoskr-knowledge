@@ -126,7 +126,9 @@ async fn try_raise_budget_reached(
     };
     let purpose = ceiling.purpose.as_str();
     let (work, effect) = match ceiling.purpose {
-        BudgetPurpose::Inference => ("AI analysis", "New analyses wait until"),
+        BudgetPurpose::Inference | BudgetPurpose::Question => {
+            ("AI analysis", "New analyses wait until")
+        }
         BudgetPurpose::Archive => (
             "AI analysis of archives",
             "Imported and synchronized items wait until",

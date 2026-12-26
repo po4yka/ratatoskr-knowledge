@@ -11,6 +11,7 @@ use crate::config_embeddings::{
     EmbeddingsProviderConfig, EmbeddingsProviderDraft, apply_embeddings_entry,
 };
 use crate::config_ingest::{IngestConfig, apply_ingest_entry, validate_ingest};
+use crate::config_questions::{QuestionsConfig, apply_questions_entry, validate_questions};
 use crate::config_recap::{apply_channel_recap_entry, validate_channel_recap};
 use crate::result_reader_secret::ResultReaderSecret;
 
@@ -40,6 +41,8 @@ pub struct Config {
     pub channel_recap: ChannelRecapConfig,
     /// Optional ingest consumers and the repository README source.
     pub ingest: IngestConfig,
+    /// The questions of the users about their own library.
+    pub questions: QuestionsConfig,
     /// Blob roots that other services own and Knowledge reads.
     pub blobs: BlobsConfig,
 }
@@ -271,6 +274,7 @@ impl Config {
         validate_listeners(&config)?;
         validate_channel_recap(&config)?;
         validate_ingest(&config)?;
+        validate_questions(&config)?;
         validate_blob_ceiling(&config.limits)?;
         if config.limits.chunk_overlap_characters >= config.limits.chunk_target_characters {
             return Err(ConfigError::new(
@@ -335,6 +339,9 @@ fn apply_entry(
     }
     if key.starts_with("RATATOSKR__INGEST__") {
         return apply_ingest_entry(&mut config.ingest, key, value);
+    }
+    if key.starts_with("RATATOSKR__QUESTIONS__") {
+        return apply_questions_entry(&mut config.questions, key, value);
     }
     if key.starts_with("RATATOSKR__API__") {
         return apply_api_entry(&mut config.api, key, value);
@@ -669,6 +676,7 @@ impl Default for Config {
                 ack_wait_seconds: CHANNEL_RECAP_ACK_WAIT_SECONDS,
             },
             ingest: IngestConfig::default(),
+            questions: QuestionsConfig::default(),
             blobs: BlobsConfig::default(),
         }
     }

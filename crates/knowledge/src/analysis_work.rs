@@ -1,4 +1,4 @@
-//! Which of the two spend limits of the analysis pays for a delivery.
+//! Which of the two spend limits of the analysis pays for a call.
 
 use ratatoskr_event_envelope::{EventEnvelope, EventPayload as _};
 use ratatoskr_social_contracts::{
@@ -12,6 +12,9 @@ pub enum AnalysisWork {
     /// Something that the user sent, wrote or asked for.
     #[default]
     New,
+    /// A question of a user about the own library. It spends the limit of the new work, and the ledger
+    /// keeps it apart.
+    Question,
     /// An item of an import or of an account synchronization, which nobody waits for.
     Archive,
 }
@@ -51,6 +54,7 @@ impl AnalysisWork {
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::New => "new",
+            Self::Question => "question",
             Self::Archive => "archive",
         }
     }

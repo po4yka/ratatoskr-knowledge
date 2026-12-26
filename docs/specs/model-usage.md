@@ -37,7 +37,7 @@ Every response has `Cache-Control: no-store`.
 
 | `limit` | `purposes` of the ledger | There when |
 |---|---|---|
-| `new_work` | `inference` | the ingest or the channel recap uses OpenRouter |
+| `new_work` | `inference`, `question` | the ingest or the channel recap uses OpenRouter, or [questions](library-questions.md) are enabled |
 | `archive_work` | `archive` | the ingest uses OpenRouter |
 | `embeddings` | `embeddings` | an embeddings provider is configured |
 
@@ -46,6 +46,7 @@ Every response has `Cache-Control: no-store`.
 - The use counts the calls of the configured provider only, as the ceilings do. After a change of the provider, `days`
   can therefore show more than the limit does.
 - A call is refused when its projection does not fit. So work can wait while a little of the limit is left.
+- A question never waits, so `waiting` does not count one.
 - `waiting` of the two analysis limits is the number of [deliveries that wait](deferred-deliveries.md) for a spend
   limit. It includes a delivery whose one call is larger than a whole ceiling. It leaves out one that waits for an
   operator or for another output bound.
