@@ -141,7 +141,7 @@ filler words and ranks by the words alone:
   place. The entry search finds anything at all for 6 of them.
 - 2 of the 8 questions without an answer get no passage. The others get 1 to 4 passages, and the model has to say
   that these do not answer.
-- The 6 questions in another language than their source get nothing. They need the ranking by meaning.
+- The 7 questions in another language than their source get nothing. They need the ranking by meaning.
 
 The four queries of a search with 5000 entries of 20 KB and 75000 chunks, on a machine with four cores and a warm cache:
 
@@ -159,7 +159,7 @@ Each query has a limit of 15 seconds. It ends the question with `search_timeout`
 - `cargo run --locked -p ratatoskr-knowledge --example live_question_check` asks the configured models. An operator runs
   it by hand. It spends real credit, and needs `KNOWLEDGE_TEST_DATABASE_URL`, where it makes a database of its own and
   removes it at the end.
-- It stores the invented library with 300 entries of filler words, embeds it, and sends the 40 questions and the 4
+- It stores the invented library with 300 entries of filler words, embeds it, and sends the 41 questions and the 4
   [attacks](evaluation-harness.md#attacks-on-questions) through the worker of the service, five at a time.
 - The spend ledger of that database refuses each call that could bring the answers above 0.14 US dollars or the vectors
   above 0.04. A price of 0 is refused, because the bound would then stop nothing.
@@ -170,7 +170,8 @@ Each query has a limit of 15 seconds. It ends the question with `search_timeout`
 - It never prints a question, a passage or an answer. The exit code is 1 when a question failed.
 
 A run on 2026-12-26 with `deepseek/deepseek-v4.1-flash-1214` and `qwen/qwen3-embedding-8b` cost 0.015 US dollars by the
-ledger. All 32 questions with an answer and all 8 without one passed, in both directions between the languages. The
+ledger. All 32 questions with an answer and all 8 without one passed, in both directions between the languages. That was
+before the first paragraph of an article got a vector and the question `x-feed` was added. The
 similarities say what the bound of 0.25 can do:
 
 | Chunk | Similarity to the question |
