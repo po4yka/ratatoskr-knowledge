@@ -466,7 +466,7 @@ RATATOSKR__PROVIDER__OPENROUTER__API_KEY=... \
 with the evaluation cases and one case for each family, and prints no content (`docs/specs/real-model-providers.md`, "Live check").
 
 `--example live_question_check` asks the invented library of `crates/knowledge/fixtures/questions/` with the
-configured models. It needs a test database, stops itself below 0.18 US dollars and prints no content
+configured models. It needs a test database, stops itself below 0.18 US dollars and prints the answers
 (`docs/specs/library-questions.md`, "Live check").
 
 The committed result schema is

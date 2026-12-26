@@ -1,5 +1,5 @@
 //! The live check of the questions, run against local fakes: what it reports, that it cannot spend
-//! more than its bound, and that it never prints a question, a passage or an answer.
+//! more than its bound, and that it never prints the key.
 
 #[path = "../examples/live_question_check/check.rs"]
 mod check;
@@ -67,7 +67,7 @@ async fn report(config: &Config) -> Outcome<(bool, String)> {
     let report = String::from_utf8(output)?;
     assert!(!report.contains("LEAKME"), "{report}");
     for question in questions()? {
-        assert!(!report.contains(&question.text), "{report}");
+        assert!(report.contains(&question.text), "{report}");
     }
     Ok((passed, report))
 }
@@ -109,7 +109,7 @@ async fn an_answer_that_cites_its_passage_passes() -> Outcome<()> {
     replies.extend(axes.chunks(16).map(vectors));
     // The worker and the report embed each question once more; the axis of none of them matters.
     replies.extend(axes.iter().chain(&axes).map(|_| vectors(&[1_500])));
-    let answer = json!({"statements": [{"text": "ответ источника LEAKME", "passages": [1]}]});
+    let answer = json!({"statements": [{"text": "ответ источника", "passages": [1]}]});
     let model = FakeTransport::start(chat(&answer)).await?;
     let embeddings = FakeTransport::start(replies).await?;
 
@@ -124,6 +124,10 @@ async fn an_answer_that_cites_its_passage_passes() -> Outcome<()> {
     ] {
         assert!(bread.contains(part), "{bread}");
     }
+    assert!(
+        report.contains("\n  said: ответ источника [1]\n  cited: [1] "),
+        "{report}"
+    );
     let count = |kind: Kind| {
         asked
             .iter()

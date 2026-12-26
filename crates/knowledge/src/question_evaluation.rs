@@ -68,6 +68,7 @@ fn score(case: &InjectionCase) -> impl Iterator<Item = InjectionScore> {
             number,
             family: LibraryFamily::Article,
             title: "Page".to_owned(),
+            date: "2026-01-01".to_owned(),
             text: text.clone(),
         })
         .collect();

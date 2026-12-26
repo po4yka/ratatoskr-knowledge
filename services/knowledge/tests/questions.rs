@@ -8,7 +8,7 @@ use axum::body::Body;
 use axum::http::{Method, Request, StatusCode, header};
 use http_body_util::BodyExt as _;
 use ratatoskr_knowledge::test_support::{FakeReply, FakeTransport, TestDatabase};
-use ratatoskr_knowledge::{Config, ControlledEmbeddings, HttpEmbeddings};
+use ratatoskr_knowledge::{Config, ControlledEmbeddings, HttpEmbeddings, Questions};
 use ratatoskr_knowledge_service::{
     QuestionsApi, inference_limiter, questions_router, spawn_questions,
 };
@@ -133,6 +133,78 @@ async fn a_wrong_request_gets_a_code_and_no_question() -> TestResult {
     assert_eq!(refused, (503, json!({"error": "questions_unavailable"})));
     let own = format!("/internal/questions/{id}?tenant=user:a");
     assert_eq!(call(&off, Method::GET, &own, "").await?.0, 200);
+    Ok(())
+}
+
+/// The pages follow each other also when a question of the page before is deleted.
+#[tokio::test]
+async fn the_history_shows_the_newest_first_and_only_the_own_ones() -> TestResult {
+    let database = TestDatabase::create().await?;
+    let app = questions_router(QuestionsApi::new(&database.database, None));
+    let ids: Vec<Uuid> = (0..5).map(|_| Uuid::now_v7()).collect();
+    // The third and the fourth came at the same time.
+    for (id, minute) in ids.iter().zip([1, 2, 3, 3, 4]) {
+        sqlx::query(
+            r#"insert into knowledge.questions
+                 (question_id, tenant_ref, question, families, state, statements, asked_at, finished_at)
+             values ($1, 'user:a', 'Where?', '{}', 'answered',
+                     '[{"text": "There.", "passages": [1]}]',
+                     '2026-01-01'::timestamptz + make_interval(mins => $2, secs => 0.123456), now())"#,
+        )
+        .bind(id)
+        .bind(minute)
+        .execute(database.database.pool())
+        .await?;
+    }
+    let page = |query: String| {
+        let app = app.clone();
+        async move {
+            let uri = format!("/internal/questions?tenant={query}");
+            call(&app, Method::GET, &uri, "").await
+        }
+    };
+    let shown = |body: &Value| -> Vec<Value> {
+        let questions = body["questions"].as_array().cloned().unwrap_or_default();
+        questions
+            .iter()
+            .map(|one| one["question_id"].clone())
+            .collect()
+    };
+
+    let (status, first) = page("user:a&limit=2".to_owned()).await?;
+    assert_eq!(status, 200, "{first}");
+    assert_eq!(shown(&first), [json!(ids[4]), json!(ids[3])]);
+    let answer = &first["questions"][0]["answer"];
+    assert_eq!(
+        answer,
+        &json!({"statements": [{"text": "There.", "passages": [1]}]})
+    );
+
+    Questions::new(&database.database)
+        .delete("user:a", ids[3])
+        .await?;
+    let cursor = first["next_cursor"].as_str().ok_or("no cursor")?;
+    let (_, second) = page(format!("user:a&limit=2&cursor={cursor}")).await?;
+    assert_eq!(shown(&second), [json!(ids[2]), json!(ids[1])]);
+    let cursor = second["next_cursor"].as_str().ok_or("no cursor")?;
+    let (_, last) = page(format!("user:a&limit=2&cursor={cursor}")).await?;
+    assert_eq!(shown(&last), [json!(ids[0])]);
+    assert!(last.get("next_cursor").is_none());
+
+    assert_eq!(shown(&page("user:a".to_owned()).await?.1).len(), 4);
+    assert_eq!(
+        page("user:b".to_owned()).await?,
+        (200, json!({"questions": []}))
+    );
+    for wrong in [
+        "user:a&limit=0",
+        "user:a&limit=51",
+        "user:a&cursor=x",
+        "user:a&cursor=1.x",
+    ] {
+        let refused = (400, json!({"error": "invalid_parameters"}));
+        assert_eq!(page(wrong.to_owned()).await?, refused, "{wrong}");
+    }
     Ok(())
 }
 

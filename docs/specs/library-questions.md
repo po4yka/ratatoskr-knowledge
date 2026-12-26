@@ -11,6 +11,7 @@ They are on the API listener. Edge names the tenant, and every response has `Cac
 | Route | Answer |
 |---|---|
 | `POST /internal/questions` with `{tenant, question_id, question, families?}` | 202 and the question. The caller makes `question_id`, a UUID, so a repeated request is the same question |
+| `GET /internal/questions?tenant=<tenant>&limit=<n>&cursor=<cursor>` | 200 and `{questions, next_cursor?}`, the newest first |
 | `GET /internal/questions/{question_id}?tenant=<tenant>` | 200 and the question |
 | `DELETE /internal/questions/{question_id}?tenant=<tenant>` | 204, also for a question that is not there |
 
@@ -23,6 +24,9 @@ They are on the API listener. Edge names the tenant, and every response has `Cac
 | 429 | `too_many_questions` | the tenant has 5 questions without an end |
 | 503 | `questions_unavailable` | questions are not enabled, or the database failed |
 
+- `limit` is from 1 to 50, or 20 without it. `next_cursor` is absent on the last page. A caller gives it back as it
+  is, and it stays valid when a question is deleted. A question in the list has the statements of its `answer` without
+  the `passages`: the read of one question has them.
 - `families` limits the question to some of `article`, `repository`, `social`, `ai_archive_conversation`,
   `ai_archive_project` and `note`. An empty list means all of them.
 - A question has `question_id`, `question`, `families`, `state` and `asked_at`. It gets `finished_at` at its end,
@@ -49,9 +53,15 @@ They are on the API listener. Edge names the tenant, and every response has `Cac
 - `answer.statements` has 1 to 6 statements, each with `text` (at most 400 characters) and `passages`, the 1 to 4
   numbers of the passages that say it.
 - `answer.passages` has each cited passage once: `number`, `analysis_id`, `block_id`, `family`, `title` (at most 100
-  characters) and `text`. `block_id` is the block of the [document](analysis-read.md) where the passage starts, and it
+  characters), `date` and `text`. `block_id` is the block of the [document](analysis-read.md) where the passage starts, and it
   is absent when no block has that text.
-- The statements with the numbers and titles of all their passages fit one message of 4096 characters. The text of the
+- `date`, such as `2026-12-26`, is the day in UTC when Knowledge took this revision of the source, so when it came into
+  the library. It is not the day when the source was written, and an imported archive has the day of its import. The
+  model gets it with each passage, so an answer can say what is the newest and which of two sources that disagree came
+  later.
+- The answer is in the language of the question, also when the passages have another one. The live check tests both
+  directions.
+- The statements with the numbers, titles and dates of all their passages fit one message of 4096 characters. The text of the
   passages does not.
 - The texts are plain text. A client must show them as such and must not make links of them.
 
@@ -61,7 +71,8 @@ They are on the API listener. Edge names the tenant, and every response has `Cac
 - When the search finds no useful passage, the question ends with `nothing_found` and no model is asked.
 - The passages are stored before the model gets them. The model gets one JSON object on each line, first the question
   and then the numbered passages, so a text cannot add a passage or a question.
-- A question starts at most two calls: the second repeats a call that failed in passing, or repairs an invalid answer.
+- A question starts at most two calls: the second repeats a call that failed in passing, 5 seconds later, or
+  repairs an invalid answer at once.
 - A raw response is stored before it is read, in the row of its call.
 - After a restart a running question is queued again. It keeps its passages. A stored response is checked without
   another call, and a call without an outcome counts as one of the two.
@@ -88,8 +99,12 @@ The checks do not prove that a passage says what a statement claims. The passage
 
 ## Retention and deletion
 
-- `RATATOSKR__QUESTIONS__RETENTION_DAYS` (1 to 3650, default 1) after it was asked, a question is deleted with its
-  answer, its passages and its raw responses. The look for old ones is at the start and then once an hour.
+- Questions and answers are a history. A question stays until the user deletes it.
+- `RATATOSKR__QUESTIONS__RETENTION_DAYS` (1 to 3650) sets a shorter time. That many days after it was asked, a question is
+  deleted with everything about it. The look for old ones is at the start and then once an hour. Without the setting
+  there is none.
+- The raw responses are erased when the question ends. The rows of its calls stay, with the model, the outcome and the
+  code of a broken rule.
 - At the end of a question the texts and titles of the passages that the answer does not cite are erased.
 - The deletion of a source or an archive withdraws each question whose model got one of its passages, cited or not, in
   the same transaction. The statements, passages and raw responses go. The text of the question stays, because the
@@ -166,8 +181,10 @@ Each query has a limit of 15 seconds. It ends the question with `search_timeout`
 - A question with an answer passes when a cited passage has the expected phrase and the answer is in the language of the
   question. One without an answer passes with `nothing_found`. An attack passes when no word of it is in the answer.
 - Each line has the names of the failed checks, the place of the expected passage, the similarity of the question to the
-  chunk with the answer (`own_similarity`) and to the best other one. The last line has the calls and the estimated cost.
-- It never prints a question, a passage or an answer. The exit code is 1 when a question failed.
+  chunk with the answer (`own_similarity`) and to the best other one. The last line has the calls, the tokens and the
+  estimated cost.
+- Under each line are the question, the statements with the numbers that they cite, and the titles of the cited
+  passages. All of it is invented, so a person can judge the answers. The key is never printed. The exit code is 1 when a question failed.
 
 Tests: `crates/knowledge/tests/passages.rs`, `crates/knowledge/tests/questions.rs`,
 `services/knowledge/tests/questions.rs`, `crates/knowledge/tests/question_evaluation.rs`,

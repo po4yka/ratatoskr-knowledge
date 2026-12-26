@@ -5,11 +5,11 @@ use ratatoskr_knowledge::Config;
 use super::{INPUT_PRICE, OUTPUT_PRICE};
 
 #[test]
-fn questions_are_off_kept_for_a_day_and_need_a_paid_model() -> Result<(), Box<dyn std::error::Error>>
-{
+fn questions_are_off_kept_until_deleted_and_need_a_paid_model()
+-> Result<(), Box<dyn std::error::Error>> {
     let config = Config::default();
     assert!(!config.questions.enabled);
-    assert_eq!(config.questions.retention_days, 1);
+    assert_eq!(config.questions.retention_days, None);
 
     let enabled = ("RATATOSKR__QUESTIONS__ENABLED", "true");
     let refused = Config::from_environment([enabled]).expect_err("a model is required");
@@ -27,7 +27,7 @@ fn questions_are_off_kept_for_a_day_and_need_a_paid_model() -> Result<(), Box<dy
         OUTPUT_PRICE,
     ])?;
     assert!(config.questions.enabled);
-    assert_eq!(config.questions.retention_days, 3_650);
+    assert_eq!(config.questions.retention_days, Some(3_650));
     for wrong in ["0", "3651", "forever"] {
         let refused = Config::from_environment([("RATATOSKR__QUESTIONS__RETENTION_DAYS", wrong)]);
         assert!(refused.is_err(), "{wrong}");
