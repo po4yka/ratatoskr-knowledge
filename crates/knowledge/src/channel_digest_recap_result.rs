@@ -1,8 +1,19 @@
 //! Closed grounded structured result for channel-digest recap analysis.
 
 use crate::PreparedChannelRecapContext;
+use crate::TextFault;
 use crate::nul_text::holds_nul;
+use crate::text_rules::{OwnTexts, Script};
 use ratatoskr_identifiers::{ContentDigest, DigestAlgorithm, DigestHex};
+
+/// The characters of the overview.
+const OVERVIEW_CHARACTERS: usize = 1_600;
+
+/// The characters of the summary of a topic.
+const TOPIC_CHARACTERS: usize = 400;
+
+/// The characters of the summary of a notable item.
+const ITEM_CHARACTERS: usize = 320;
 
 /// Fixed stored recap result contract.
 #[derive(
@@ -91,7 +102,7 @@ pub struct ChannelRecapTopic {
     #[schemars(length(min = 1, max = 80))]
     pub label: String,
     /// Bounded grounded topic summary.
-    #[schemars(length(min = 1, max = 400))]
+    #[schemars(length(min = 1, max = TOPIC_CHARACTERS))]
     pub summary: String,
     /// Distinct included source citations.
     #[schemars(length(min = 1, max = 10))]
@@ -109,7 +120,7 @@ pub struct ChannelRecapNotableItem {
     #[schemars(length(min = 1, max = 160))]
     pub title: String,
     /// Bounded item summary.
-    #[schemars(length(min = 1, max = 320))]
+    #[schemars(length(min = 1, max = ITEM_CHARACTERS))]
     pub summary: String,
     /// Distinct included source citations.
     #[schemars(length(min = 1, max = 10))]
@@ -158,7 +169,7 @@ pub struct ChannelDigestRecap {
     #[schemars(length(min = 1, max = 160))]
     pub headline: String,
     /// Bounded recap overview.
-    #[schemars(length(min = 1, max = 1_600))]
+    #[schemars(length(min = 1, max = OVERVIEW_CHARACTERS))]
     pub overview: String,
     /// One through five grounded topic groups.
     #[schemars(length(min = 1, max = 5))]
@@ -188,7 +199,7 @@ pub struct ChannelRecapModelOutput {
     #[schemars(length(min = 1, max = 160))]
     pub headline: String,
     /// Bounded recap overview.
-    #[schemars(length(min = 1, max = 1_600))]
+    #[schemars(length(min = 1, max = OVERVIEW_CHARACTERS))]
     pub overview: String,
     /// One through five grounded topic groups.
     #[schemars(length(min = 1, max = 5))]
@@ -223,6 +234,9 @@ pub enum ChannelRecapResultError {
     /// Provider-authored text contains a URL, which this result contract forbids.
     #[error("the channel recap response contains a forbidden link")]
     ForbiddenLink,
+    /// A text of the model breaks a rule for its own texts.
+    #[error("the channel recap response has a text that breaks a rule")]
+    Text(TextFault),
 }
 
 /// Generates the canonical closed recap JSON Schema.
@@ -317,9 +331,39 @@ pub fn validate_channel_recap_model_output(
         .map_err(|_| ChannelRecapResultError::Structural)?;
     let model: ChannelRecapModelOutput =
         serde_json::from_value(value.clone()).map_err(|_| ChannelRecapResultError::Decode)?;
+    check_texts(&model, output_language).map_err(ChannelRecapResultError::Text)?;
     let composed =
         compose_channel_digest_recap(model, context, manifest_digest_hex, output_language)?;
     validate_channel_digest_recap(&composed, context, manifest_digest_hex, output_language)
+}
+
+/// The command names the language of a recap, so the posts do not say it.
+fn check_texts(
+    model: &ChannelRecapModelOutput,
+    output_language: ChannelRecapOutputLanguage,
+) -> Result<(), TextFault> {
+    let (topics, items) = (&model.topics, &model.notable_items);
+    let topic_texts = topics
+        .iter()
+        .map(|topic| (topic.summary.as_str(), TOPIC_CHARACTERS));
+    let item_texts = items
+        .iter()
+        .map(|item| (item.summary.as_str(), ITEM_CHARACTERS));
+    let labels = topics.iter().map(|topic| topic.label.as_str());
+    let titles = items.iter().map(|item| item.title.as_str());
+    OwnTexts {
+        script: Some(match output_language {
+            ChannelRecapOutputLanguage::Ru => Script::Cyrillic,
+            ChannelRecapOutputLanguage::En => Script::Latin,
+        }),
+        summary: Some((&model.overview, OVERVIEW_CHARACTERS)),
+        points: topic_texts.chain(item_texts).collect(),
+        names: std::iter::once(model.headline.as_str())
+            .chain(labels)
+            .chain(titles)
+            .collect(),
+    }
+    .check()
 }
 
 /// Decodes a provider result before semantic grounding is implemented.

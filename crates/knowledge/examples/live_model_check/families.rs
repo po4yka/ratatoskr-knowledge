@@ -7,14 +7,15 @@ use ratatoskr_identifiers::{
     BlockId, ContentDigest, DigestAlgorithm, DigestHex, DocumentId, TenantRef, UserId,
 };
 use ratatoskr_knowledge::{
-    ChannelRecapOutputLanguage, ChannelRecapResultError, Config, EvalCase, FamilyValidationError,
-    GenerationRequest, NoteRevision, PreparedChannelRecapContext, PreparedChannelRecapSource,
-    archive_context, archive_generation_request, archive_project_generation_request,
-    build_channel_recap_provider_request, build_generation_request, note_generation_request,
-    prepare_context, repository_generation_request, score_case, social_generation_request,
+    ArticleValidationError, ChannelRecapOutputLanguage, ChannelRecapResultError, Config, EvalCase,
+    FamilyValidationError, GenerationRequest, NoteRevision, PreparedChannelRecapContext,
+    PreparedChannelRecapSource, archive_context, archive_generation_request,
+    archive_project_generation_request, build_channel_recap_provider_request,
+    build_generation_request, note_generation_request, prepare_context,
+    repository_generation_request, score_case, social_generation_request,
     validate_archive_analysis, validate_archive_project_analysis, validate_article_citations,
-    validate_article_json, validate_channel_recap_model_output, validate_note_analysis,
-    validate_repository_analysis, validate_social_analysis,
+    validate_article_json, validate_article_texts, validate_channel_recap_model_output,
+    validate_note_analysis, validate_repository_analysis, validate_social_analysis,
 };
 use ratatoskr_social_contracts::SocialSourceSnapshot;
 use serde_json::Value;
@@ -59,6 +60,11 @@ pub(crate) fn article(case: EvalCase, context_characters: usize) -> Outcome<Case
             }
         }
         if let Ok(article) = validate_article_json(value) {
+            if let Err(ArticleValidationError::Text(fault)) =
+                validate_article_texts(&article, &context)
+            {
+                judged.failed.push(fault.code().to_owned());
+            }
             if validate_article_citations(&article, &context).is_err() {
                 judged.failed.push("citation".to_owned());
             }
@@ -220,6 +226,7 @@ const fn family_check(error: FamilyValidationError) -> &'static str {
         FamilyValidationError::Citation => "citation",
         FamilyValidationError::Excerpt => "excerpt",
         FamilyValidationError::Evidence => "evidence",
+        FamilyValidationError::Text(fault) => fault.code(),
         _ => "schema",
     }
 }
@@ -302,6 +309,7 @@ const fn recap_check(error: ChannelRecapResultError) -> &'static str {
         ChannelRecapResultError::Citation => "citation",
         ChannelRecapResultError::ForbiddenLink => "forbidden_link",
         ChannelRecapResultError::Linkage => "linkage",
+        ChannelRecapResultError::Text(fault) => fault.code(),
         _ => "schema",
     }
 }

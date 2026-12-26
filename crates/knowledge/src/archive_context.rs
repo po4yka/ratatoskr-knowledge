@@ -3,6 +3,7 @@
 use ratatoskr_ai_archive_contracts::{AiContentPart, AiConversation, AiMessage};
 
 use crate::family_analysis::role_name;
+use crate::text_rules::Script;
 
 /// The most characters of a conversation that one request sends to the model.
 ///
@@ -35,6 +36,8 @@ pub struct ArchiveContext {
     pub source: String,
     /// The messages of the conversation by their provider ids, in order.
     messages: Vec<(String, Supplied)>,
+    /// The script of the conversation.
+    script: Option<Script>,
 }
 
 impl ArchiveContext {
@@ -44,6 +47,11 @@ impl ArchiveContext {
         self.messages
             .iter()
             .any(|(id, supplied)| id == message_id && *supplied != Supplied::Nothing)
+    }
+
+    /// The script that an answer has to have.
+    pub(crate) const fn script(&self) -> Option<Script> {
+        self.script
     }
 
     /// For each message in order, whether the model received all its text.
@@ -125,7 +133,25 @@ pub fn archive_context(conversation: &AiConversation) -> ArchiveContext {
         .map(|message| message.external_message_id.as_str().to_owned())
         .zip(supplied)
         .collect();
-    ArchiveContext { source, messages }
+    ArchiveContext {
+        source,
+        messages,
+        script: script(conversation),
+    }
+}
+
+/// The script of the messages, when the attachments do not have another one. A long attachment can be
+/// in another language than the talk about it, and then no answer is wrong.
+fn script(conversation: &AiConversation) -> Option<Script> {
+    let of = |attachments: bool| {
+        let parts = conversation.messages.iter().flat_map(texts);
+        let kept: Vec<&str> = parts
+            .map(|(_, text)| text)
+            .filter(|text| attachments || !is_attachment(text))
+            .collect();
+        Script::of_source(&kept.join("\n"))
+    };
+    of(false).filter(|script| of(true) == Some(*script))
 }
 
 /// Adds the first and the last messages of a conversation whose own text is longer than `left`, half

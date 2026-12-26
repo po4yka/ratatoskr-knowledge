@@ -441,7 +441,9 @@ create table if not exists knowledge.channel_recap_attempts (
     ),
     constraint channel_recap_attempts_duration_check check (duration_ms >= 0),
     constraint channel_recap_attempts_validation_check check (
-        validation_code is null or validation_code in ('json_syntax', 'schema', 'grounding')
+        validation_code is null or validation_code in (
+            'json_syntax', 'schema', 'grounding', 'wordless', 'language', 'unfinished'
+        )
     ),
     constraint channel_recap_attempts_failure_check check (
         failure_class is null or failure_class in (

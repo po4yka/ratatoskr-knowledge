@@ -7,6 +7,8 @@ pub enum ValidationClass {
     Schema,
     /// A citation is absent from the supplied source context.
     Citation,
+    /// A text of the model breaks a rule for its own texts.
+    Text,
 }
 
 /// Telemetry bootstrap failure.
@@ -20,6 +22,7 @@ impl ValidationClass {
             Self::JsonSyntax => "json_syntax",
             Self::Schema => "schema",
             Self::Citation => "citation",
+            Self::Text => "text",
         }
     }
 }

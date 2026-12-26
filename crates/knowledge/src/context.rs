@@ -22,6 +22,23 @@ pub struct PreparedContext {
     pub truncated: bool,
 }
 
+impl PreparedContext {
+    /// The text of the included blocks, without the code and the names of the rendering.
+    pub(crate) fn prose(&self) -> String {
+        let mut prose = String::new();
+        for line in self.source.lines() {
+            let block = line
+                .strip_prefix("block ")
+                .and_then(|line| line.split_once(' '));
+            if let Some((_, block)) = block.filter(|(_, block)| !block.starts_with("code")) {
+                let (_, text) = block.split_once(": ").unwrap_or_default();
+                prose.extend([text, "\n"]);
+            }
+        }
+        prose
+    }
+}
+
 /// Provider-neutral bounded request with separated trust domains.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct GenerationRequest {

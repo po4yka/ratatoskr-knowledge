@@ -237,6 +237,7 @@ fn validate_article(
     let article = crate::validate_article_json(&value)
         .and_then(|article| {
             crate::validate_article_citations(&article, context)?;
+            crate::validate_article_texts(&article, context)?;
             Ok(article)
         })
         .map_err(|error| Rejected {
@@ -254,12 +255,14 @@ const fn validation_code(error: ArticleValidationError) -> &'static str {
         ArticleValidationError::SchemaDefinition | ArticleValidationError::Structural => "schema",
         ArticleValidationError::Decode => "decode",
         ArticleValidationError::Citation => "citation",
+        ArticleValidationError::Text(fault) => fault.code(),
     }
 }
 
 const fn validation_class(error: ArticleValidationError) -> ValidationClass {
     match error {
         ArticleValidationError::Citation => ValidationClass::Citation,
+        ArticleValidationError::Text(_) => ValidationClass::Text,
         ArticleValidationError::SchemaDefinition
         | ArticleValidationError::Structural
         | ArticleValidationError::Decode => ValidationClass::Schema,

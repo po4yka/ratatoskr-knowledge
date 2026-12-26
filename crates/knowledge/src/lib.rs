@@ -79,6 +79,7 @@ mod source_inbox;
 mod stored_time;
 mod strict_schema;
 mod telemetry;
+mod text_rules;
 mod user_content;
 
 #[cfg(feature = "test-support")]
@@ -95,7 +96,7 @@ pub use archive_context::{
 pub use archive_events::{ArchiveEventAdmission, ArchiveEventConsumer, ArchiveEventError};
 pub use article::{
     ArticleAnalysis, ArticleValidationError, KeyPoint, article_analysis_schema,
-    validate_article_citations, validate_article_json,
+    validate_article_citations, validate_article_json, validate_article_texts,
 };
 pub use blob_store::{BlobError, BlobStore};
 pub use budget::{
@@ -255,6 +256,7 @@ pub use source_inbox::{
     SourceInboxError,
 };
 pub use telemetry::{TelemetryError, ValidationClass, init_telemetry, record_validation_failure};
+pub use text_rules::TextFault;
 pub use user_content::{
     AnalysisState, AnalysisTag, CollectionEntry, CollectionItem, CollectionPage, CollectionSummary,
     CollectionTarget, FeedbackCategory, HighlightAnchor, HighlightStyle, ReadState, TagName,

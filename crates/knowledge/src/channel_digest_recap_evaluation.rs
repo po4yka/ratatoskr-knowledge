@@ -316,12 +316,23 @@ fn fixture_result(
         .sources
         .first()
         .map_or_default(|source| source.revision_ref.as_str());
+    let (overview, summary) = if fixture.output_language == "ru" {
+        (
+            "В проверенных сообщениях есть одно ограниченное обновление.",
+            "Это изложение опирается на указанное сообщение.",
+        )
+    } else {
+        (
+            "The committed evidence contains a bounded synthetic update.",
+            "This summary is grounded in the cited committed fixture.",
+        )
+    };
     serde_json::json!({
         "headline": "Synthetic grounded recap",
-        "overview": "The committed evidence contains a bounded synthetic update.",
+        "overview": overview,
         "topics": [{
             "label": "Synthetic update",
-            "summary": "This summary is grounded in the cited committed fixture.",
+            "summary": summary,
             "citations": [citation]
         }],
         "notable_items": [],

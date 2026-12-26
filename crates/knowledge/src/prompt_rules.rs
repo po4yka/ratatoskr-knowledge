@@ -45,9 +45,17 @@ pub(crate) fn repair(code: &str) -> String {
             "A statement used the words of a passage without its number. Say only what the listed \
              passages say."
         }
+        "wordless" => {
+            "A text had no word. Write each text in words, and leave out an item of a list that has \
+             nothing to say."
+        }
+        "language" => {
+            "The answer was in the wrong language. Write each text of your own in the language that \
+             the task names, and translate what the source content says in another one."
+        }
         "unfinished" => {
-            "A statement broke off. It holds only the answer, in whole sentences, with no remark about \
-             the format or about your work."
+            "A text broke off. Each text holds only what the task asks for, in whole sentences, with no \
+             remark about the format or about your work."
         }
         "link" => "Write no link and no address of a site.",
         _ => {
