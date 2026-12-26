@@ -465,6 +465,10 @@ RATATOSKR__PROVIDER__OPENROUTER__API_KEY=... \
 `--example live_model_check` needs no database. It checks the configured model and the embeddings provider
 with the evaluation cases and one case for each family, and prints no content (`docs/specs/real-model-providers.md`, "Live check").
 
+`--example live_question_check` asks the invented library of `crates/knowledge/fixtures/questions/` with the
+configured models. It needs a test database, stops itself below 0.18 US dollars and prints no content
+(`docs/specs/library-questions.md`, "Live check").
+
 The committed result schema is
 [`schemas/article-analysis.v1.schema.json`](schemas/article-analysis.v1.schema.json), and prompt
 artifacts are under [`prompts/article-analysis.v1`](prompts/article-analysis.v1).

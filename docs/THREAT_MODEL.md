@@ -19,6 +19,8 @@ Private documents/conversations, model credentials, prompts, derived insights, e
   source and verify owner/run/window/count/canonical and per-revision digests before inference.
 - **Channel prompt injection:** keep fixed policy, schema, labels, and untrusted complete revisions in
   separate fields; forbid external fetch and reject foreign/omitted citations and generated URLs.
+- **Question prompt injection:** each passage is one JSON line under its own number; an answer that cites an unknown
+  passage, has a link or repeats an uncited passage is not shown ([rules](specs/library-questions.md)).
 - **Consumer authority drift:** open only the exact pre-provisioned durable and remain unready on any
   subject, ack-policy, deadline, source, or credential mismatch.
 - **Recap result exfiltration:** keep the result read on loopback behind a separate redacted service

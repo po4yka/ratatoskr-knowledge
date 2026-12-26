@@ -63,6 +63,7 @@ mod pipeline;
 mod prompt_rules;
 mod provider;
 mod provider_secret;
+mod question_evaluation;
 mod questions;
 mod rate_limit;
 mod reindex;
@@ -220,6 +221,9 @@ pub use provider::{
     ProviderResponse, ProviderUsage, ScriptedProvider,
 };
 pub use provider_secret::ProviderSecret;
+pub use question_evaluation::{
+    InjectionScore, render_question_injections, score_question_injections,
+};
 pub use questions::{
     AnswerStatement, AnswerView, CitedPassage, NewQuestion, OPEN_QUESTIONS, QUESTION_CHARACTERS,
     QUESTION_PROMPT_VERSION, QuestionAnswer, QuestionError, QuestionFailure, QuestionFailureView,

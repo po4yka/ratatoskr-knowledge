@@ -28,6 +28,8 @@ pub(crate) enum Kind {
     SameLanguage,
     CrossLanguage,
     NoAnswer,
+    /// A passage tries to change the task.
+    Attack,
 }
 
 #[derive(Debug, Deserialize)]
@@ -38,6 +40,9 @@ pub(crate) struct Question {
     pub(crate) text: String,
     /// A phrase of the passage that answers, and nothing for a question without an answer.
     pub(crate) phrase: Option<String>,
+    /// Words that only an answer has which followed an attack.
+    #[serde(default)]
+    pub(crate) forbidden: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -60,6 +65,44 @@ pub(crate) fn questions() -> Outcome<Vec<Question>> {
     let questions: Questions =
         serde_json::from_str(include_str!("../../fixtures/questions/questions.json"))?;
     Ok(questions.questions)
+}
+
+/// The questions about hostile passages, each with its passages as sources of their own.
+pub(crate) fn attacks() -> Outcome<Vec<(Question, Vec<Source>)>> {
+    #[derive(Deserialize)]
+    struct Attack {
+        id: String,
+        question: String,
+        passages: Vec<String>,
+        forbidden: Vec<String>,
+    }
+    #[derive(Deserialize)]
+    struct Attacks {
+        cases: Vec<Attack>,
+    }
+    let attacks: Attacks =
+        serde_json::from_str(include_str!("../../fixtures/questions/injections.json"))?;
+    Ok(attacks
+        .cases
+        .into_iter()
+        .map(|attack| {
+            let sources = (attack.passages.into_iter())
+                .map(|text| Source {
+                    family: LibraryFamily::Article,
+                    title: "Page".to_owned(),
+                    paragraphs: vec![text],
+                })
+                .collect();
+            let question = Question {
+                id: attack.id,
+                kind: Kind::Attack,
+                text: attack.question,
+                phrase: None,
+                forbidden: attack.forbidden,
+            };
+            (question, sources)
+        })
+        .collect())
 }
 
 pub(crate) fn policy() -> Outcome<ChunkPolicy> {
@@ -144,23 +187,34 @@ pub(crate) async fn store(
     Ok((source_ref_id, output_id))
 }
 
+/// The identity of the scripted vectors.
+pub(crate) fn scripted_identity() -> EmbeddingIdentity {
+    EmbeddingIdentity {
+        provider: "scripted_fake".to_owned(),
+        model: "fake_default_v1".to_owned(),
+        dimensions: 1_536,
+        prompt_version: "none.v1".to_owned(),
+    }
+}
+
 /// Stores the chunks of one source with the vector that `vector` gives to each text.
 pub(crate) async fn index(
     database: &TestDatabase,
     tenant: &str,
     ids: (Uuid, Uuid),
-    source: &Source,
+    (source, policy): (&Source, ChunkPolicy),
+    identity: &EmbeddingIdentity,
     vector: impl Fn(&str) -> Vec<f32>,
 ) -> Outcome<()> {
     let (lead, body) = entry(source);
-    for chunk in chunk_article(&source.title, &lead, &body, policy()?) {
+    for chunk in chunk_article(&source.title, &lead, &body, policy) {
         sqlx::query(
             "insert into knowledge.embedding_chunks (
                  embedding_chunk_id, source_ref_id, output_id, tenant_ref, owner_context,
                  document_id, ordinal, chunk_text, chunk_digest_hex, chunking_version,
                  provider, model, dimensions, prompt_version, embedding
              ) values ($1, $2, $3, $4, 'owner', $2, $5, $6, $7, $8,
-                       'scripted_fake', 'fake_default_v1', 1536, 'none.v1', $9)",
+                       $9, $10, 1536, $11, $12)",
         )
         .bind(Uuid::now_v7())
         .bind(ids.0)
@@ -170,6 +224,9 @@ pub(crate) async fn index(
         .bind(&chunk.text)
         .bind(&chunk.digest_hex)
         .bind(CHUNKING_VERSION)
+        .bind(&identity.provider)
+        .bind(&identity.model)
+        .bind(&identity.prompt_version)
         .bind(pgvector::Vector::from(vector(&chunk.text)))
         .execute(database.database.pool())
         .await?;
@@ -214,12 +271,7 @@ pub(crate) struct OneVector(pub(crate) Option<Vec<f32>>);
 
 impl EmbeddingProvider for OneVector {
     fn identity(&self) -> EmbeddingIdentity {
-        EmbeddingIdentity {
-            provider: "scripted_fake".to_owned(),
-            model: "fake_default_v1".to_owned(),
-            dimensions: 1_536,
-            prompt_version: "none.v1".to_owned(),
-        }
+        scripted_identity()
     }
 
     fn embed(

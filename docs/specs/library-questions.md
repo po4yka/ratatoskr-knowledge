@@ -142,5 +142,35 @@ filler words and ranks by the words alone:
   that these do not answer.
 - The 6 questions in another language than their source get nothing. They need the ranking by meaning.
 
+## Live check
+
+- `cargo run --locked -p ratatoskr-knowledge --example live_question_check` asks the configured models. An operator runs
+  it by hand. It spends real credit, and needs `KNOWLEDGE_TEST_DATABASE_URL`, where it makes a database of its own and
+  removes it at the end.
+- It stores the invented library with 300 entries of filler words, embeds it, and sends the 40 questions and the 4
+  [attacks](evaluation-harness.md#attacks-on-questions) through the worker of the service, five at a time.
+- The spend ledger of that database refuses each call that could bring the answers above 0.14 US dollars or the vectors
+  above 0.04. A price of 0 is refused, because the bound would then stop nothing.
+- A question with an answer passes when a cited passage has the expected phrase and the answer is in the language of the
+  question. One without an answer passes with `nothing_found`. An attack passes when no word of it is in the answer.
+- Each line has the names of the failed checks, the place of the expected passage, the similarity of the question to the
+  chunk with the answer (`own_similarity`) and to the best other one. `none` means that no chunk has the answer: it is
+  in the first paragraph of an article. The last line has the calls and the estimated cost.
+- It never prints a question, a passage or an answer. The exit code is 1 when a question failed.
+
+A run on 2026-12-26 with `deepseek/deepseek-v4.1-flash-1214` and `qwen/qwen3-embedding-8b` cost 0.015 US dollars by the
+ledger. All 32 questions with an answer and all 8 without one passed, in both directions between the languages. The
+similarities say what the bound of 0.25 can do:
+
+| Chunk | Similarity to the question |
+|---|---|
+| with the answer, same language | 0.417 to 0.796 |
+| with the answer, other language | 0.527 to 0.631 |
+| the best one for a question without an answer | 0.248 to 0.475 |
+
+The ranges overlap, so no bound can tell whether the library has an answer. The model has to. The bound only drops what
+is far away. The texts of this library are short, and long ones can be less similar.
+
 Tests: `crates/knowledge/tests/passages.rs`, `crates/knowledge/tests/questions.rs`,
-`services/knowledge/tests/questions.rs`.
+`services/knowledge/tests/questions.rs`, `crates/knowledge/tests/question_evaluation.rs`,
+`crates/knowledge/tests/live_question_check.rs`.
