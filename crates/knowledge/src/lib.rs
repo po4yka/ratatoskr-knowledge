@@ -55,6 +55,7 @@ mod notes_inbox;
 mod notification;
 mod nul_text;
 mod openrouter;
+mod passages;
 mod pipeline;
 mod prompt_rules;
 mod provider;
@@ -199,6 +200,10 @@ pub use notes_inbox::{NoteAdmission, NoteChange, NotesInbox};
 pub use openrouter::{
     AnswerFacts, OpenRouterProvider, OpenRouterSettings, OpenRouterWireError, ReasoningEffort,
     RetryPolicy, chat_completion_body, classify_error, parse_success_envelope,
+};
+pub use passages::{
+    FoundPassages, LibraryFamily, PASSAGE_CHARACTERS, PASSAGE_LIMIT, PASSAGES_PER_SOURCE, Passage,
+    PassageFinder, PassageQuery, PassageSearch,
 };
 pub use pipeline::{ArticlePipeline, PipelineError};
 pub use provider::{
