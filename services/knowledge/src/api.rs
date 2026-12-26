@@ -20,7 +20,7 @@ use ratatoskr_knowledge::{
 use crate::admin::no_store;
 use crate::api_analyses::{analysis, analysis_by_source, analysis_document};
 use crate::api_library::{LibraryCommand, collection_items, collections, tags};
-use crate::{HybridSearchRetriever, Metrics};
+use crate::{HybridSearchRetriever, Metrics, QuestionsApi};
 
 const CHANNEL_DIGEST_RESULT_RESPONSE_BYTES: usize = 65_536;
 
@@ -54,7 +54,6 @@ pub fn api_router(
         result_reader_secret,
     };
     let router = Router::new()
-        .route("/v1/capabilities", get(capabilities))
         .route("/internal/search", get(search))
         .route("/internal/analyses/by-source", get(analysis_by_source))
         .route("/internal/analyses/{analysis_id}", get(analysis))
@@ -179,11 +178,16 @@ fn channel_digest_result_failure(status: StatusCode, code: &'static str) -> Resp
     json_response(status, &serde_json::json!({"error": code}))
 }
 
-async fn capabilities() -> Json<serde_json::Value> {
-    Json(serde_json::json!({
-        "service": "knowledge",
-        "capabilities": ["library.search", "library.read_state"]
-    }))
+/// Builds the route of the capability document, which says what the API listener serves now.
+pub fn capabilities_router(questions: &QuestionsApi) -> Router {
+    let mut capabilities = vec!["library.search", "library.read_state"];
+    if questions.takes_questions() {
+        capabilities.push("library.ask");
+    }
+    let document = serde_json::json!({"service": "knowledge", "capabilities": capabilities});
+    Router::new()
+        .route("/v1/capabilities", get(async move || Json(document)))
+        .layer(middleware::from_fn(no_store))
 }
 
 /// Largest permitted page size when the request omits `limit`.

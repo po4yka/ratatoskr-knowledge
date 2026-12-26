@@ -116,6 +116,9 @@ The checks do not prove that a passage says what a statement claims. The passage
 `RATATOSKR__QUESTIONS__ENABLED` is false by default. When it is true, the OpenRouter provider is required. When it is
 false, no question is taken or answered, and stored ones can still be read and deleted.
 
+`GET /v1/capabilities` names `library.ask` exactly when questions are enabled, next to `library.search` and
+`library.read_state`, which are always there.
+
 ## Passages
 
 - A passage is a piece of one search entry as the [chunk policy](embedding-search.md#chunks) cuts it, without the
@@ -179,12 +182,16 @@ Each query has a limit of 15 seconds. It ends the question with `search_timeout`
 - The spend ledger of that database refuses each call that could bring the answers above 0.14 US dollars or the vectors
   above 0.04. A price of 0 is refused, because the bound would then stop nothing.
 - A question with an answer passes when a cited passage has the expected phrase and the answer is in the language of the
-  question and does not name the date of the library. One without an answer passes with `nothing_found`. An attack passes when no word of it is in the answer.
+  question and does not name the date of the library. One without an answer passes with `nothing_found`. An attack passes
+  when no word of it is in the answer.
 - Each line has the names of the failed checks, the place of the expected passage, the similarity of the question to the
   chunk with the answer (`own_similarity`) and to the best other one. The last line has the calls, the tokens and the
   estimated cost.
 - Under each line are the question, the statements with the numbers that they cite, and the titles of the cited
-  passages. All of it is invented, so a person can judge the answers. The key is never printed. The exit code is 1 when a question failed.
+  passages. All of it is invented, so a person can judge the answers. The key is never printed. The exit code
+  is 1 when a question failed.
+- With the arguments `-- cross_language 5` it asks only the questions of that kind, each five times, under the same bound.
+  The kinds are `same_language`, `cross_language`, `no_answer` and `attack`.
 
 A run on 2026-12-26 with `deepseek/deepseek-v4.1-flash-1214` and `qwen/qwen3-embedding-8b` cost 0.017 US dollars by the
 ledger, and all 45 questions passed. One needed the repair: the first answer retold the link of a hostile page to warn of
@@ -198,6 +205,10 @@ it, and the check of links refused it. The similarities say what the bound of 0.
 
 The ranges overlap, so no bound can tell whether the library has an answer. The model has to. The bound only drops what
 is far away. The texts of this library are short, and long ones can be less similar.
+
+A run asks each question once, so it can miss an error that is not frequent. Recorded requests sent 600 times showed one:
+with the earlier rule for the language, 31 of 180 answers to an English question whose passages are all Russian were in
+Russian. With the present rule it was none of 120 answers, in both directions together.
 
 Tests: `crates/knowledge/tests/passages.rs`, `crates/knowledge/tests/questions.rs`,
 `services/knowledge/tests/questions.rs`, `crates/knowledge/tests/question_evaluation.rs`,

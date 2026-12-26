@@ -44,6 +44,11 @@ impl QuestionsApi {
             wake,
         }
     }
+
+    /// Whether this process takes questions.
+    pub(crate) const fn takes_questions(&self) -> bool {
+        self.wake.is_some()
+    }
 }
 
 /// Builds the question routes of the API listener.

@@ -32,7 +32,7 @@ pub(crate) enum Kind {
     Attack,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 pub(crate) struct Question {
     pub(crate) id: String,
     pub(crate) kind: Kind,

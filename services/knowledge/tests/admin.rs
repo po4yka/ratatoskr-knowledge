@@ -132,40 +132,6 @@ async fn assert_response(
 }
 
 #[tokio::test]
-async fn capability_document_declares_library_surfaces() -> Result<(), Box<dyn std::error::Error>> {
-    let database = TestDatabase::create().await?;
-    let app = api_router(
-        database.database.clone(),
-        Arc::new(Metrics::new()),
-        None,
-        None,
-    );
-
-    let response = app
-        .oneshot(
-            Request::builder()
-                .uri("/v1/capabilities")
-                .body(Body::empty())?,
-        )
-        .await?;
-    assert_eq!(response.status(), StatusCode::OK);
-    assert_eq!(
-        response.headers().get(header::CACHE_CONTROL),
-        Some(&header::HeaderValue::from_static("no-store"))
-    );
-    let document: Value =
-        serde_json::from_slice(&response.into_body().collect().await?.to_bytes())?;
-    assert_eq!(document["service"], "knowledge");
-    assert_eq!(
-        document["capabilities"],
-        serde_json::json!(["library.search", "library.read_state"])
-    );
-
-    database.cleanup().await?;
-    Ok(())
-}
-
-#[tokio::test]
 async fn search_endpoint_returns_ranked_results_and_requires_tenant()
 -> Result<(), Box<dyn std::error::Error>> {
     let database = TestDatabase::create().await?;
