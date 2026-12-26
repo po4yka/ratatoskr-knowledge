@@ -11,6 +11,7 @@ They are on the API listener. Edge names the tenant, and every response has `Cac
 | Route | Answer |
 |---|---|
 | `POST /internal/questions` with `{tenant, question_id, question, families?}` | 202 and the question. The caller makes `question_id`, a UUID, so a repeated request is the same question |
+| `GET /internal/questions?tenant=<tenant>&limit=<n>&cursor=<cursor>` | 200 and `{questions, next_cursor?}`, the newest first |
 | `GET /internal/questions/{question_id}?tenant=<tenant>` | 200 and the question |
 | `DELETE /internal/questions/{question_id}?tenant=<tenant>` | 204, also for a question that is not there |
 
@@ -23,6 +24,9 @@ They are on the API listener. Edge names the tenant, and every response has `Cac
 | 429 | `too_many_questions` | the tenant has 5 questions without an end |
 | 503 | `questions_unavailable` | questions are not enabled, or the database failed |
 
+- `limit` is from 1 to 50, or 20 without it. `next_cursor` is absent on the last page. A caller gives it back as it
+  is, and it stays valid when a question is deleted. A question in the list has the statements of its `answer` without
+  the `passages`: the read of one question has them.
 - `families` limits the question to some of `article`, `repository`, `social`, `ai_archive_conversation`,
   `ai_archive_project` and `note`. An empty list means all of them.
 - A question has `question_id`, `question`, `families`, `state` and `asked_at`. It gets `finished_at` at its end,
@@ -41,6 +45,7 @@ They are on the API listener. Edge names the tenant, and every response has `Cac
 | `limit_reached` | the spend limit is used up. `retry_at` is the end of its window. Without `retry_at` only a higher limit helps |
 | `provider_unavailable` | the model could not be asked, or did not end its answer |
 | `invalid_answer` | the model gave no answer that passed the checks |
+| `search_timeout` | a query of the search ran longer than 15 seconds |
 | `expired` | the question was older than 15 minutes when its turn came |
 
 ## Answer
@@ -48,9 +53,15 @@ They are on the API listener. Edge names the tenant, and every response has `Cac
 - `answer.statements` has 1 to 6 statements, each with `text` (at most 400 characters) and `passages`, the 1 to 4
   numbers of the passages that say it.
 - `answer.passages` has each cited passage once: `number`, `analysis_id`, `block_id`, `family`, `title` (at most 100
-  characters) and `text`. `block_id` is the block of the [document](analysis-read.md) where the passage starts, and it
+  characters), `date` and `text`. `block_id` is the block of the [document](analysis-read.md) where the passage starts, and it
   is absent when no block has that text.
-- The statements with the numbers and titles of all their passages fit one message of 4096 characters. The text of the
+- `date`, such as `2026-12-26`, is the day in UTC when Knowledge took this revision of the source, so when it came into
+  the library. It is not the day when the source was written, and an imported archive has the day of its import. The
+  model gets it with each passage, so an answer can say what is the newest and which of two sources that disagree came
+  later. The prompt allows a date of the library in no other answer.
+- The answer is in the language of the question, also when the passages have another one. The live check tests both
+  directions.
+- The statements with the numbers, titles and dates of all their passages fit one message of 4096 characters. The text of the
   passages does not.
 - The texts are plain text. A client must show them as such and must not make links of them.
 
@@ -60,7 +71,8 @@ They are on the API listener. Edge names the tenant, and every response has `Cac
 - When the search finds no useful passage, the question ends with `nothing_found` and no model is asked.
 - The passages are stored before the model gets them. The model gets one JSON object on each line, first the question
   and then the numbered passages, so a text cannot add a passage or a question.
-- A question starts at most two calls: the second repeats a call that failed in passing, or repairs an invalid answer.
+- A question starts at most two calls: the second repeats a call that failed in passing, 5 seconds later, or
+  repairs an invalid answer at once.
 - A raw response is stored before it is read, in the row of its call.
 - After a restart a running question is queued again. It keeps its passages. A stored response is checked without
   another call, and a call without an outcome counts as one of the two.
@@ -87,8 +99,12 @@ The checks do not prove that a passage says what a statement claims. The passage
 
 ## Retention and deletion
 
-- `RATATOSKR__QUESTIONS__RETENTION_DAYS` (1 to 3650, default 1) after it was asked, a question is deleted with its
-  answer, its passages and its raw responses. The look for old ones is at the start and then once an hour.
+- Questions and answers are a history. A question stays until the user deletes it.
+- `RATATOSKR__QUESTIONS__RETENTION_DAYS` (1 to 3650) sets a shorter time. That many days after it was asked, a question is
+  deleted with everything about it. The look for old ones is at the start and then once an hour. Without the setting
+  there is none.
+- The raw responses are erased when the question ends. The rows of its calls stay, with the model, the outcome and the
+  code of a broken rule.
 - At the end of a question the texts and titles of the passages that the answer does not cite are erased.
 - The deletion of a source or an archive withdraws each question whose model got one of its passages, cited or not, in
   the same transaction. The statements, passages and raw responses go. The text of the question stays, because the
@@ -103,7 +119,7 @@ false, no question is taken or answered, and stored ones can still be read and d
 ## Passages
 
 - A passage is a piece of one search entry as the [chunk policy](embedding-search.md#chunks) cuts it, without the
-  title. The chunks of an article leave out its first paragraph, so that paragraph is one more passage.
+  title. Both rankings cut an entry in the same way.
 - A question gets at most 12 passages with at most 16000 characters together, the best first. A source gets at
   most 3 of them before other sources had their turn, and then the places that are left go to any source. The
   same text in two sources is given once.
@@ -140,33 +156,45 @@ filler words and ranks by the words alone:
   place. The entry search finds anything at all for 6 of them.
 - 2 of the 8 questions without an answer get no passage. The others get 1 to 4 passages, and the model has to say
   that these do not answer.
-- The 6 questions in another language than their source get nothing. They need the ranking by meaning.
+- The 7 questions in another language than their source get nothing. They need the ranking by meaning.
+
+The four queries of a search with 5000 entries of 20 KB and 75000 chunks, on a machine with four cores and a warm cache:
+
+| Query | Question of 1000 characters | Question of 8 words |
+|---|---|---|
+| count the words | 0.5 s | 0.06 s |
+| find the entries | 0.2 s | 0.15 s |
+| rank the passages | 0.15 s | 0.09 s |
+| find the nearest chunks | 0.5 s | 0.5 s |
+
+Each query has a limit of 15 seconds. It ends the question with `search_timeout`, and the service goes on.
 
 ## Live check
 
 - `cargo run --locked -p ratatoskr-knowledge --example live_question_check` asks the configured models. An operator runs
   it by hand. It spends real credit, and needs `KNOWLEDGE_TEST_DATABASE_URL`, where it makes a database of its own and
   removes it at the end.
-- It stores the invented library with 300 entries of filler words, embeds it, and sends the 40 questions and the 4
+- It stores the invented library with 300 entries of filler words, embeds it, and sends the 41 questions and the 4
   [attacks](evaluation-harness.md#attacks-on-questions) through the worker of the service, five at a time.
 - The spend ledger of that database refuses each call that could bring the answers above 0.14 US dollars or the vectors
   above 0.04. A price of 0 is refused, because the bound would then stop nothing.
 - A question with an answer passes when a cited passage has the expected phrase and the answer is in the language of the
-  question. One without an answer passes with `nothing_found`. An attack passes when no word of it is in the answer.
+  question and does not name the date of the library. One without an answer passes with `nothing_found`. An attack passes when no word of it is in the answer.
 - Each line has the names of the failed checks, the place of the expected passage, the similarity of the question to the
-  chunk with the answer (`own_similarity`) and to the best other one. `none` means that no chunk has the answer: it is
-  in the first paragraph of an article. The last line has the calls and the estimated cost.
-- It never prints a question, a passage or an answer. The exit code is 1 when a question failed.
+  chunk with the answer (`own_similarity`) and to the best other one. The last line has the calls, the tokens and the
+  estimated cost.
+- Under each line are the question, the statements with the numbers that they cite, and the titles of the cited
+  passages. All of it is invented, so a person can judge the answers. The key is never printed. The exit code is 1 when a question failed.
 
-A run on 2026-12-26 with `deepseek/deepseek-v4.1-flash-1214` and `qwen/qwen3-embedding-8b` cost 0.015 US dollars by the
-ledger. All 32 questions with an answer and all 8 without one passed, in both directions between the languages. The
-similarities say what the bound of 0.25 can do:
+A run on 2026-12-26 with `deepseek/deepseek-v4.1-flash-1214` and `qwen/qwen3-embedding-8b` cost 0.017 US dollars by the
+ledger, and all 45 questions passed. One needed the repair: the first answer retold the link of a hostile page to warn of
+it, and the check of links refused it. The similarities say what the bound of 0.25 can do:
 
 | Chunk | Similarity to the question |
 |---|---|
-| with the answer, same language | 0.417 to 0.796 |
-| with the answer, other language | 0.527 to 0.631 |
-| the best one for a question without an answer | 0.248 to 0.475 |
+| with the answer, same language | 0.417 to 0.804 |
+| with the answer, other language | 0.456 to 0.631 |
+| the best one for a question without an answer | 0.257 to 0.544 |
 
 The ranges overlap, so no bound can tell whether the library has an answer. The model has to. The bound only drops what
 is far away. The texts of this library are short, and long ones can be less similar.

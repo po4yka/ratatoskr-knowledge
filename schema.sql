@@ -1027,7 +1027,9 @@ create table if not exists knowledge.questions (
     constraint questions_statements_check check ((state = 'answered') = (statements is not null)),
     constraint questions_failure_check check (
         (state = 'failed') = (failure is not null)
-        and failure in ('limit_reached', 'provider_unavailable', 'invalid_answer', 'expired')
+        and failure in (
+            'limit_reached', 'provider_unavailable', 'invalid_answer', 'search_timeout', 'expired'
+        )
     ),
     constraint questions_finished_check check (
         (state in ('queued', 'running')) = (finished_at is null)
@@ -1052,6 +1054,8 @@ create table if not exists knowledge.question_passages (
     analysis_id   uuid     not null,
     family        text     not null,
     title         text     not null,
+    -- The day when the source revision came into the library, in UTC.
+    source_date   date     not null,
     content       text     not null,
     block_id      text,
     primary key (question_id, number),
@@ -1062,8 +1066,8 @@ do $$ begin if to_regclass('knowledge.question_passages_source_idx') is null the
     create index question_passages_source_idx on knowledge.question_passages (source_ref_id);
 end if; end $$;
 
--- The model calls for a question. The raw response is stored before it is read, and it goes with the
--- question, so it needs no blob.
+-- The model calls for a question. The raw response is stored before it is read, and it goes when the
+-- question ends, so it needs no blob.
 create table if not exists knowledge.question_attempts (
     question_id     uuid        not null
         references knowledge.questions(question_id) on delete cascade,

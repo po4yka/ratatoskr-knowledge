@@ -7,6 +7,9 @@
 mod selection;
 mod sql;
 
+use std::time::Duration;
+
+use sqlx::{PgConnection, Postgres, Transaction};
 use uuid::Uuid;
 
 use self::selection::select;
@@ -31,6 +34,10 @@ const MEANING_FLOOR: f64 = 0.25;
 
 /// The sources whose text is cut and ranked by its words.
 const TEXT_SOURCES: i64 = 24;
+
+/// The time that one query of a search can take. The same database serves everything else, so a slow
+/// search ends itself.
+const QUERY_LIMIT: Duration = Duration::from_secs(15);
 
 /// The passages that each ranking gives to the fusion.
 const RANKING_DEPTH: usize = 40;
@@ -142,6 +149,7 @@ pub struct PassageFinder<P> {
     database: Database,
     embeddings: Option<P>,
     policy: ChunkPolicy,
+    query_limit: Duration,
 }
 
 impl<P: EmbeddingProvider> PassageFinder<P> {
@@ -153,7 +161,27 @@ impl<P: EmbeddingProvider> PassageFinder<P> {
             database,
             embeddings,
             policy,
+            query_limit: QUERY_LIMIT,
         }
+    }
+
+    /// The same finder with another time limit for each of its queries.
+    #[must_use]
+    pub const fn with_query_limit(mut self, limit: Duration) -> Self {
+        self.query_limit = limit;
+        self
+    }
+
+    /// A transaction whose statements have the time limit.
+    async fn limited(&self) -> Result<Transaction<'static, Postgres>, PersistenceError> {
+        let pool = self.database.pool();
+        let mut transaction = pool.begin().await.map_err(PersistenceError::Query)?;
+        sqlx::query("select set_config('statement_timeout', $1, true)")
+            .bind(self.query_limit.as_millis().to_string())
+            .execute(&mut *transaction)
+            .await
+            .map_err(PersistenceError::Query)?;
+        Ok(transaction)
     }
 
     /// Finds the passages for one question.
@@ -163,7 +191,7 @@ impl<P: EmbeddingProvider> PassageFinder<P> {
     ///
     /// # Errors
     ///
-    /// Returns [`PersistenceError`] when the library cannot be read.
+    /// Returns [`PersistenceError`] when the library cannot be read, or not in the time limit.
     pub async fn find(&self, query: &PassageQuery) -> Result<FoundPassages, PersistenceError> {
         let by_words = self.by_words(query).await?;
         let (search, by_meaning) = match self.by_meaning(query).await? {
@@ -178,7 +206,8 @@ impl<P: EmbeddingProvider> PassageFinder<P> {
 
     /// The passages that have enough of the weight of the question, the best first.
     async fn by_words(&self, query: &PassageQuery) -> Result<Vec<Passage>, PersistenceError> {
-        let words = self.weigh_words(query).await?;
+        let mut limited = self.limited().await?;
+        let words = weigh_words(&mut limited, query).await?;
         let sources: Vec<(Uuid, Uuid, String, String, String, String)> =
             sqlx::query_as(sql::SOURCES)
                 .bind(&query.tenant_ref)
@@ -186,7 +215,7 @@ impl<P: EmbeddingProvider> PassageFinder<P> {
                 .bind(&words.lexemes)
                 .bind(&words.weights)
                 .bind(TEXT_SOURCES)
-                .fetch_all(self.database.pool())
+                .fetch_all(&mut *limited)
                 .await
                 .map_err(PersistenceError::Query)?;
         let passages: Vec<Passage> = sources
@@ -208,7 +237,7 @@ impl<P: EmbeddingProvider> PassageFinder<P> {
             .bind(&words.weights)
             .bind(words.floor())
             .bind(i64::try_from(RANKING_DEPTH).unwrap_or(i64::MAX))
-            .fetch_all(self.database.pool())
+            .fetch_all(&mut *limited)
             .await
             .map_err(PersistenceError::Query)?;
         let mut places: Vec<Option<Passage>> = passages.into_iter().map(Some).collect();
@@ -219,28 +248,6 @@ impl<P: EmbeddingProvider> PassageFinder<P> {
                 places.get_mut(index)?.take()
             })
             .collect())
-    }
-
-    /// The words of the question without the stop words, each with its weight: a word that many
-    /// entries have says little about the question, and one that no entry has says that the library
-    /// may not know the answer.
-    async fn weigh_words(&self, query: &PassageQuery) -> Result<Words, PersistenceError> {
-        let counted: Vec<(String, i64, i64)> = sqlx::query_as(sql::WORDS)
-            .bind(&query.tenant_ref)
-            .bind(query.contracts())
-            .bind(&query.question)
-            .fetch_all(self.database.pool())
-            .await
-            .map_err(PersistenceError::Query)?;
-        let mut words = Words::default();
-        for (lexeme, holding, all) in counted {
-            #[expect(clippy::cast_precision_loss, reason = "a weight needs no exact count")]
-            let (holding, all) = (holding as f64, all as f64);
-            words.lexemes.push(lexeme);
-            words.weights.push((all / holding.max(0.5)).ln_1p());
-            words.unique = all.ln_1p();
-        }
-        Ok(words)
     }
 
     /// The nearest passages, the best first, or nothing when no vector of the question exists.
@@ -269,6 +276,7 @@ impl<P: EmbeddingProvider> PassageFinder<P> {
         else {
             return Ok(None);
         };
+        let mut limited = self.limited().await?;
         let nearest: Vec<(Uuid, Uuid, String, String, String)> = sqlx::query_as(sql::NEAREST)
             .bind(&query.tenant_ref)
             .bind(query.contracts())
@@ -279,7 +287,7 @@ impl<P: EmbeddingProvider> PassageFinder<P> {
             .bind(CHUNKING_VERSION)
             .bind(MEANING_FLOOR)
             .bind(i64::try_from(RANKING_DEPTH).unwrap_or(i64::MAX))
-            .fetch_all(self.database.pool())
+            .fetch_all(&mut *limited)
             .await
             .map_err(PersistenceError::Query)?;
         Ok(Some(
@@ -292,6 +300,31 @@ impl<P: EmbeddingProvider> PassageFinder<P> {
                 .collect(),
         ))
     }
+}
+
+/// The words of the question without the stop words, each with its weight: a word that many
+/// entries have says little about the question, and one that no entry has says that the library
+/// may not know the answer.
+async fn weigh_words(
+    connection: &mut PgConnection,
+    query: &PassageQuery,
+) -> Result<Words, PersistenceError> {
+    let counted: Vec<(String, i64, i64)> = sqlx::query_as(sql::WORDS)
+        .bind(&query.tenant_ref)
+        .bind(query.contracts())
+        .bind(&query.question)
+        .fetch_all(connection)
+        .await
+        .map_err(PersistenceError::Query)?;
+    let mut words = Words::default();
+    for (lexeme, holding, all) in counted {
+        #[expect(clippy::cast_precision_loss, reason = "a weight needs no exact count")]
+        let (holding, all) = (holding as f64, all as f64);
+        words.lexemes.push(lexeme);
+        words.weights.push((all / holding.max(0.5)).ln_1p());
+        words.unique = all.ln_1p();
+    }
+    Ok(words)
 }
 
 #[derive(Debug, Default)]
@@ -343,18 +376,11 @@ impl Entry {
         }
     }
 
-    /// Cuts the text as the indexer does. It leaves the lead of an article out, so the lead is one
-    /// more passage here.
+    /// Cuts the text as the indexer does.
     fn cut(&self, lead: &str, body: &str, policy: ChunkPolicy) -> Vec<Passage> {
-        let own_lead = !body.is_empty() && !body.starts_with(lead.trim_end());
-        own_lead
-            .then(|| self.passage(lead.to_owned()))
+        chunk_article(&self.title, lead, body, policy)
             .into_iter()
-            .chain(
-                chunk_article(&self.title, lead, body, policy)
-                    .into_iter()
-                    .map(|chunk| self.passage(without_title(chunk.text, &self.title))),
-            )
+            .map(|chunk| self.passage(without_title(chunk.text, &self.title)))
             .collect()
     }
 }

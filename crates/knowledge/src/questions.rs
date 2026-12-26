@@ -29,6 +29,12 @@ pub const OPEN_QUESTIONS: i64 = 5;
 /// The minutes after which a question that has no answer yet is not worth a paid call.
 const EXPIRY_MINUTES: i32 = 15;
 
+/// The questions on one page of the history when the caller names no number.
+pub const QUESTION_PAGE: i64 = 20;
+
+/// The most questions on one page of the history.
+pub const QUESTION_PAGE_MAX: i64 = 50;
+
 /// A question as the caller gives it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NewQuestion {
@@ -91,6 +97,8 @@ pub enum QuestionFailure {
     ProviderUnavailable,
     /// The model gave no answer whose passages support it.
     InvalidAnswer,
+    /// The search of the library took too long.
+    SearchTimeout,
     /// The question was too old when its turn came.
     Expired,
 }
@@ -119,6 +127,8 @@ pub struct CitedPassage {
     pub family: LibraryFamily,
     /// The title of the source, at most 100 characters.
     pub title: String,
+    /// The day when the source came into the library, as `2026-12-26` in UTC.
+    pub date: String,
     /// The text of the passage.
     pub text: String,
 }
@@ -128,7 +138,8 @@ pub struct CitedPassage {
 pub struct AnswerView {
     /// The statements, the most important first.
     pub statements: Vec<AnswerStatement>,
-    /// The cited passages by number.
+    /// The cited passages by number. A page of the history leaves them out.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub passages: Vec<CitedPassage>,
 }
 
@@ -159,6 +170,38 @@ pub struct QuestionView {
     pub failure: Option<QuestionFailureView>,
 }
 
+/// One page of the history of a tenant.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct QuestionPage {
+    /// The questions, the newest first, without the passages of their answers.
+    pub questions: Vec<QuestionView>,
+    /// Where the next page starts, or nothing on the last one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next_cursor: Option<String>,
+}
+
+/// The place after one question in the history. It stays valid when that question is deleted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct QuestionCursor {
+    asked_micros: i64,
+    question_id: Uuid,
+}
+
+impl QuestionCursor {
+    /// Reads the text of `next_cursor`, or returns nothing for any other text.
+    #[must_use]
+    pub fn parse(text: &str) -> Option<Self> {
+        let (asked, id) = text.split_once('.')?;
+        // The database cannot hold every number as a time.
+        let asked_micros = asked.parse().ok().filter(|micros| *micros >= 0)?;
+        wire_time(asked_micros)?;
+        Some(Self {
+            asked_micros,
+            question_id: id.parse().ok()?,
+        })
+    }
+}
+
 /// The stored questions.
 #[derive(Debug, Clone)]
 pub struct Questions {
@@ -166,6 +209,7 @@ pub struct Questions {
 }
 
 type QuestionRow = (
+    Uuid,
     String,
     Vec<String>,
     String,
@@ -259,7 +303,7 @@ impl Questions {
             .await
             .map_err(PersistenceError::Query)?;
         let row: Option<QuestionRow> = sqlx::query_as(
-            "select question, families, state, search, statements, failure,
+            "select question_id, question, families, state, search, statements, failure,
                     (extract(epoch from retry_at) * 1000000)::bigint,
                     (extract(epoch from asked_at) * 1000000)::bigint,
                     (extract(epoch from finished_at) * 1000000)::bigint
@@ -271,38 +315,58 @@ impl Questions {
         .await
         .map_err(PersistenceError::Query)?;
         let row = row.ok_or(QuestionError::NotFound)?;
-        let (question, families, state, search, statements, failure, retry_at, asked, finished) =
-            row;
-        let answer = match statements {
-            Some(statements) => {
-                let statements: Vec<AnswerStatement> = decode(statements)?;
-                let passages = cited(&mut snapshot, question_id, &statements).await?;
-                Some(AnswerView {
-                    statements,
-                    passages,
-                })
-            }
-            None => None,
-        };
+        let mut view = view_of(row)?;
+        if let Some(answer) = &mut view.answer {
+            answer.passages = cited(&mut snapshot, question_id, &answer.statements).await?;
+        }
         snapshot.commit().await.map_err(PersistenceError::Query)?;
-        let instant = |micros| wire_time(micros).ok_or(PersistenceError::ValueOverflow);
-        let retry_at = retry_at.map(instant).transpose()?;
-        Ok(QuestionView {
-            question_id,
-            question,
-            families: families.into_iter().map(name).collect::<Result<_, _>>()?,
-            state: name(state)?,
-            asked_at: instant(asked)?,
-            finished_at: finished.map(instant).transpose()?,
-            search: search.map(name).transpose()?,
-            answer,
-            failure: match failure {
-                Some(reason) => Some(QuestionFailureView {
-                    reason: name(reason)?,
-                    retry_at,
-                }),
-                None => None,
-            },
+        Ok(view)
+    }
+
+    /// Reads one page of the questions of a tenant, the newest first, without the passages.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`QuestionError::Invalid`] for a `limit` that is not from 1 to
+    /// [`QUESTION_PAGE_MAX`], and [`QuestionError::Persistence`] when the database fails.
+    pub async fn list(
+        &self,
+        tenant_ref: &str,
+        limit: i64,
+        after: Option<QuestionCursor>,
+    ) -> Result<QuestionPage, QuestionError> {
+        if !(1..=QUESTION_PAGE_MAX).contains(&limit) {
+            return Err(QuestionError::Invalid);
+        }
+        let mut rows: Vec<QuestionRow> = sqlx::query_as(
+            "select question_id, question, families, state, search, statements, failure,
+                    (extract(epoch from retry_at) * 1000000)::bigint,
+                    (extract(epoch from asked_at) * 1000000)::bigint,
+                    (extract(epoch from finished_at) * 1000000)::bigint
+             from knowledge.questions
+             where tenant_ref = $1
+               and ($2::bigint is null
+                    or (asked_at, question_id)
+                       < ('epoch'::timestamptz + $2 * interval '1 microsecond', $3))
+             order by asked_at desc, question_id desc limit $4 + 1",
+        )
+        .bind(tenant_ref)
+        .bind(after.map(|cursor| cursor.asked_micros))
+        .bind(after.map(|cursor| cursor.question_id))
+        .bind(limit)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(PersistenceError::Query)?;
+        let size = usize::try_from(limit).map_err(|_| QuestionError::Invalid)?;
+        let more = rows.len() > size;
+        rows.truncate(size);
+        let next_cursor = rows
+            .last()
+            .filter(|_| more)
+            .map(|(question_id, .., asked, _)| format!("{asked}.{question_id}"));
+        Ok(QuestionPage {
+            questions: rows.into_iter().map(view_of).collect::<Result<_, _>>()?,
+            next_cursor,
         })
     }
 
@@ -342,7 +406,38 @@ impl Questions {
     }
 }
 
-type CitedRow = (i16, Uuid, Option<String>, String, String, String);
+/// A stored question as the caller sees it. The passages of an answer are not in the row.
+fn view_of(row: QuestionRow) -> Result<QuestionView, PersistenceError> {
+    let (id, question, families, state, search, statements, failure, retry_at, asked, finished) =
+        row;
+    let instant = |micros| wire_time(micros).ok_or(PersistenceError::ValueOverflow);
+    let retry_at = retry_at.map(instant).transpose()?;
+    Ok(QuestionView {
+        question_id: id,
+        question,
+        families: families.into_iter().map(name).collect::<Result<_, _>>()?,
+        state: name(state)?,
+        asked_at: instant(asked)?,
+        finished_at: finished.map(instant).transpose()?,
+        search: search.map(name).transpose()?,
+        answer: match statements {
+            Some(statements) => Some(AnswerView {
+                statements: decode(statements)?,
+                passages: Vec::new(),
+            }),
+            None => None,
+        },
+        failure: match failure {
+            Some(reason) => Some(QuestionFailureView {
+                reason: name(reason)?,
+                retry_at,
+            }),
+            None => None,
+        },
+    })
+}
+
+type CitedRow = (i16, Uuid, Option<String>, String, String, String, String);
 
 /// The passages that `statements` cite, by number.
 async fn cited(
@@ -355,7 +450,7 @@ async fn cited(
         .flat_map(|statement| statement.passages.iter().copied())
         .collect();
     let rows: Vec<CitedRow> = sqlx::query_as(
-        "select number, analysis_id, block_id, family, title, content
+        "select number, analysis_id, block_id, family, title, source_date::text, content
          from knowledge.question_passages
          where question_id = $1 and number = any($2) order by number",
     )
@@ -365,16 +460,19 @@ async fn cited(
     .await
     .map_err(PersistenceError::Query)?;
     rows.into_iter()
-        .map(|(number, analysis_id, block_id, family, title, text)| {
-            Ok(CitedPassage {
-                number,
-                analysis_id,
-                block_id,
-                family: name(family)?,
-                title,
-                text,
-            })
-        })
+        .map(
+            |(number, analysis_id, block_id, family, title, date, text)| {
+                Ok(CitedPassage {
+                    number,
+                    analysis_id,
+                    block_id,
+                    family: name(family)?,
+                    title,
+                    date,
+                    text,
+                })
+            },
+        )
         .collect()
 }
 

@@ -49,9 +49,10 @@ RATATOSKR__PROVIDER__OPENROUTER__REASONING_EFFORT=low
 #RATATOSKR__PROVIDER__EMBEDDINGS__INPUT_MICRO_USD_PER_MTOKEN=100000
 
 # The questions of the users to their own library are DORMANT unless this is true. They use the model
-# above and the limits of the new analyses. A question is deleted after the retention time.
+# above and the limits of the new analyses. A question stays until the user
+# deletes it, or until the retention time ends when one is set.
 #RATATOSKR__QUESTIONS__ENABLED=true
-#RATATOSKR__QUESTIONS__RETENTION_DAYS=1
+#RATATOSKR__QUESTIONS__RETENTION_DAYS=365
 
 # Ingest is DORMANT unless this is true: with it unset, documents, social facts, AI-archive facts
 # and repository requests are never consumed and nothing is analysed. This example enables it.

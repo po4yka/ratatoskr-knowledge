@@ -109,7 +109,8 @@ fn worker<L: LlmProvider>(
     let finder = PassageFinder::new(database.clone(), None, policy()?);
     let timeout = Duration::from_secs(30);
     let wake = Arc::new(Notify::new());
-    Ok(QuestionWorker::new(database, model, finder, timeout, wake))
+    let worker = QuestionWorker::new(database, model, finder, timeout, wake);
+    Ok(worker.with_pause(Duration::from_millis(300)))
 }
 
 fn article(title: &str, paragraphs: &[&str]) -> Source {
@@ -203,6 +204,9 @@ fn number_of(model: &Model, phrase: &str) -> Option<i16> {
 #[tokio::test]
 async fn an_answer_shows_the_passages_that_it_cites_and_keeps_no_other_text() -> Outcome<()> {
     let asked = Asked::new().await?;
+    sqlx::query("update knowledge.source_refs set created_at = '2026-03-04T23:30:00Z'")
+        .execute(asked.database.database.pool())
+        .await?;
     let model = Model::new([Reply::Answer(says("It opens at nine.", &[1]))]);
     assert!(
         worker(&asked.database, model.clone())?
@@ -212,6 +216,8 @@ async fn an_answer_shows_the_passages_that_it_cites_and_keeps_no_other_text() ->
     assert_eq!(number_of(&model, HARBOUR), Some(1));
     let request = model.requests().remove(0);
     assert!(request.source_content.contains(LANTERN));
+    let dated = request.source_content.matches(r#""date":"2026-03-04""#);
+    assert_eq!(dated.count(), 2);
 
     let view = asked.view().await?;
     assert_eq!(view.state, QuestionState::Answered);
@@ -222,10 +228,18 @@ async fn an_answer_shows_the_passages_that_it_cites_and_keeps_no_other_text() ->
     let [passage] = answer.passages.as_slice() else {
         return Err("one passage is cited".into());
     };
-    assert_eq!((passage.number, passage.text.as_str()), (1, HARBOUR));
+    let whole = format!("About the building.\n\n{HARBOUR}");
+    assert_eq!((passage.number, &passage.text), (1, &whole));
     assert_eq!(passage.title, "Opening hours");
-    assert_eq!(passage.block_id.as_deref(), Some("block-1"));
+    assert_eq!(passage.date, "2026-03-04");
+    assert_eq!(passage.block_id.as_deref(), Some("block-0"));
     assert!(!asked.kept().await?.contains("lantern"));
+    // The history keeps the answer, and the raw response has no use any more.
+    let raw: i64 =
+        sqlx::query_scalar("select count(raw_response) from knowledge.question_attempts")
+            .fetch_one(asked.database.database.pool())
+            .await?;
+    assert_eq!(raw, 0);
     Ok(())
 }
 
@@ -302,9 +316,13 @@ async fn a_passing_fault_of_the_provider_is_tried_once_more() -> Outcome<()> {
         Reply::Fail(ProviderError::Transient),
         Reply::Fail(ProviderError::Transient),
     ]);
+    let start = std::time::Instant::now();
     worker(&asked.database, model.clone())?
         .answer_next()
         .await?;
+    // One wait before the second call, and none after it.
+    let waited = start.elapsed();
+    assert!(waited >= Duration::from_millis(300), "{waited:?}");
     let failure = asked.view().await?.failure.ok_or("no failure")?;
     assert_eq!(failure.reason, QuestionFailure::ProviderUnavailable);
     assert_eq!(model.calls(), 2);
@@ -518,6 +536,40 @@ async fn a_withdrawn_question_makes_no_second_call() -> Outcome<()> {
     Ok(())
 }
 
+/// The limit of the database ends the search. The next question gets its turn.
+#[tokio::test]
+async fn a_slow_search_ends_the_question_and_not_the_worker() -> Outcome<()> {
+    let asked = Asked::new().await?;
+    let mut lock = asked.database.database.pool().begin().await?;
+    sqlx::query("lock table knowledge.search_documents in access exclusive mode")
+        .execute(&mut *lock)
+        .await?;
+    let database = asked.database.database.clone();
+    let finder = PassageFinder::new(database.clone(), None::<OneVector>, policy()?)
+        .with_query_limit(Duration::from_millis(200));
+    let model = Model::new([Reply::Answer(says("It opens at nine.", &[1]))]);
+    let timeout = Duration::from_secs(30);
+    let wake = Arc::new(Notify::new());
+    let worker = QuestionWorker::new(database, model.clone(), finder, timeout, wake);
+
+    let answered = tokio::time::timeout(Duration::from_secs(20), worker.answer_next()).await??;
+    assert!(answered);
+    let failure = asked.view().await?.failure.ok_or("no failure")?;
+    assert_eq!(failure.reason, QuestionFailure::SearchTimeout);
+    assert_eq!(model.calls(), 0);
+
+    lock.rollback().await?;
+    let next = question(&asked.tenant, "When does the harbour library open?");
+    asked.questions.ask(&next).await?;
+    assert!(worker.answer_next().await?);
+    let view = asked
+        .questions
+        .read(&asked.tenant, next.question_id)
+        .await?;
+    assert_eq!(view.state, QuestionState::Answered);
+    Ok(())
+}
+
 /// The search still sees the source, and the deletion commits before its passages are stored.
 #[tokio::test]
 async fn a_source_that_is_deleted_during_the_search_is_never_sent() -> Outcome<()> {
@@ -646,6 +698,7 @@ fn passage(number: i16, text: &str) -> QuestionPassage {
         number,
         family: LibraryFamily::Article,
         title: "Title".to_owned(),
+        date: "2026-01-01".to_owned(),
         text: text.to_owned(),
     }
 }

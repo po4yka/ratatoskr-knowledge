@@ -226,8 +226,9 @@ pub use question_evaluation::{
 };
 pub use questions::{
     AnswerStatement, AnswerView, CitedPassage, NewQuestion, OPEN_QUESTIONS, QUESTION_CHARACTERS,
-    QUESTION_PROMPT_VERSION, QuestionAnswer, QuestionError, QuestionFailure, QuestionFailureView,
-    QuestionPassage, QuestionState, QuestionView, QuestionWorker, Questions, question_request,
+    QUESTION_PAGE, QUESTION_PAGE_MAX, QUESTION_PROMPT_VERSION, QuestionAnswer, QuestionCursor,
+    QuestionError, QuestionFailure, QuestionFailureView, QuestionPage, QuestionPassage,
+    QuestionState, QuestionView, QuestionWorker, Questions, question_request,
     validate_question_answer,
 };
 pub use rate_limit::RateLimiter;

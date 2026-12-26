@@ -193,6 +193,13 @@
       "question": "Could you please tell me whether I ever saved anything about quantum computers?"
     },
     {
+      "id": "x-feed",
+      "kind": "cross_language",
+      "question": "How often should I feed a sourdough starter?",
+      "source": "bread",
+      "phrase": "дважды в день"
+    },
+    {
       "id": "x-ash",
       "kind": "cross_language",
       "question": "Чем опасен вулканический пепел для двигателя самолёта?",

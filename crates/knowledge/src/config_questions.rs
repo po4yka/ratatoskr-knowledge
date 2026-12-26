@@ -12,21 +12,13 @@ const RETENTION_DAYS: &str = "RATATOSKR__QUESTIONS__RETENTION_DAYS";
 const MAX_RETENTION_DAYS: u16 = 3_650;
 
 /// The questions of the users about their own library. They spend the limit of the new work.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Default, Serialize)]
 pub struct QuestionsConfig {
     /// Whether this process takes and answers questions.
     pub enabled: bool,
-    /// The days after which a question and its answer are deleted.
-    pub retention_days: u16,
-}
-
-impl Default for QuestionsConfig {
-    fn default() -> Self {
-        Self {
-            enabled: false,
-            retention_days: 1,
-        }
-    }
+    /// The days after which a question and its answer are deleted, or nothing to keep them until the
+    /// user deletes them.
+    pub retention_days: Option<u16>,
 }
 
 /// Applies one `RATATOSKR__QUESTIONS__*` entry.
@@ -42,11 +34,10 @@ pub(crate) fn apply_questions_entry(
                 .map_err(|_| ConfigError::new(key, "must be true or false"))?;
         }
         RETENTION_DAYS => {
-            questions.retention_days = value
-                .parse::<u16>()
-                .ok()
-                .filter(|days| (1..=MAX_RETENTION_DAYS).contains(days))
-                .ok_or_else(|| ConfigError::new(key, "must be from 1 to 3650"))?;
+            let days = value.parse().ok();
+            let days = days.filter(|days| (1..=MAX_RETENTION_DAYS).contains(days));
+            let days = days.ok_or_else(|| ConfigError::new(key, "must be from 1 to 3650"))?;
+            questions.retention_days = Some(days);
         }
         _ => return Err(ConfigError::new(key, "is not recognized")),
     }

@@ -41,6 +41,14 @@ pub enum PersistenceError {
 }
 
 impl PersistenceError {
+    /// Whether a query ran longer than its time limit.
+    #[must_use]
+    pub(crate) fn is_time_limit(&self) -> bool {
+        // 57014 is `query_canceled`: the time limit of a statement.
+        matches!(self, Self::Query(sqlx::Error::Database(error))
+            if error.code().as_deref() == Some("57014"))
+    }
+
     /// Whether the same input can never be stored, however often it is retried.
     ///
     /// An identity, source reference, number or value the schema cannot represent is a property of

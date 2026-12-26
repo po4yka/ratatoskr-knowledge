@@ -11,7 +11,7 @@ use axum::routing::{get, post};
 use axum::{Json, Router, middleware};
 use ratatoskr_knowledge::{
     ChunkPolicy, Config, Database, EmbeddingProvider, LibraryFamily, NewQuestion, PassageFinder,
-    QuestionError, QuestionView, QuestionWorker, Questions, RateLimiter,
+    QUESTION_PAGE, QuestionCursor, QuestionError, QuestionWorker, Questions, RateLimiter,
 };
 use ratatoskr_service_runtime::{BoxError, Supervisor};
 use tokio::sync::Notify;
@@ -49,7 +49,7 @@ impl QuestionsApi {
 /// Builds the question routes of the API listener.
 pub fn questions_router(api: QuestionsApi) -> Router {
     Router::new()
-        .route("/internal/questions", post(ask))
+        .route("/internal/questions", post(ask).get(list))
         .route(
             "/internal/questions/{question_id}",
             get(read).delete(delete),
@@ -59,8 +59,8 @@ pub fn questions_router(api: QuestionsApi) -> Router {
         .layer(middleware::from_fn(no_store))
 }
 
-/// Starts the worker when questions are enabled, and the deletion of the old ones in any case.
-/// Returns the signal that wakes the worker.
+/// Starts the worker when questions are enabled, and the deletion of the old ones when they
+/// have a retention time. Returns the signal that wakes the worker.
 ///
 /// # Errors
 ///
@@ -72,19 +72,20 @@ pub fn spawn_questions<E: EmbeddingProvider + 'static>(
     limiter: Arc<RateLimiter>,
     embeddings: Option<E>,
 ) -> Result<Option<Arc<Notify>>, ProviderRuntimeError> {
-    let old = Questions::new(database);
-    let days = config.questions.retention_days;
-    background.spawn("question_cleanup", move |attempt| {
-        let old = old.clone();
-        async move {
-            attempt.component.ready();
-            attempt
-                .shutdown
-                .run_until_cancelled(delete_forever(&old, days))
-                .await
-                .unwrap_or(Ok(()))
-        }
-    });
+    if let Some(days) = config.questions.retention_days {
+        let old = Questions::new(database);
+        background.spawn("question_cleanup", move |attempt| {
+            let old = old.clone();
+            async move {
+                attempt.component.ready();
+                attempt
+                    .shutdown
+                    .run_until_cancelled(delete_forever(&old, days))
+                    .await
+                    .unwrap_or(Ok(()))
+            }
+        });
+    }
     if !config.questions.enabled {
         return Ok(None);
     }
@@ -137,6 +138,14 @@ struct TenantParams {
     tenant: String,
 }
 
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ListParams {
+    tenant: String,
+    limit: Option<i64>,
+    cursor: Option<String>,
+}
+
 async fn ask(
     State(api): State<QuestionsApi>,
     body: Result<Json<AskBody>, JsonRejection>,
@@ -165,6 +174,28 @@ async fn ask(
     respond(StatusCode::ACCEPTED, asked)
 }
 
+async fn list(
+    State(api): State<QuestionsApi>,
+    params: Result<Query<ListParams>, QueryRejection>,
+) -> Response {
+    let Ok(Query(params)) = params else {
+        return bad_request("invalid_parameters");
+    };
+    let after = params.cursor.as_deref().map(QuestionCursor::parse);
+    if after == Some(None) {
+        return bad_request("invalid_parameters");
+    }
+    let limit = params.limit.unwrap_or(QUESTION_PAGE);
+    match api
+        .questions
+        .list(&params.tenant, limit, after.flatten())
+        .await
+    {
+        Err(QuestionError::Invalid) => bad_request("invalid_parameters"),
+        page => respond(StatusCode::OK, page),
+    }
+}
+
 async fn read(
     State(api): State<QuestionsApi>,
     id: Result<Path<Uuid>, PathRejection>,
@@ -190,7 +221,7 @@ async fn delete(
     }
 }
 
-fn respond(status: StatusCode, view: Result<QuestionView, QuestionError>) -> Response {
+fn respond<T: serde::Serialize>(status: StatusCode, view: Result<T, QuestionError>) -> Response {
     let (status, code) = match view.map(serde_json::to_value) {
         Ok(Ok(body)) => return json_response(status, &body),
         Err(QuestionError::Invalid) => (StatusCode::BAD_REQUEST, "invalid_question"),

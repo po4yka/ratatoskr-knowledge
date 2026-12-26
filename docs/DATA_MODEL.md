@@ -53,8 +53,8 @@ only `knowledge.*` objects:
   last that the ceiling is reached. Only a tenant deletion removes it;
 - `questions` holds the questions of the users to their own library and is also the queue of their worker;
   `question_passages` holds what the model got for each, with a reference to the source revision, and
-  `question_attempts` its calls with the raw responses. They are deleted after the retention time and with their
-  tenant, and the deletion of a source withdraws the answers that used it
+  `question_attempts` its calls, with the raw response until the question ends. They stay until the user deletes the
+  question or its tenant goes, or for the retention time when one is set, and the deletion of a source withdraws the answers that used it
   ([library questions](specs/library-questions.md));
 - `deferred_deliveries` holds the envelope of each ingest delivery that waits for a spend budget or an operator, with
   its source, the operation of a waiting user, the reason, the spend limit that pays (`work`)

@@ -58,7 +58,7 @@ struct Found {
     best_other: Option<f32>,
 }
 
-/// Runs the check, writes one line for each question, and returns whether all of them passed.
+/// Runs the check, writes the result and the answer of each question, and returns whether all of them passed.
 pub(crate) async fn run(config: &Config, output: &mut dyn Write) -> Outcome<bool> {
     let database = TestDatabase::create().await?;
     let tenant = support::tenant();
@@ -107,22 +107,26 @@ pub(crate) async fn run(config: &Config, output: &mut dyn Write) -> Outcome<bool
             passed += usize::from(report(question, &view, &found, output)?);
         }
     }
-    let spent: (i64, i64, i64) = sqlx::query_as(
+    let spent: (i64, i64, i64, i64, i64) = sqlx::query_as(
         "select count(*) filter (where purpose = 'question'),
                 coalesce(sum(estimated_cost_micro_usd)
                          filter (where purpose = 'question'), 0)::bigint,
                 coalesce(sum(estimated_cost_micro_usd)
-                         filter (where purpose = 'embeddings'), 0)::bigint
+                         filter (where purpose = 'embeddings'), 0)::bigint,
+                coalesce(sum(input_tokens) filter (where purpose = 'question'), 0)::bigint,
+                coalesce(sum(output_tokens) filter (where purpose = 'question'), 0)::bigint
          from knowledge.provider_usage",
     )
     .fetch_one(check.database.database.pool())
     .await?;
     writeln!(
         output,
-        "total questions={passed}/{} calls={} answers_micro_usd={} vectors_micro_usd={} \
+        "total questions={passed}/{} calls={} input_tokens={} output_tokens={} answers_micro_usd={} vectors_micro_usd={} \
          bound_micro_usd={}",
         asked.len(),
         spent.0,
+        spent.3,
+        spent.4,
         spent.1,
         spent.2,
         ANSWERS_MICRO_USD + VECTORS_MICRO_USD
@@ -224,6 +228,16 @@ fn report(
         known(found.own_similarity.map(|value| format!("{value:.3}"))),
         known(found.best_other.map(|value| format!("{value:.3}"))),
     )?;
+    // The library, the questions and so the answers are invented, so a person can judge them here.
+    writeln!(output, "  asked: {}", question.text)?;
+    for statement in answer.iter().flat_map(|answer| &answer.statements) {
+        let text = statement.text.escape_debug();
+        writeln!(output, "  said: {text} {:?}", statement.passages)?;
+    }
+    for passage in answer.iter().flat_map(|answer| &answer.passages) {
+        let (number, date) = (passage.number, &passage.date);
+        writeln!(output, "  cited: [{number}] {} ({date})", passage.title)?;
+    }
     Ok(failed.is_empty())
 }
 
@@ -253,6 +267,10 @@ fn failures(question: &Question, view: &QuestionView) -> Vec<&'static str> {
         .collect();
     if cyrillic(&text) != cyrillic(&question.text) {
         failed.push("language");
+    }
+    // No question asks when something was saved, so the date of the library is not an answer.
+    if answer.passages.iter().any(|one| text.contains(&one.date)) {
+        failed.push("date");
     }
     if question
         .forbidden

@@ -1,20 +1,29 @@
 //! The queries of the passage search. `$1` is the tenant and `$2` the contracts of the families in
 //! each query that reads the library, so all of them see the same entries.
 
-/// The words of the question `$3`, how many entries have each, and how many entries there are.
+/// The words of the question `$3`, how many entries have each, and how many entries there are. Each
+/// word is counted through the index, and the entries once.
 pub(super) const WORDS: &str = "
 with library as (
-    select s.search_vector
+    select count(*) as entries
     from knowledge.search_documents s
     join knowledge.analysis_outputs o on o.output_id = s.latest_output_id
     join knowledge.analysis_runs r on r.run_id = o.run_id
     where s.tenant_ref = $1 and r.contract_version = any($2)
+), holding as (
+    select w.lexeme, count(*) as entries
+    from unnest(to_tsvector('russian', $3)) w
+    join knowledge.search_documents s
+      on s.search_vector @@ phraseto_tsquery('simple', w.lexeme)
+    join knowledge.analysis_outputs o on o.output_id = s.latest_output_id
+    join knowledge.analysis_runs r on r.run_id = o.run_id
+    where s.tenant_ref = $1 and r.contract_version = any($2)
+    group by w.lexeme
 )
-select w.lexeme,
-       (select count(*) from library l
-        where l.search_vector @@ phraseto_tsquery('simple', w.lexeme)),
-       (select count(*) from library)
+select w.lexeme, coalesce(h.entries, 0), l.entries
 from unnest(to_tsvector('russian', $3)) w
+left join holding h on h.lexeme = w.lexeme
+cross join library l
 order by w.lexeme";
 
 /// The entries with the most weight of the words `$3` with the weights `$4`. A long entry has many

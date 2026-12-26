@@ -21,6 +21,10 @@ use crate::{
 /// How long a question waits when its wake-up was lost, for example in a restart.
 const POLL: Duration = Duration::from_secs(5);
 
+/// The wait before a call that failed in passing is made again. A provider that was busy still is a
+/// moment later.
+const PAUSE: Duration = Duration::from_secs(5);
+
 /// The most characters of the title of a passage, so that a full answer fits one chat message.
 const TITLE_CHARACTERS: usize = 100;
 
@@ -35,6 +39,7 @@ pub struct QuestionWorker<L, E> {
     finder: PassageFinder<E>,
     timeout: Duration,
     wake: Arc<Notify>,
+    pause: Duration,
 }
 
 /// A question that has its turn.
@@ -80,7 +85,15 @@ impl<L: LlmProvider, E: EmbeddingProvider> QuestionWorker<L, E> {
             finder,
             timeout,
             wake,
+            pause: PAUSE,
         }
+    }
+
+    /// The same worker with another wait before a repeated call.
+    #[must_use]
+    pub const fn with_pause(mut self, pause: Duration) -> Self {
+        self.pause = pause;
+        self
     }
 
     /// Answers questions until the database fails. It first takes back what a stop left running, so
@@ -173,7 +186,12 @@ impl<L: LlmProvider, E: EmbeddingProvider> QuestionWorker<L, E> {
                 question: claimed.question.clone(),
                 families: claimed.families.clone(),
             };
-            let found = self.finder.find(&query).await?;
+            let found = match Box::pin(self.finder.find(&query)).await {
+                Err(error) if error.is_time_limit() => {
+                    return Ok(End::Failed(QuestionFailure::SearchTimeout, None));
+                }
+                found => found?,
+            };
             let nothing = found.passages.is_empty();
             if !self.store_passages(claimed.question_id, found).await? {
                 return Ok(End::Gone);
@@ -288,25 +306,31 @@ impl<L: LlmProvider, E: EmbeddingProvider> QuestionWorker<L, E> {
         );
         Ok(match failure {
             Some(failure) if !failure.is_transient() => Called::End(refused(&failure)),
-            _ => Called::Again,
+            _ => {
+                if ordinal < CALLS {
+                    tokio::time::sleep(self.pause).await;
+                }
+                Called::Again
+            }
         })
     }
 
     async fn passages(&self, question_id: Uuid) -> Result<Vec<QuestionPassage>, PersistenceError> {
-        let rows: Vec<(i16, String, String, String)> = sqlx::query_as(
-            "select number, family, title, content from knowledge.question_passages
-             where question_id = $1 order by number",
+        let rows: Vec<(i16, String, String, String, String)> = sqlx::query_as(
+            "select number, family, title, source_date::text, content
+             from knowledge.question_passages where question_id = $1 order by number",
         )
         .bind(question_id)
         .fetch_all(self.pool())
         .await
         .map_err(PersistenceError::Query)?;
         rows.into_iter()
-            .map(|(number, family, title, text)| {
+            .map(|(number, family, title, date, text)| {
                 Ok(QuestionPassage {
                     number,
                     family: name(family)?,
                     title,
+                    date,
                     text,
                 })
             })
@@ -337,8 +361,11 @@ impl<L: LlmProvider, E: EmbeddingProvider> QuestionWorker<L, E> {
             for (number, passage) in (1_i16..).zip(found.passages) {
                 sqlx::query(
                     "insert into knowledge.question_passages
-                         (question_id, number, source_ref_id, analysis_id, family, title, content)
-                     select $1, $2, source_ref_id, $4, $5, $6, $7 from knowledge.source_refs
+                         (question_id, number, source_ref_id, analysis_id, family, title,
+                          source_date, content)
+                     select $1, $2, source_ref_id, $4, $5, $6,
+                            (created_at at time zone 'UTC')::date, $7
+                     from knowledge.source_refs
                      where source_ref_id = $3 for key share",
                 )
                 .bind(question_id)
@@ -405,6 +432,15 @@ impl<L: LlmProvider, E: EmbeddingProvider> QuestionWorker<L, E> {
             )
             .bind(claimed.question_id)
             .bind(&cited)
+            .execute(&mut *transaction)
+            .await
+            .map_err(PersistenceError::Query)?;
+            // The answer is checked, and with the history a response would stay for no use.
+            sqlx::query(
+                "update knowledge.question_attempts set raw_response = null
+                 where question_id = $1",
+            )
+            .bind(claimed.question_id)
             .execute(&mut *transaction)
             .await
             .map_err(PersistenceError::Query)?;

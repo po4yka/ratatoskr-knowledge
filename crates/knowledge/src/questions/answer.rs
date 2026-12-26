@@ -51,6 +51,8 @@ pub struct QuestionPassage {
     pub family: LibraryFamily,
     /// The title of the source.
     pub title: String,
+    /// The day when the source came into the library, as `2026-12-26` in UTC.
+    pub date: String,
     /// The text.
     pub text: String,
 }
@@ -73,6 +75,7 @@ pub fn question_request(
             "passage": passage.number,
             "family": passage.family,
             "title": passage.title,
+            "date": passage.date,
             "text": passage.text,
         })
         .to_string()

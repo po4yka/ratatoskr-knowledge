@@ -1,5 +1,5 @@
 //! The live check of the questions, run against local fakes: what it reports, that it cannot spend
-//! more than its bound, and that it never prints a question, a passage or an answer.
+//! more than its bound, and that it never prints the key.
 
 #[path = "../examples/live_question_check/check.rs"]
 mod check;
@@ -67,7 +67,7 @@ async fn report(config: &Config) -> Outcome<(bool, String)> {
     let report = String::from_utf8(output)?;
     assert!(!report.contains("LEAKME"), "{report}");
     for question in questions()? {
-        assert!(!report.contains(&question.text), "{report}");
+        assert!(report.contains(&question.text), "{report}");
     }
     Ok((passed, report))
 }
@@ -109,7 +109,7 @@ async fn an_answer_that_cites_its_passage_passes() -> Outcome<()> {
     replies.extend(axes.chunks(16).map(vectors));
     // The worker and the report embed each question once more; the axis of none of them matters.
     replies.extend(axes.iter().chain(&axes).map(|_| vectors(&[1_500])));
-    let answer = json!({"statements": [{"text": "ответ источника LEAKME", "passages": [1]}]});
+    let answer = json!({"statements": [{"text": "ответ источника", "passages": [1]}]});
     let model = FakeTransport::start(chat(&answer)).await?;
     let embeddings = FakeTransport::start(replies).await?;
 
@@ -117,18 +117,16 @@ async fn an_answer_that_cites_its_passage_passes() -> Outcome<()> {
 
     assert!(!passed);
     let bread = line(&report, "question=bread-feed ")?;
-    // The indexer gives no vector to the first paragraph of an article, and the answer is there.
     for part in [
         " result=pass state=answered ",
         " place=1 ",
-        " own_similarity=none ",
+        " own_similarity=1.000 best_other=0.000",
     ] {
         assert!(bread.contains(part), "{bread}");
     }
-    let ash = line(&report, "question=x-ash ")?;
     assert!(
-        ash.contains(" own_similarity=1.000 best_other=0.000"),
-        "{ash}"
+        report.contains("\n  said: ответ источника [1]\n  cited: [1] "),
+        "{report}"
     );
     let count = |kind: Kind| {
         asked
