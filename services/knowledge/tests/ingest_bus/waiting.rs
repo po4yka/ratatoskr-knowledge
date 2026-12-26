@@ -127,6 +127,13 @@ async fn completed(harness: &Harness, subject: &str, count: usize) -> TestResult
     .await
 }
 
+/// How many refusals the rows of the waiting deliveries record.
+async fn refusals_stored(harness: &Harness) -> Result<i64, sqlx::Error> {
+    harness
+        .count("select coalesce(sum(attempts), 0)::bigint from knowledge.deferred_deliveries")
+        .await
+}
+
 /// The wait has no limit in time, because nothing of it depends on the stream. The operator sees
 /// how many wait, and neither the log nor a label shows what.
 #[tokio::test]
@@ -181,6 +188,7 @@ async fn a_crash_before_the_acknowledgement_stores_one_delivery() -> TestResult 
     capture_post(&harness, EVENT_A, OWNER, "2026-08-17T10:00:00Z", 'a').await?;
     harness.waiting(1).await?;
     worker.kill().await;
+    let refused_before = refusals_stored(&harness).await?;
     let stream = harness.context().get_stream(EVENTS_STREAM).await?;
     let stored = stream.get_raw_message(1).await?;
     harness
@@ -195,6 +203,12 @@ async fn a_crash_before_the_acknowledgement_stores_one_delivery() -> TestResult 
     eventually("the message is handled again", || async {
         let (open, pending, _) = harness.durable(IngestFamily::Social).await?;
         Ok(open == 0 && pending == 0)
+    })
+    .await?;
+    // The start made the row due. Its refusal is stored after the provider answered, and it would
+    // move the row out of a window that opened before.
+    eventually("the refusal after the restart is stored", || async {
+        Ok(refusals_stored(&harness).await? > refused_before)
     })
     .await?;
     assert_eq!(harness.rows_in(&["deferred_deliveries"]).await?, 1);
