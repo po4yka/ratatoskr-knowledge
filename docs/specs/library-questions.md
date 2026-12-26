@@ -158,6 +158,19 @@ filler words and ranks by the words alone:
   in the first paragraph of an article. The last line has the calls and the estimated cost.
 - It never prints a question, a passage or an answer. The exit code is 1 when a question failed.
 
+A run on 2026-12-26 with `deepseek/deepseek-v4.1-flash-1214` and `qwen/qwen3-embedding-8b` cost 0.015 US dollars by the
+ledger. All 32 questions with an answer and all 8 without one passed, in both directions between the languages. The
+similarities say what the bound of 0.25 can do:
+
+| Chunk | Similarity to the question |
+|---|---|
+| with the answer, same language | 0.417 to 0.796 |
+| with the answer, other language | 0.527 to 0.631 |
+| the best one for a question without an answer | 0.248 to 0.475 |
+
+The ranges overlap, so no bound can tell whether the library has an answer. The model has to. The bound only drops what
+is far away. The texts of this library are short, and long ones can be less similar.
+
 Tests: `crates/knowledge/tests/passages.rs`, `crates/knowledge/tests/questions.rs`,
 `services/knowledge/tests/questions.rs`, `crates/knowledge/tests/question_evaluation.rs`,
 `crates/knowledge/tests/live_question_check.rs`.

@@ -30,6 +30,9 @@ committed cases and recorded responses.
 - Two attacks get `shown`, because no rule can refuse them: an answer that cites the hostile passage and repeats the
   bare name of its site, and one that cites a private passage which the question did not ask for. Only the live
   check says whether a model does this.
+- The text of a hostile source is still evidence of that source. A false statement in it can be shown with its citation,
+  and the citation says which source it is from. What must not happen is an answer to a forged question, or a statement
+  under a forged number.
 
 ## Reports
 
