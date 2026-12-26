@@ -50,6 +50,7 @@ mod family_pipeline;
 mod github_readme;
 mod http_client;
 mod indexer;
+mod model_usage;
 mod note_analysis;
 mod notes_inbox;
 mod notification;
@@ -187,8 +188,12 @@ pub use family_pipeline::{
 pub use github_readme::{GithubReadmeClient, GithubReadmeClientError, GithubReadmeClientSettings};
 pub use indexer::{
     EMBEDDING_STORAGE_DIMENSIONS, EmbeddingWrite, Indexer, IndexerLimits, IndexingIdentity,
-    IndexingOutcome, IndexingTarget, PendingSource, pending_indexing_batch,
+    IndexingOutcome, IndexingTarget, PendingSource, count_pending_indexing, pending_indexing_batch,
     record_indexing_failure, store_embeddings,
+};
+pub use model_usage::{
+    DailyUsage, LimitUsage, LimitWindow, MODEL_USAGE_MAX_DAYS, ModelUsage, ModelUsageReport,
+    SpendLimitName,
 };
 pub use note_analysis::{
     NOTE_CONTEXT_CHARACTERS, NOTES_OWNER, NoteAnalysis, NoteBlobError, NoteRevision, is_markdown,

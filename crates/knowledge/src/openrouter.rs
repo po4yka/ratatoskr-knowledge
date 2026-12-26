@@ -14,6 +14,9 @@ use crate::{
     ProviderIdentity, ProviderResponse, ProviderUsage, TokenPrices,
 };
 
+/// The name of this provider in the usage ledger and in each attempt.
+pub(crate) const OPENROUTER: &str = "openrouter";
+
 /// Serializes one generation request into the `OpenRouter` chat-completions
 /// body.
 ///
@@ -548,7 +551,7 @@ impl OpenRouterProvider {
 impl LlmProvider for OpenRouterProvider {
     fn identity(&self) -> ProviderIdentity {
         ProviderIdentity {
-            provider: "openrouter".to_owned(),
+            provider: OPENROUTER.to_owned(),
             model: self.model.clone(),
         }
     }

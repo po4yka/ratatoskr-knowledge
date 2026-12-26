@@ -200,6 +200,40 @@ where
         .collect())
 }
 
+/// Counts the runs that [`pending_indexing_batch`] can still select: the sources without vectors.
+///
+/// # Errors
+///
+/// Returns [`PersistenceError`] when the database read fails.
+pub async fn count_pending_indexing<'e, E>(
+    executor: E,
+    identity: &IndexingIdentity,
+    max_failure_attempts: i32,
+) -> Result<i64, PersistenceError>
+where
+    E: sqlx::Executor<'e, Database = sqlx::Postgres>,
+{
+    sqlx::query_scalar(
+        "select count(*)
+         from knowledge.analysis_runs r
+         join knowledge.analysis_outputs o on o.run_id = r.run_id
+         join knowledge.search_documents s on s.latest_output_id = o.output_id
+         left join knowledge.embedding_failures f
+           on f.source_ref_id = r.source_ref_id
+          and f.chunking_version = $1 and f.provider = $2
+          and f.model = $3 and f.prompt_version = $4
+         where r.state = 'persisted' and coalesce(f.attempt, 0) < $5",
+    )
+    .bind(CHUNKING_VERSION)
+    .bind(&identity.provider)
+    .bind(&identity.model)
+    .bind(&identity.prompt_version)
+    .bind(max_failure_attempts)
+    .fetch_one(executor)
+    .await
+    .map_err(PersistenceError::Query)
+}
+
 /// Persists one source's vectors under an exact model identity.
 ///
 /// Upserts every chunk keyed by source, chunking version, provider,

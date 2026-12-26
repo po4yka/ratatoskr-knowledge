@@ -15,7 +15,7 @@ The configuration, listeners, readiness, schema and telemetry of the Knowledge p
 
 | Listener | Default | Routes |
 |---|---|---|
-| API | `127.0.0.1:8091` | `GET /v1/capabilities`, `GET /internal/search`, the two [analysis routes](analysis-read.md), `POST /internal/user-content/command`, the three [user content lists](user-content.md), and the [recap result route](channel-digest-recap-analysis.md) when its secret is configured |
+| API | `127.0.0.1:8091` | `GET /v1/capabilities`, `GET /internal/search`, the two [analysis routes](analysis-read.md), `POST /internal/user-content/command`, the three [user content lists](user-content.md), `GET /internal/model-usage` ([model usage](model-usage.md)), and the [recap result route](channel-digest-recap-analysis.md) when its secret is configured |
 | Operator | `127.0.0.1:9081` | `/live`, `/ready`, `/metrics`, `/version` |
 
 - Both addresses must be loopback and must differ. A wrong API address is refused with a message that names

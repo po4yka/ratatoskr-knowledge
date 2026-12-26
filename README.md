@@ -81,7 +81,8 @@ persists the evidence and result, and makes the result searchable.
 - two loopback listeners: an operator listener with `/live`, `/ready`, `/metrics` and `/version`, and
   an API listener (default `127.0.0.1:8091`, where Edge routes the Knowledge domain API) with the
   capability document, the `/internal/search` adapter, the two reads of one accepted analysis and of
-  the exact document it was made from, the user-content routes and an
+  the exact document it was made from, the user-content routes, the
+  [cost report](docs/specs/model-usage.md) of the installation and an
   independently authenticated channel-recap result reader;
 - tenant-scoped user content over accepted analyses: normalized tags and transactional tag merge,
   ordered collections of analysis outputs or immutable source revisions, read/favorite state,

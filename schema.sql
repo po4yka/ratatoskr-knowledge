@@ -207,6 +207,10 @@ do $$ begin if to_regclass('knowledge.provider_usage_window_idx') is null then
         on knowledge.provider_usage (purpose, provider, recorded_at);
 end if; end $$;
 
+do $$ begin if to_regclass('knowledge.provider_usage_recorded_idx') is null then
+    create index provider_usage_recorded_idx on knowledge.provider_usage (recorded_at);
+end if; end $$;
+
 create table if not exists knowledge.analysis_outputs (
     output_id uuid primary key,
     run_id uuid not null references knowledge.analysis_runs(run_id),

@@ -6,8 +6,9 @@ use std::time::Duration;
 use ratatoskr_knowledge::test_support::{FakeReply, FakeTransport, TestDatabase};
 use ratatoskr_knowledge::{
     BudgetLedger, BudgetLimits, ChunkPolicy, ControlledEmbeddings, EmbeddingsBackend,
-    EmbeddingsSettings, HttpEmbeddings, Indexer, IndexerLimits, ProviderError, ProviderSecret,
-    RateLimiter, RetryPolicy, ScriptedEmbeddingProvider, ScriptedEmbeddingSuccess, TokenPrices,
+    EmbeddingsSettings, HttpEmbeddings, Indexer, IndexerLimits, IndexingIdentity, ProviderError,
+    ProviderSecret, RateLimiter, RetryPolicy, ScriptedEmbeddingProvider, ScriptedEmbeddingSuccess,
+    TokenPrices, count_pending_indexing,
 };
 
 use super::{SeededSource, scripted_provider, seed_source};
@@ -31,6 +32,14 @@ fn one_by_one(
             max_failure_attempts,
         },
     ))
+}
+
+fn identity() -> IndexingIdentity {
+    IndexingIdentity {
+        provider: super::IDENTITY_PROVIDER.to_owned(),
+        model: super::IDENTITY_MODEL.to_owned(),
+        prompt_version: super::IDENTITY_PROMPT_VERSION.to_owned(),
+    }
 }
 
 async fn state(
@@ -79,6 +88,10 @@ async fn a_failing_source_does_not_hold_the_queue() -> Result<(), Box<dyn std::e
 
         assert_eq!(state(&database, &newer).await?, "indexed");
         assert_eq!(state(&database, &failing).await?, "persisted");
+        let identity = identity();
+        let waiting =
+            count_pending_indexing(database.database.pool(), &identity, max_failure_attempts);
+        assert_eq!(waiting.await?, i64::from(max_failure_attempts > 1));
         database.cleanup().await?;
     }
     Ok(())
