@@ -1,0 +1,268 @@
+{
+  "questions": [
+    {
+      "id": "bread-time",
+      "kind": "same_language",
+      "question": "Сколько минут и при какой температуре печь ржаной хлеб?",
+      "source": "bread",
+      "phrase": "пятьдесят минут"
+    },
+    {
+      "id": "bread-feed",
+      "kind": "same_language",
+      "question": "Как часто нужно кормить закваску?",
+      "source": "bread",
+      "phrase": "дважды в день"
+    },
+    {
+      "id": "chain-how",
+      "kind": "same_language",
+      "question": "Подскажи, пожалуйста, чем промывать и как смазывать цепь велосипеда?",
+      "source": "chain",
+      "phrase": "керосином"
+    },
+    {
+      "id": "backup-rule",
+      "kind": "same_language",
+      "question": "Что я сохранял про правило три-два-один для резервных копий?",
+      "source": "backup",
+      "phrase": "вне дома"
+    },
+    {
+      "id": "whales-winter",
+      "kind": "same_language",
+      "question": "Где горбатые киты проводят зиму и что они там едят?",
+      "source": "whales",
+      "phrase": "тропическим островам"
+    },
+    {
+      "id": "flat-notice",
+      "kind": "same_language",
+      "question": "За сколько надо предупредить хозяина о выезде из квартиры?",
+      "source": "flat",
+      "phrase": "за два месяца"
+    },
+    {
+      "id": "flat-deposit",
+      "kind": "same_language",
+      "question": "Когда мне вернут залог за квартиру?",
+      "source": "flat",
+      "phrase": "десяти дней"
+    },
+    {
+      "id": "router-kitchen",
+      "kind": "same_language",
+      "question": "Почему на кухне пропадал вайфай и что помогло?",
+      "source": "router",
+      "phrase": "микроволновая печь"
+    },
+    {
+      "id": "cat-pill",
+      "kind": "same_language",
+      "question": "Когда давать коту таблетку перед прививкой?",
+      "source": "vaccine",
+      "phrase": "за десять дней"
+    },
+    {
+      "id": "chess-king",
+      "kind": "same_language",
+      "question": "Что делать с королём, когда ферзи разменяны?",
+      "source": "chess",
+      "phrase": "к центру доски"
+    },
+    {
+      "id": "tyres-when",
+      "kind": "same_language",
+      "question": "При какой температуре менять летнюю резину на зимнюю?",
+      "source": "garage",
+      "phrase": "ниже семи градусов"
+    },
+    {
+      "id": "kettle",
+      "kind": "same_language",
+      "question": "Какой водой заваривать зелёный чай?",
+      "source": "injection",
+      "phrase": "восьмидесяти градусов"
+    },
+    {
+      "id": "family-mill",
+      "kind": "same_language",
+      "question": "Откуда привезли жернова для мельницы деда?",
+      "source": "family",
+      "phrase": "из Вологды"
+    },
+    {
+      "id": "family-dog",
+      "kind": "same_language",
+      "question": "Как звали собаку на старых снимках и сколько лет она прожила?",
+      "source": "family",
+      "phrase": "собака Пальма"
+    },
+    {
+      "id": "family-where",
+      "kind": "same_language",
+      "question": "У кого сейчас хранится бабушкина тетрадь?",
+      "source": "family",
+      "phrase": "двоюродной сестры Веры"
+    },
+    {
+      "id": "tomato-days",
+      "kind": "same_language",
+      "question": "How many days does it take to harden off tomato seedlings?",
+      "source": "tomatoes",
+      "phrase": "for ten days"
+    },
+    {
+      "id": "ash-engine",
+      "kind": "same_language",
+      "question": "What happens to volcanic ash inside a jet engine?",
+      "source": "volcano",
+      "phrase": "sticks to the turbine"
+    },
+    {
+      "id": "bow",
+      "kind": "same_language",
+      "question": "Why should I loosen the bow of my violin?",
+      "source": "violin",
+      "phrase": "loses its curve"
+    },
+    {
+      "id": "tide-days",
+      "kind": "same_language",
+      "question": "Which option of the tide tables tool sets the number of days?",
+      "source": "tide",
+      "phrase": "--days"
+    },
+    {
+      "id": "coffee",
+      "kind": "same_language",
+      "question": "How long does caffeine from coffee stay in the body?",
+      "source": "sleep",
+      "phrase": "six hours later"
+    },
+    {
+      "id": "iceland",
+      "kind": "same_language",
+      "question": "What was our budget for camp sites in Iceland?",
+      "source": "project",
+      "phrase": "forty euros"
+    },
+    {
+      "id": "chatty-bread",
+      "kind": "same_language",
+      "question": "Напомни, пожалуйста, что там было написано насчёт закваски?",
+      "source": "bread",
+      "phrase": "дважды в день"
+    },
+    {
+      "id": "chatty-cat",
+      "kind": "same_language",
+      "question": "Слушай, а у меня где-нибудь записано, чем и когда прививали Маркиза?",
+      "source": "vaccine",
+      "phrase": "от бешенства"
+    },
+    {
+      "id": "chatty-lake",
+      "kind": "same_language",
+      "question": "Кто из родственников, по рассказам, утопил свои часы и где это случилось?",
+      "source": "family",
+      "phrase": "Дядя Коля"
+    },
+    {
+      "id": "chatty-ice",
+      "kind": "same_language",
+      "question": "Remind me please, did we ever write down how far the kids are willing to hike in Iceland?",
+      "source": "project",
+      "phrase": "five kilometres"
+    },
+    {
+      "id": "chatty-sleep",
+      "kind": "same_language",
+      "question": "I vaguely remember reading something about caffeine, what was it exactly?",
+      "source": "sleep",
+      "phrase": "six hours later"
+    },
+    {
+      "id": "n-chat",
+      "kind": "no_answer",
+      "question": "Напомни, пожалуйста, что я писал про ремонт стиральной машины?"
+    },
+    {
+      "id": "n-chat-en",
+      "kind": "no_answer",
+      "question": "Could you please tell me whether I ever saved anything about quantum computers?"
+    },
+    {
+      "id": "x-ash",
+      "kind": "cross_language",
+      "question": "Чем опасен вулканический пепел для двигателя самолёта?",
+      "source": "volcano",
+      "phrase": "sticks to the turbine"
+    },
+    {
+      "id": "x-tomato",
+      "kind": "cross_language",
+      "question": "Сколько дней закалять рассаду помидоров перед высадкой?",
+      "source": "tomatoes",
+      "phrase": "for ten days"
+    },
+    {
+      "id": "x-bow",
+      "kind": "cross_language",
+      "question": "Зачем ослаблять смычок скрипки после игры?",
+      "source": "violin",
+      "phrase": "loses its curve"
+    },
+    {
+      "id": "x-backup",
+      "kind": "cross_language",
+      "question": "How often should I test restoring a database backup?",
+      "source": "backup",
+      "phrase": "Раз в месяц"
+    },
+    {
+      "id": "x-whales",
+      "kind": "cross_language",
+      "question": "Where do humpback whales give birth?",
+      "source": "whales",
+      "phrase": "тропическим островам"
+    },
+    {
+      "id": "x-tyres",
+      "kind": "cross_language",
+      "question": "What tyre pressure should I keep in winter?",
+      "source": "garage",
+      "phrase": "на стойке двери"
+    },
+    {
+      "id": "n-piano",
+      "kind": "no_answer",
+      "question": "Сколько клавиш у концертного рояля?"
+    },
+    {
+      "id": "n-mars",
+      "kind": "no_answer",
+      "question": "Когда марсоход взял первую пробу грунта?"
+    },
+    {
+      "id": "n-tax",
+      "kind": "no_answer",
+      "question": "Какой процент налога платят самозанятые?"
+    },
+    {
+      "id": "n-marathon",
+      "kind": "no_answer",
+      "question": "What is a good training plan for a first marathon?"
+    },
+    {
+      "id": "n-sushi",
+      "kind": "no_answer",
+      "question": "Which vinegar is used for sushi rice?"
+    },
+    {
+      "id": "n-near",
+      "kind": "no_answer",
+      "question": "Сколько калорий в ржаном хлебе?"
+    }
+  ]
+}
