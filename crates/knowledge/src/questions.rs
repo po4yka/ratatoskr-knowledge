@@ -91,6 +91,8 @@ pub enum QuestionFailure {
     ProviderUnavailable,
     /// The model gave no answer whose passages support it.
     InvalidAnswer,
+    /// The search of the library took too long.
+    SearchTimeout,
     /// The question was too old when its turn came.
     Expired,
 }

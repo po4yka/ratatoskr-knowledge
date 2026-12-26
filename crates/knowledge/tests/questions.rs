@@ -222,9 +222,10 @@ async fn an_answer_shows_the_passages_that_it_cites_and_keeps_no_other_text() ->
     let [passage] = answer.passages.as_slice() else {
         return Err("one passage is cited".into());
     };
-    assert_eq!((passage.number, passage.text.as_str()), (1, HARBOUR));
+    let whole = format!("About the building.\n\n{HARBOUR}");
+    assert_eq!((passage.number, &passage.text), (1, &whole));
     assert_eq!(passage.title, "Opening hours");
-    assert_eq!(passage.block_id.as_deref(), Some("block-1"));
+    assert_eq!(passage.block_id.as_deref(), Some("block-0"));
     assert!(!asked.kept().await?.contains("lantern"));
     Ok(())
 }
@@ -515,6 +516,40 @@ async fn a_withdrawn_question_makes_no_second_call() -> Outcome<()> {
     assert_eq!(model.calls(), 1);
     assert_eq!(asked.view().await?.state, QuestionState::Withdrawn);
     assert_eq!(asked.kept().await?, "");
+    Ok(())
+}
+
+/// The limit of the database ends the search. The next question gets its turn.
+#[tokio::test]
+async fn a_slow_search_ends_the_question_and_not_the_worker() -> Outcome<()> {
+    let asked = Asked::new().await?;
+    let mut lock = asked.database.database.pool().begin().await?;
+    sqlx::query("lock table knowledge.search_documents in access exclusive mode")
+        .execute(&mut *lock)
+        .await?;
+    let database = asked.database.database.clone();
+    let finder = PassageFinder::new(database.clone(), None::<OneVector>, policy()?)
+        .with_query_limit(Duration::from_millis(200));
+    let model = Model::new([Reply::Answer(says("It opens at nine.", &[1]))]);
+    let timeout = Duration::from_secs(30);
+    let wake = Arc::new(Notify::new());
+    let worker = QuestionWorker::new(database, model.clone(), finder, timeout, wake);
+
+    let answered = tokio::time::timeout(Duration::from_secs(20), worker.answer_next()).await??;
+    assert!(answered);
+    let failure = asked.view().await?.failure.ok_or("no failure")?;
+    assert_eq!(failure.reason, QuestionFailure::SearchTimeout);
+    assert_eq!(model.calls(), 0);
+
+    lock.rollback().await?;
+    let next = question(&asked.tenant, "When does the harbour library open?");
+    asked.questions.ask(&next).await?;
+    assert!(worker.answer_next().await?);
+    let view = asked
+        .questions
+        .read(&asked.tenant, next.question_id)
+        .await?;
+    assert_eq!(view.state, QuestionState::Answered);
     Ok(())
 }
 

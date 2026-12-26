@@ -117,19 +117,13 @@ async fn an_answer_that_cites_its_passage_passes() -> Outcome<()> {
 
     assert!(!passed);
     let bread = line(&report, "question=bread-feed ")?;
-    // The indexer gives no vector to the first paragraph of an article, and the answer is there.
     for part in [
         " result=pass state=answered ",
         " place=1 ",
-        " own_similarity=none ",
+        " own_similarity=1.000 best_other=0.000",
     ] {
         assert!(bread.contains(part), "{bread}");
     }
-    let ash = line(&report, "question=x-ash ")?;
-    assert!(
-        ash.contains(" own_similarity=1.000 best_other=0.000"),
-        "{ash}"
-    );
     let count = |kind: Kind| {
         asked
             .iter()

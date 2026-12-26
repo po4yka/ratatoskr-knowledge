@@ -173,7 +173,12 @@ impl<L: LlmProvider, E: EmbeddingProvider> QuestionWorker<L, E> {
                 question: claimed.question.clone(),
                 families: claimed.families.clone(),
             };
-            let found = self.finder.find(&query).await?;
+            let found = match Box::pin(self.finder.find(&query)).await {
+                Err(error) if error.is_time_limit() => {
+                    return Ok(End::Failed(QuestionFailure::SearchTimeout, None));
+                }
+                found => found?,
+            };
             let nothing = found.passages.is_empty();
             if !self.store_passages(claimed.question_id, found).await? {
                 return Ok(End::Gone);

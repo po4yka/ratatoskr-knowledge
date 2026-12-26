@@ -1027,7 +1027,9 @@ create table if not exists knowledge.questions (
     constraint questions_statements_check check ((state = 'answered') = (statements is not null)),
     constraint questions_failure_check check (
         (state = 'failed') = (failure is not null)
-        and failure in ('limit_reached', 'provider_unavailable', 'invalid_answer', 'expired')
+        and failure in (
+            'limit_reached', 'provider_unavailable', 'invalid_answer', 'search_timeout', 'expired'
+        )
     ),
     constraint questions_finished_check check (
         (state in ('queued', 'running')) = (finished_at is null)

@@ -112,21 +112,19 @@ pub struct Chunk {
 /// Chunks the projected `(title, lead, body)` text of one accepted article
 /// analysis under the given policy.
 ///
-/// The body is the paragraph source; when it is empty the lead paragraphs
-/// are used instead, and when both are empty the result is one chunk
-/// carrying the title only. Ordinals are zero-based and stable for a given
+/// The lead comes first when the body does not begin with it: an article has its first paragraph
+/// only there. When both are empty the result is one chunk carrying the title only. Ordinals are zero-based and stable for a given
 /// input and policy.
 ///
 /// The function never panics and performs no I/O; identical arguments always
 /// produce an identical sequence.
 #[must_use]
 pub fn chunk_article(title: &str, lead: &str, body: &str, policy: ChunkPolicy) -> Vec<Chunk> {
-    let normalized_body = normalize_line_endings(body);
-    let source = if normalized_body.is_empty() {
-        normalize_line_endings(lead)
-    } else {
-        normalized_body
-    };
+    let mut source = normalize_line_endings(body);
+    let lead = normalize_line_endings(lead);
+    if !source.trim_start().starts_with(lead.trim()) {
+        source = format!("{lead}{PARAGRAPH_SEPARATOR}{source}");
+    }
 
     let paragraphs = paragraphs_of(&source);
     let windows = if paragraphs.is_empty() {
@@ -276,7 +274,7 @@ mod tests {
             only.text.starts_with(title),
             "chunk text begins with the title"
         );
-        assert_eq!(only.text, format!("{title}\n\n{body}"));
+        assert_eq!(only.text, format!("{title}\n\n{lead}\n\n{body}"));
         assert_eq!(only.digest_hex, hex_digest(&only.text));
         assert_eq!(CHUNKING_VERSION, "article-chunks.v1");
     }
@@ -313,6 +311,27 @@ mod tests {
         assert_eq!(chunks.len(), 1);
         let only = chunks.first().expect("one chunk");
         assert_eq!(only.text, "Title\n\nLead paragraph.");
+    }
+
+    #[test]
+    fn a_lead_that_the_body_lacks_comes_first() {
+        let policy = ChunkPolicy::new(200, 20).expect("valid policy");
+        let texts = |lead, body| -> Vec<String> {
+            chunk_article("Title", lead, body, policy)
+                .into_iter()
+                .map(|chunk| chunk.text)
+                .collect()
+        };
+
+        assert_eq!(
+            texts("The first paragraph.\r\n", "The second one."),
+            ["Title\n\nThe first paragraph.\n\nThe second one."]
+        );
+        // A note, a post and a conversation have the start of the body as lead.
+        assert_eq!(
+            texts("The first par", "The first paragraph.\n\nThe second one."),
+            ["Title\n\nThe first paragraph.\n\nThe second one."]
+        );
     }
 
     #[test]

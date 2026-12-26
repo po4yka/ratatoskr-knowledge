@@ -200,7 +200,10 @@ async fn both_rankings_cut_a_source_into_the_same_passages() -> Outcome<()> {
 
     let found = finder.find(&ask(&tenant, "липовый мёд")).await?;
     assert_eq!(found.passages.len(), 1);
-    assert_eq!(found.passages[0].text, "Липовый мёд собирают в июле.");
+    assert_eq!(
+        found.passages[0].text,
+        "Пчёлы зимуют в омшанике.\n\nЛиповый мёд собирают в июле."
+    );
     assert_eq!(
         (
             found.passages[0].source_ref_id,
@@ -209,7 +212,7 @@ async fn both_rankings_cut_a_source_into_the_same_passages() -> Outcome<()> {
         ids
     );
 
-    // The chunks of an article leave its first paragraph out, and a question can be about it.
+    // An article has its first paragraph only in the lead, and a question can be about it.
     let found = finder.find(&ask(&tenant, "Где зимуют пчёлы?")).await?;
     assert_eq!(place(&found, "омшанике"), Some(0));
     database.cleanup().await?;

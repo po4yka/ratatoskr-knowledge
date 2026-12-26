@@ -8,6 +8,7 @@ ranking for a tenant. [Search documents](search-documents.md) describes the text
 - Chunks are cut from the title, lead and body of the search entry. The policy has an immutable version,
   `article-chunks.v1`, a target size (default 1600 characters) and an overlap (default 200 characters, always
   below the target).
+- The lead comes first when the body does not begin with it, as in an article, whose first paragraph is only there.
 - The same text under the same policy always gives the same chunks with the same ordinals.
 - A window of text is at most the target size. The stored chunk is the title, the overlap from the previous
   window, and the window. A larger target gives fewer or equally many chunks.

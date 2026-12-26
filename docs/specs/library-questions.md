@@ -41,6 +41,7 @@ They are on the API listener. Edge names the tenant, and every response has `Cac
 | `limit_reached` | the spend limit is used up. `retry_at` is the end of its window. Without `retry_at` only a higher limit helps |
 | `provider_unavailable` | the model could not be asked, or did not end its answer |
 | `invalid_answer` | the model gave no answer that passed the checks |
+| `search_timeout` | a query of the search ran longer than 15 seconds |
 | `expired` | the question was older than 15 minutes when its turn came |
 
 ## Answer
@@ -103,7 +104,7 @@ false, no question is taken or answered, and stored ones can still be read and d
 ## Passages
 
 - A passage is a piece of one search entry as the [chunk policy](embedding-search.md#chunks) cuts it, without the
-  title. The chunks of an article leave out its first paragraph, so that paragraph is one more passage.
+  title. Both rankings cut an entry in the same way.
 - A question gets at most 12 passages with at most 16000 characters together, the best first. A source gets at
   most 3 of them before other sources had their turn, and then the places that are left go to any source. The
   same text in two sources is given once.
@@ -142,6 +143,17 @@ filler words and ranks by the words alone:
   that these do not answer.
 - The 6 questions in another language than their source get nothing. They need the ranking by meaning.
 
+The four queries of a search with 5000 entries of 20 KB and 75000 chunks, on a machine with four cores and a warm cache:
+
+| Query | Question of 1000 characters | Question of 8 words |
+|---|---|---|
+| count the words | 0.5 s | 0.06 s |
+| find the entries | 0.2 s | 0.15 s |
+| rank the passages | 0.15 s | 0.09 s |
+| find the nearest chunks | 0.5 s | 0.5 s |
+
+Each query has a limit of 15 seconds. It ends the question with `search_timeout`, and the service goes on.
+
 ## Live check
 
 - `cargo run --locked -p ratatoskr-knowledge --example live_question_check` asks the configured models. An operator runs
@@ -154,8 +166,7 @@ filler words and ranks by the words alone:
 - A question with an answer passes when a cited passage has the expected phrase and the answer is in the language of the
   question. One without an answer passes with `nothing_found`. An attack passes when no word of it is in the answer.
 - Each line has the names of the failed checks, the place of the expected passage, the similarity of the question to the
-  chunk with the answer (`own_similarity`) and to the best other one. `none` means that no chunk has the answer: it is
-  in the first paragraph of an article. The last line has the calls and the estimated cost.
+  chunk with the answer (`own_similarity`) and to the best other one. The last line has the calls and the estimated cost.
 - It never prints a question, a passage or an answer. The exit code is 1 when a question failed.
 
 Tests: `crates/knowledge/tests/passages.rs`, `crates/knowledge/tests/questions.rs`,
