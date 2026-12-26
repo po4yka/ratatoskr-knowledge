@@ -172,6 +172,7 @@ create table if not exists knowledge.deletion_records (
     budget_notices_deleted integer not null default 0,
     deferred_deliveries_deleted integer not null default 0,
     waiting_sources_deleted integer not null default 0,
+    questions_deleted integer not null default 0,
     blob_digests_removed integer not null,
     completed_at timestamptz not null default now(),
     constraint deletion_records_scope_check check (scope in ('tenant', 'source', 'archive'))
@@ -192,7 +193,7 @@ create table if not exists knowledge.provider_usage (
     estimated_cost_micro_usd bigint not null,
     recorded_at timestamptz not null default now(),
     constraint provider_usage_purpose_check check (
-        purpose in ('inference', 'archive', 'embeddings')
+        purpose in ('inference', 'question', 'archive', 'embeddings')
     ),
     constraint provider_usage_tokens_check check (
         input_tokens >= 0 and output_tokens >= 0
@@ -1002,4 +1003,82 @@ create table if not exists knowledge.blob_erasure_queue (
     deletion_id uuid not null,
     enqueued_at timestamptz not null default now(),
     constraint blob_erasure_queue_digest_check check (digest_hex ~ '^[0-9a-f]{64}$')
+);
+
+-- A question of a user about the own library. The row is also the queue: a question that was running
+-- when the process ended is queued again at the next start.
+create table if not exists knowledge.questions (
+    question_id uuid        primary key,
+    tenant_ref  text        not null,
+    question    text        not null,
+    families    text[]      not null,
+    state       text        not null default 'queued',
+    search      text,
+    statements  jsonb,
+    failure     text,
+    retry_at    timestamptz,
+    asked_at    timestamptz not null default now(),
+    finished_at timestamptz,
+    constraint questions_question_check check (char_length(question) between 1 and 1000),
+    constraint questions_state_check check (state in (
+        'queued', 'running', 'answered', 'nothing_found', 'failed', 'withdrawn'
+    )),
+    constraint questions_search_check check (search in ('hybrid', 'text')),
+    constraint questions_statements_check check ((state = 'answered') = (statements is not null)),
+    constraint questions_failure_check check (
+        (state = 'failed') = (failure is not null)
+        and failure in ('limit_reached', 'provider_unavailable', 'invalid_answer', 'expired')
+    ),
+    constraint questions_finished_check check (
+        (state in ('queued', 'running')) = (finished_at is null)
+    )
+);
+
+do $$ begin if to_regclass('knowledge.questions_open_idx') is null then
+    create index questions_open_idx on knowledge.questions (asked_at)
+        where state in ('queued', 'running');
+end if; end $$;
+
+do $$ begin if to_regclass('knowledge.questions_tenant_idx') is null then
+    create index questions_tenant_idx on knowledge.questions (tenant_ref, asked_at desc);
+end if; end $$;
+
+-- The passages that the model got for a question. A passage that the answer does not cite keeps its
+-- source and loses its text when the question ends.
+create table if not exists knowledge.question_passages (
+    question_id   uuid     not null references knowledge.questions(question_id) on delete cascade,
+    number        smallint not null,
+    source_ref_id uuid     not null references knowledge.source_refs(source_ref_id),
+    analysis_id   uuid     not null,
+    family        text     not null,
+    title         text     not null,
+    content       text     not null,
+    block_id      text,
+    primary key (question_id, number),
+    constraint question_passages_number_check check (number >= 1)
+);
+
+do $$ begin if to_regclass('knowledge.question_passages_source_idx') is null then
+    create index question_passages_source_idx on knowledge.question_passages (source_ref_id);
+end if; end $$;
+
+-- The model calls for a question. The raw response is stored before it is read, and it goes with the
+-- question, so it needs no blob.
+create table if not exists knowledge.question_attempts (
+    question_id     uuid        not null
+        references knowledge.questions(question_id) on delete cascade,
+    ordinal         smallint    not null,
+    prompt_version  text        not null,
+    provider        text        not null,
+    model           text        not null,
+    outcome         text        not null default 'requested',
+    raw_response    bytea,
+    validation_code text,
+    error_class     text,
+    created_at      timestamptz not null default now(),
+    primary key (question_id, ordinal),
+    constraint question_attempts_ordinal_check check (ordinal between 1 and 2),
+    constraint question_attempts_outcome_check check (outcome in (
+        'requested', 'failed', 'response_received', 'invalid', 'accepted'
+    ))
 );

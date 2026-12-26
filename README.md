@@ -84,6 +84,9 @@ persists the evidence and result, and makes the result searchable.
   the exact document it was made from, the user-content routes, the
   [cost report](docs/specs/model-usage.md) of the installation and an
   independently authenticated channel-recap result reader;
+- [questions to the own library](docs/specs/library-questions.md) (`RATATOSKR__QUESTIONS__ENABLED`, off by default): a
+  short answer in the background whose statements all cite passages of the sources of the tenant, no model call when
+  nothing useful is found, and the withdrawal of an answer when one of its sources is deleted;
 - tenant-scoped user content over accepted analyses: normalized tags and transactional tag merge,
   ordered collections of analysis outputs or immutable source revisions, read/favorite state,
   typed feedback, and Document-IR block anchored highlights.
@@ -132,6 +135,9 @@ channel_recap_runs
 channel_recap_manifests
 channel_recap_attempts
 channel_recap_results
+questions
+question_passages
+question_attempts
 ```
 
 Source bytes stay with the source-owning service. Knowledge stores the immutable Document IR
@@ -215,6 +221,8 @@ RATATOSKR__INGEST__BUS_CREDENTIALS_FILE
 RATATOSKR__INGEST__ACK_WAIT_SECONDS
 RATATOSKR__INGEST__GITHUB_README_BASE_URL
 RATATOSKR__INGEST__GITHUB_README_SERVICE_SECRET
+RATATOSKR__QUESTIONS__ENABLED
+RATATOSKR__QUESTIONS__RETENTION_DAYS
 ```
 
 `RATATOSKR__LIMITS__BLOB_BYTES` is the snapshot and blob ceiling: the largest object the blob store accepts, which holds the whole source snapshot of an AI-archive conversation or project (a fact of up to the 8 MiB broker payload, XR-021 CONTRACTS.md R5-03). It must be at least 8388608 and at least `RATATOSKR__LIMITS__RAW_RESPONSE_BYTES`, and the default is 16 MiB. `RATATOSKR__LIMITS__RAW_RESPONSE_BYTES` is only the cap on one provider HTTP response, which the provider adapter enforces before anything is stored. Startup fails when either rule is broken.

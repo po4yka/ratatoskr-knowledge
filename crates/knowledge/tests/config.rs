@@ -4,6 +4,8 @@ use ratatoskr_knowledge::{Config, EmbeddingsBackend};
 
 #[path = "config/paid_providers.rs"]
 mod paid_providers;
+#[path = "config/questions.rs"]
+mod questions;
 
 const INPUT_PRICE: (&str, &str) = (
     "RATATOSKR__PROVIDER__OPENROUTER__INPUT_MICRO_USD_PER_MTOKEN",

@@ -1,4 +1,8 @@
 //! An invented library in two languages, and questions about it.
+#![allow(
+    dead_code,
+    reason = "each test binary that shares this module uses a part of it"
+)]
 
 use ratatoskr_identifiers::{TenantRef, UserId};
 use ratatoskr_knowledge::test_support::TestDatabase;
@@ -97,6 +101,15 @@ pub(crate) async fn store(
 ) -> Outcome<(Uuid, Uuid)> {
     let (source_ref_id, run_id, output_id) = (Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7());
     let (lead, body) = entry(source);
+    let blocks: Vec<serde_json::Value> = (source.paragraphs.iter().enumerate())
+        .map(|(position, text)| {
+            serde_json::json!({
+                "block_id": format!("block-{position}"), "in_context": true,
+                "kind": "paragraph", "text": text,
+            })
+        })
+        .collect();
+    let document = serde_json::json!({"title": source.title, "language": null, "blocks": blocks});
     sqlx::query(
         "with s as (
              insert into knowledge.source_refs (
@@ -111,7 +124,7 @@ pub(crate) async fn store(
          o as (
              insert into knowledge.analysis_outputs (
                  output_id, run_id, result, raw_response, document, accepted
-             ) values ($3, $2, '{}'::jsonb, '{}'::jsonb, '{}'::jsonb, true))
+             ) values ($3, $2, '{}'::jsonb, '{}'::jsonb, $9, true))
          insert into knowledge.search_documents (
              search_document_id, source_ref_id, latest_output_id, tenant_ref,
              owner_context, document_id, title, lead, body, updated_at
@@ -125,6 +138,7 @@ pub(crate) async fn store(
     .bind(&source.title)
     .bind(lead)
     .bind(body)
+    .bind(document)
     .execute(database.database.pool())
     .await?;
     Ok((source_ref_id, output_id))

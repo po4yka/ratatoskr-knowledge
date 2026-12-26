@@ -41,6 +41,8 @@ pub enum BudgetWindow {
 pub enum BudgetPurpose {
     /// Model calls that analyse new work.
     Inference,
+    /// Model calls that answer a question of a user.
+    Question,
     /// Model calls that analyse archive work.
     Archive,
     /// Calls that embed text for the semantic search.
@@ -51,9 +53,28 @@ impl BudgetPurpose {
     pub(crate) const fn as_str(self) -> &'static str {
         match self {
             Self::Inference => "inference",
+            Self::Question => "question",
             Self::Archive => "archive",
             Self::Embeddings => "embeddings",
         }
+    }
+
+    /// The purposes whose calls count against the same ceilings as this one, itself included. The
+    /// first one names the limit.
+    pub(crate) const fn sharing(self) -> &'static [Self] {
+        match self {
+            Self::Inference | Self::Question => &[Self::Inference, Self::Question],
+            Self::Archive => &[Self::Archive],
+            Self::Embeddings => &[Self::Embeddings],
+        }
+    }
+
+    /// The names of [`Self::sharing`].
+    pub(crate) fn sharing_names(self) -> Vec<&'static str> {
+        self.sharing()
+            .iter()
+            .map(|purpose| purpose.as_str())
+            .collect()
     }
 }
 
@@ -113,7 +134,7 @@ impl TokenPrices {
 /// Knowledge-owned durable usage ledger backing the spend ceilings.
 ///
 /// New work, archive work and embeddings have separate ceilings, and one provider can serve them all,
-/// so a ledger reads and writes the rows of one purpose.
+/// so a ledger writes the rows of one purpose and reads the ones that share its ceilings.
 #[derive(Debug, Clone)]
 pub struct BudgetLedger {
     pool: PgPool,
@@ -135,6 +156,16 @@ impl BudgetLedger {
     pub fn for_archives(self) -> Self {
         Self {
             purpose: BudgetPurpose::Archive,
+            ..self
+        }
+    }
+
+    /// The ledger of the questions of the users over the same database. It shares the ceilings of the
+    /// new analysis work.
+    #[must_use]
+    pub fn for_questions(self) -> Self {
+        Self {
+            purpose: BudgetPurpose::Question,
             ..self
         }
     }
@@ -258,7 +289,8 @@ impl BudgetLedger {
         Ok(usage_id)
     }
 
-    /// Returns `(tokens, cost)` recorded for one provider inside the window.
+    /// Returns `(tokens, cost)` recorded for one provider inside the window, over every purpose
+    /// that shares the ceilings.
     ///
     /// # Errors
     ///
@@ -274,10 +306,10 @@ impl BudgetLedger {
                     "select coalesce(sum(input_tokens + output_tokens), 0)::bigint,
                             coalesce(sum(estimated_cost_micro_usd), 0)::bigint
                      from knowledge.provider_usage
-                     where provider = $1 and purpose = $2 and recorded_at >= date_trunc('day', now())",
+                     where provider = $1 and purpose = any($2) and recorded_at >= date_trunc('day', now())",
                 )
                 .bind(provider)
-                .bind(self.purpose.as_str())
+                .bind(self.purpose.sharing_names())
                 .fetch_one(&self.pool)
                 .await
             }
@@ -286,10 +318,10 @@ impl BudgetLedger {
                     "select coalesce(sum(input_tokens + output_tokens), 0)::bigint,
                             coalesce(sum(estimated_cost_micro_usd), 0)::bigint
                      from knowledge.provider_usage
-                     where provider = $1 and purpose = $2 and recorded_at >= date_trunc('month', now())",
+                     where provider = $1 and purpose = any($2) and recorded_at >= date_trunc('month', now())",
                 )
                 .bind(provider)
-                .bind(self.purpose.as_str())
+                .bind(self.purpose.sharing_names())
                 .fetch_one(&self.pool)
                 .await
             }
@@ -356,7 +388,12 @@ impl BudgetLedger {
             ),
         ];
         let ceiling = |window, measure| BudgetCeiling {
-            purpose: self.purpose,
+            purpose: self
+                .purpose
+                .sharing()
+                .first()
+                .copied()
+                .unwrap_or(self.purpose),
             window,
             measure,
         };

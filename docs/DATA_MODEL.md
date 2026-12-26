@@ -21,7 +21,7 @@ only `knowledge.*` objects:
 - `analysis_outputs` stores the accepted typed JSON, its raw-response reference and the exact document that
   was analyzed, as ordered blocks ([analysis read](specs/analysis-read.md));
 - `provider_usage` records one row per provider call that can be billed, with purpose (inference for
-  new work, archive or embeddings), provider, model, input and output
+  new work, question, archive or embeddings), provider, model, input and output
   tokens, estimated cost in micro-US dollars, and recording time, indexed for UTC day and month
   windows that back the pre-call spend ceilings, and by time for the [report](specs/model-usage.md). No row is
   removed later, except the one of a call that was not billed.
@@ -51,6 +51,11 @@ only `knowledge.*` objects:
   only a tenant deletion removes it;
 - `budget_notices` holds, for each tenant, limit and ceiling, the window for which the tenant was told
   last that the ceiling is reached. Only a tenant deletion removes it;
+- `questions` holds the questions of the users to their own library and is also the queue of their worker;
+  `question_passages` holds what the model got for each, with a reference to the source revision, and
+  `question_attempts` its calls with the raw responses. They are deleted after the retention time and with their
+  tenant, and the deletion of a source withdraws the answers that used it
+  ([library questions](specs/library-questions.md));
 - `deferred_deliveries` holds the envelope of each ingest delivery that waits for a spend budget or an operator, with
   its source, the operation of a waiting user, the reason, the spend limit that pays (`work`)
   and the time of the next attempt. Its message is acknowledged, so the row alone brings the

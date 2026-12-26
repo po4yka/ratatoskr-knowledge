@@ -13,8 +13,8 @@ use ratatoskr_knowledge::{
     collect_pending_blobs, init_telemetry,
 };
 use ratatoskr_knowledge_service::{
-    BusWorkers, HybridSearchRetriever, Lifecycle, Listener, Metrics, admin_router, api_router,
-    inference_limiter, model_usage_router,
+    BusWorkers, HybridSearchRetriever, Lifecycle, Listener, Metrics, QuestionsApi, admin_router,
+    api_router, inference_limiter, model_usage_router, questions_router, spawn_questions,
 };
 use ratatoskr_service_runtime::{Readiness, Supervisor};
 use tokio_util::sync::CancellationToken;
@@ -41,13 +41,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     let metrics = Arc::new(Metrics::new());
     let shutdown = CancellationToken::new();
+    let limiter = inference_limiter(&config)?;
     let workers = if has_workers {
         let workers = BusWorkers::new(
             config.clone(),
             database.clone(),
             blobs,
             lifecycle.clone(),
-            inference_limiter(&config)?,
+            Arc::clone(&limiter),
             Arc::clone(&metrics),
         );
         Some(workers.start(shutdown.clone())?)
@@ -77,6 +78,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             &metrics,
         );
     }
+    let embeddings = stack
+        .as_ref()
+        .map(EmbeddingStack::controlled_embeddings)
+        .transpose()?;
+    let wake = spawn_questions(&mut background, &config, &database, limiter, embeddings)?;
 
     let listeners = bind_listeners(&config, &lifecycle).await?;
     lifecycle.mark_ready();
@@ -90,6 +96,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             retriever,
             result_reader_secret: config.channel_recap.result_reader_service_secret.clone(),
             model_usage: ModelUsage::new(database.clone(), &config),
+            questions: QuestionsApi::new(&database, wake),
         },
         &shutdown,
         shutdown_timeout,
@@ -553,6 +560,7 @@ struct Planes {
     retriever: Option<Arc<HybridSearchRetriever>>,
     result_reader_secret: Option<ResultReaderSecret>,
     model_usage: ModelUsage,
+    questions: QuestionsApi,
 }
 
 /// Serves both listeners until a signal begins the shutdown, then waits for both to
@@ -570,6 +578,7 @@ async fn serve_listeners(
         retriever,
         result_reader_secret,
         model_usage,
+        questions,
     } = planes;
     let operator = axum::serve(
         listeners.operator,
@@ -580,7 +589,8 @@ async fn serve_listeners(
     let api = axum::serve(
         listeners.api,
         api_router(database, metrics, retriever, result_reader_secret)
-            .merge(model_usage_router(model_usage)),
+            .merge(model_usage_router(model_usage))
+            .merge(questions_router(questions)),
     )
     .with_graceful_shutdown(shutdown.clone().cancelled_owned())
     .into_future();

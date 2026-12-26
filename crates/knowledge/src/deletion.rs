@@ -14,6 +14,7 @@ use crate::blob_store::BlobStore;
 use crate::database::Database;
 use crate::deletion_audit::insert_audit_row;
 use crate::deletion_blobs::{drain_queue, queue_scope_blobs};
+use crate::deletion_questions::remove_questions;
 use crate::deletion_recap::{delete_recap_state, recap_state_survivors};
 use crate::deletion_state::{delete_inbox_state, inbox_state_survivors};
 
@@ -123,6 +124,9 @@ pub struct DeletionCounts {
     pub deferred_deliveries: u64,
     /// Deleted `knowledge.waiting_sources` rows, the sources whose labels waited for an analysis.
     pub waiting_sources: u64,
+    /// Deleted `knowledge.questions` rows of a tenant, or the questions that a deleted source
+    /// withdrew.
+    pub questions: u64,
     /// Deleted rows of the six `knowledge.channel_recap_*` tables.
     pub channel_recap_rows: u64,
     /// Deleted `knowledge.outbox` rows.
@@ -386,6 +390,7 @@ async fn run_child_first_deletion(
     let source_ref_ids = scope_source_ids(&mut **transaction, scope, &spared.digests).await?;
     // The digests are read from the rows about to be deleted, so they are queued first.
     let queued = queue_scope_blobs(&mut *transaction, &source_ref_ids, deletion_id).await?;
+    let questions = remove_questions(&mut *transaction, scope, &source_ref_ids).await?;
     let user_content = delete_user_content(&mut *transaction, scope, &source_ref_ids).await?;
     let inbox_state = delete_inbox_state(&mut *transaction, scope, &spared.event_ids).await?;
     let channel_recap_rows = delete_recap_state(&mut *transaction, scope, deletion_id).await?;
@@ -453,6 +458,7 @@ async fn run_child_first_deletion(
         deferred_deliveries: inbox_state.deferred_deliveries,
         waiting_sources: inbox_state.waiting_sources,
         outbox: inbox_state.outbox,
+        questions,
         channel_recap_rows,
     };
     insert_audit_row(&mut *transaction, deletion_id, scope, &counts).await?;
@@ -723,6 +729,8 @@ pub async fn verify_scope_empty(
              select 1 from knowledge.highlights where tenant_ref = $1
              union all
              select 1 from knowledge.analysis_feedback where tenant_ref = $1
+             union all
+             select 1 from knowledge.questions where tenant_ref = $1
          ) stray",
     )
     .bind(tenant_ref)

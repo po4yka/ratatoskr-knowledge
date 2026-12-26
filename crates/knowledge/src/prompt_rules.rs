@@ -37,6 +37,15 @@ pub(crate) fn repair(code: &str) -> String {
             "Cite only a revision_ref of the supplied sources, copied whole, and each one once for a \
              topic or item. State each warning once. Write no link or address."
         }
+        "passage" => {
+            "Give each statement the numbers of the passages that say it, only numbers that the source \
+             content has, and each number once."
+        }
+        "uncited" => {
+            "A statement used the words of a passage without its number. Say only what the listed \
+             passages say."
+        }
+        "link" => "Write no link and no address of a site.",
         _ => {
             "Keep to the schema: every required property, no other property, no more items than \
              maxItems and no more characters than maxLength."

@@ -28,6 +28,7 @@ mod config;
 mod config_api;
 mod config_embeddings;
 mod config_ingest;
+mod config_questions;
 mod config_recap;
 mod context;
 mod controlled;
@@ -37,6 +38,7 @@ mod deletion;
 mod deletion_ack;
 mod deletion_audit;
 mod deletion_blobs;
+mod deletion_questions;
 mod deletion_recap;
 mod deletion_state;
 mod deterministic_provider;
@@ -61,6 +63,7 @@ mod pipeline;
 mod prompt_rules;
 mod provider;
 mod provider_secret;
+mod questions;
 mod rate_limit;
 mod reindex;
 mod repository_analysis;
@@ -141,6 +144,7 @@ pub use config::{
 pub use config_api::ApiConfig;
 pub use config_embeddings::EmbeddingsProviderConfig;
 pub use config_ingest::{INGEST_ACK_WAIT_SECONDS, IngestConfig, IngestProviderMode};
+pub use config_questions::QuestionsConfig;
 pub use context::{
     ContextError, GenerationRequest, PreparedContext, build_generation_request, prepare_context,
 };
@@ -216,6 +220,12 @@ pub use provider::{
     ProviderResponse, ProviderUsage, ScriptedProvider,
 };
 pub use provider_secret::ProviderSecret;
+pub use questions::{
+    AnswerStatement, AnswerView, CitedPassage, NewQuestion, OPEN_QUESTIONS, QUESTION_CHARACTERS,
+    QUESTION_PROMPT_VERSION, QuestionAnswer, QuestionError, QuestionFailure, QuestionFailureView,
+    QuestionPassage, QuestionState, QuestionView, QuestionWorker, Questions, question_request,
+    validate_question_answer,
+};
 pub use rate_limit::RateLimiter;
 pub use reindex::{
     ReindexScope, ReindexSourceOutcome, ReindexSummary, count_sources_of_other_identities,

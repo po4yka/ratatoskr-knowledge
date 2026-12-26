@@ -29,6 +29,9 @@ How Knowledge erases everything that it derived for a tenant, a source or an arc
 - Known gap: a conversation or project that gets no new revision after the deletion keeps its superseded revisions,
   which search does not show and which can hold deleted text. A revision with the messages of a kept previous head
   and another title stays too.
+- A source or archive scope withdraws the [questions](library-questions.md#retention-and-deletion) whose model got a
+  passage of a removed source: their statements, passages and raw responses go, and the text of the question stays. A
+  tenant scope removes the questions. The audit row counts both as `questions_deleted`.
 - Tags, collections, capture operations, budget notices and the [channel recap](channel-digest-recap-analysis.md) state go only with a tenant. The
   rows of all five recap tables are counted together as `channel_recap_rows`. The outbox rows of the recap facts
   are counted with the other outbox rows.

@@ -23,7 +23,7 @@ pub struct SpendControls {
 
 /// Wraps any provider with the shared rate limiter and durable budget ledger.
 ///
-/// New work and archive work have separate ceilings. Admission is spaced by the
+/// New work and archive work have separate ceilings, and a question is new work. Admission is spaced by the
 /// limiter; spend is refused before the call using a conservative projection,
 /// which is recorded before the request starts and corrected after it. A call
 /// that is refused takes no turn of the limiter. A failed correction never
@@ -33,6 +33,7 @@ pub struct ControlledProvider<P> {
     inner: P,
     limiter: Arc<RateLimiter>,
     ledger: BudgetLedger,
+    question_ledger: BudgetLedger,
     archive_ledger: BudgetLedger,
     controls: SpendControls,
 }
@@ -52,6 +53,7 @@ impl<P> ControlledProvider<P> {
         Self {
             inner,
             limiter,
+            question_ledger: ledger.clone().for_questions(),
             archive_ledger: ledger.clone().for_archives(),
             ledger,
             controls,
@@ -81,6 +83,7 @@ impl<P: LlmProvider> LlmProvider for ControlledProvider<P> {
         let work = request.work;
         let (ledger, limits) = match work {
             AnalysisWork::New => (&self.ledger, &self.controls.limits),
+            AnalysisWork::Question => (&self.question_ledger, &self.controls.limits),
             AnalysisWork::Archive => (&self.archive_ledger, &self.controls.archive_limits),
         };
         let prices = &self.controls.prices;

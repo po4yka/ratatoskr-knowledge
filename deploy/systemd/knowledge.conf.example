@@ -48,6 +48,11 @@ RATATOSKR__PROVIDER__OPENROUTER__REASONING_EFFORT=low
 #RATATOSKR__PROVIDER__EMBEDDINGS__MODEL=openai/text-embedding-3-small
 #RATATOSKR__PROVIDER__EMBEDDINGS__INPUT_MICRO_USD_PER_MTOKEN=100000
 
+# The questions of the users to their own library are DORMANT unless this is true. They use the model
+# above and the limits of the new analyses. A question is deleted after the retention time.
+#RATATOSKR__QUESTIONS__ENABLED=true
+#RATATOSKR__QUESTIONS__RETENTION_DAYS=1
+
 # Ingest is DORMANT unless this is true: with it unset, documents, social facts, AI-archive facts
 # and repository requests are never consumed and nothing is analysed. This example enables it.
 # One seed serves the ingest and the channel recap workers; the broker identity is

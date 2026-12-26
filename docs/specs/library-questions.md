@@ -1,7 +1,104 @@
 # Library questions
 
-How Knowledge finds the passages of a library that can answer a question in natural language. The search of
-[entries](search-documents.md) wants every word of a query, so it finds nothing for most sentences.
+How a user asks the own library in natural language, what the answer may contain, and how Knowledge finds the
+passages for it. The search of [entries](search-documents.md) wants every word of a query, so it finds nothing for
+most sentences.
+
+## Routes
+
+They are on the API listener. Edge names the tenant, and every response has `Cache-Control: no-store`.
+
+| Route | Answer |
+|---|---|
+| `POST /internal/questions` with `{tenant, question_id, question, families?}` | 202 and the question. The caller makes `question_id`, a UUID, so a repeated request is the same question |
+| `GET /internal/questions/{question_id}?tenant=<tenant>` | 200 and the question |
+| `DELETE /internal/questions/{question_id}?tenant=<tenant>` | 204, also for a question that is not there |
+
+| Status | `error` | When |
+|---|---|---|
+| 400 | `invalid_parameters` | the body or a parameter is wrong, or the body is above 16 KiB |
+| 400 | `invalid_question` | the question is empty, has more than 1000 characters or a NUL character |
+| 404 | `question_not_found` | the tenant has no such question |
+| 409 | `question_conflict` | another text, tenant or list of families has this `question_id` |
+| 429 | `too_many_questions` | the tenant has 5 questions without an end |
+| 503 | `questions_unavailable` | questions are not enabled, or the database failed |
+
+- `families` limits the question to some of `article`, `repository`, `social`, `ai_archive_conversation`,
+  `ai_archive_project` and `note`. An empty list means all of them.
+- A question has `question_id`, `question`, `families`, `state` and `asked_at`. It gets `finished_at` at its end,
+  `search` (`hybrid` or `text`) after the search, `answer` when it is answered and `failure` when it failed.
+
+| `state` | Meaning |
+|---|---|
+| `queued`, `running` | no answer yet. Read again |
+| `answered` | `answer` has the statements and their passages |
+| `nothing_found` | the library says nothing about it. This is a result and no failure |
+| `failed` | `failure.reason` says why |
+| `withdrawn` | a source of the answer was deleted, and the answer with it |
+
+| `failure.reason` | Meaning |
+|---|---|
+| `limit_reached` | the spend limit is used up. `retry_at` is the end of its window. Without `retry_at` only a higher limit helps |
+| `provider_unavailable` | the model could not be asked, or did not end its answer |
+| `invalid_answer` | the model gave no answer that passed the checks |
+| `expired` | the question was older than 15 minutes when its turn came |
+
+## Answer
+
+- `answer.statements` has 1 to 6 statements, each with `text` (at most 400 characters) and `passages`, the 1 to 4
+  numbers of the passages that say it.
+- `answer.passages` has each cited passage once: `number`, `analysis_id`, `block_id`, `family`, `title` (at most 100
+  characters) and `text`. `block_id` is the block of the [document](analysis-read.md) where the passage starts, and it
+  is absent when no block has that text.
+- The statements with the numbers and titles of all their passages fit one message of 4096 characters. The text of the
+  passages does not.
+- The texts are plain text. A client must show them as such and must not make links of them.
+
+## Work
+
+- A question is a row, and the row is the queue. Two questions are answered at the same time, the oldest first.
+- When the search finds no useful passage, the question ends with `nothing_found` and no model is asked.
+- The passages are stored before the model gets them. The model gets one JSON object on each line, first the question
+  and then the numbered passages, so a text cannot add a passage or a question.
+- A question starts at most two calls: the second repeats a call that failed in passing, or repairs an invalid answer.
+- A raw response is stored before it is read, in the row of its call.
+- After a restart a running question is queued again. It keeps its passages. A stored response is checked without
+  another call, and a call without an outcome counts as one of the two.
+
+## Checks of an answer
+
+An answer that breaks one of these rules is never shown:
+
+- It has the shape of the schema. An empty list of statements means `nothing_found`.
+- Each statement cites at least one passage, and only passages that were sent, each once.
+- No statement has a link: no `://`, `www.`, `t.me/`, Markdown link or site with a path. The name of a site alone,
+  such as `example.org`, passes.
+- No statement has 8 words in a row that stand in a passage which it does not cite, unless a cited passage or the
+  question has them too.
+
+The checks do not prove that a passage says what a statement claims. The passages are there so that a reader can.
+
+## Money
+
+- A question is new work: it uses the same daily and monthly limits as the analysis of new sources, in both
+  directions. The [ledger](real-model-providers.md#spend) records it with the purpose `question`, and the
+  [usage report](model-usage.md) shows it apart. The vector of a question is recorded with `embeddings`.
+- A question does not wait for a limit. It ends at once with `limit_reached`.
+
+## Retention and deletion
+
+- `RATATOSKR__QUESTIONS__RETENTION_DAYS` (1 to 3650, default 1) after it was asked, a question is deleted with its
+  answer, its passages and its raw responses. The look for old ones is at the start and then once an hour.
+- At the end of a question the texts and titles of the passages that the answer does not cite are erased.
+- The deletion of a source or an archive withdraws each question whose model got one of its passages, cited or not, in
+  the same transaction. The statements, passages and raw responses go. The text of the question stays, because the
+  user wrote it. The deletion of a tenant deletes its questions. See [privacy deletion](privacy-deletion.md).
+- No log line has a question, a passage or an answer.
+
+## Configuration
+
+`RATATOSKR__QUESTIONS__ENABLED` is false by default. When it is true, the OpenRouter provider is required. When it is
+false, no question is taken or answered, and stored ones can still be read and deleted.
 
 ## Passages
 
@@ -44,3 +141,6 @@ filler words and ranks by the words alone:
 - 2 of the 8 questions without an answer get no passage. The others get 1 to 4 passages, and the model has to say
   that these do not answer.
 - The 6 questions in another language than their source get nothing. They need the ranking by meaning.
+
+Tests: `crates/knowledge/tests/passages.rs`, `crates/knowledge/tests/questions.rs`,
+`services/knowledge/tests/questions.rs`.
