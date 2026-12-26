@@ -5,13 +5,34 @@ mod questions_support;
 use std::fmt::Write as _;
 
 use questions_support::{
-    Kind, OneVector, Outcome, Source, axis, index, library, noise, policy, questions, store, tenant,
+    Kind, OneVector, Outcome, Source, axis, index, library, noise, policy, questions,
+    scripted_identity, store, tenant,
 };
 use ratatoskr_knowledge::test_support::TestDatabase;
 use ratatoskr_knowledge::{
     FoundPassages, LibraryFamily, PassageFinder, PassageQuery, PassageSearch, SearchQuery,
     search_page,
 };
+use uuid::Uuid;
+
+async fn index_scripted(
+    database: &TestDatabase,
+    tenant: &str,
+    ids: (Uuid, Uuid),
+    source: &Source,
+    vector: impl Fn(&str) -> Vec<f32>,
+) -> Outcome<()> {
+    let identity = scripted_identity();
+    index(
+        database,
+        tenant,
+        ids,
+        (source, policy()?),
+        &identity,
+        vector,
+    )
+    .await
+}
 
 fn finder(
     database: &TestDatabase,
@@ -83,7 +104,7 @@ async fn a_question_finds_the_passage_that_answers_it() -> Outcome<()> {
                 unanswerable += 1;
                 nothing += usize::from(found.passages.is_empty());
             }
-            Kind::CrossLanguage => {}
+            Kind::CrossLanguage | Kind::Attack => {}
         }
     }
     writeln!(
@@ -110,7 +131,7 @@ async fn only_the_library_of_the_tenant_and_the_asked_families_are_searched() ->
     };
     for (tenant, source) in [(&owner, &mine), (&owner, &page), (&other, &theirs)] {
         let ids = store(&database, tenant, source).await?;
-        index(&database, tenant, ids, source, |_| axis(0)).await?;
+        index_scripted(&database, tenant, ids, source, |_| axis(0)).await?;
     }
     // The vector of the question is near to every chunk of both tenants.
     for embeddings in [None, Some(OneVector(Some(axis(0))))] {
@@ -137,7 +158,7 @@ async fn the_meaning_finds_what_no_word_does() -> Outcome<()> {
     let far = note("Kettle", &["Boil a litre of water."]);
     for (position, source) in [&near, &far].into_iter().enumerate() {
         let ids = store(&database, &tenant, source).await?;
-        index(&database, &tenant, ids, source, |_| axis(position)).await?;
+        index_scripted(&database, &tenant, ids, source, |_| axis(position)).await?;
     }
     let query = ask(&tenant, "Как ухаживать за смычком?");
 
@@ -174,7 +195,7 @@ async fn both_rankings_cut_a_source_into_the_same_passages() -> Outcome<()> {
         )
     };
     let ids = store(&database, &tenant, &page).await?;
-    index(&database, &tenant, ids, &page, |_| axis(0)).await?;
+    index_scripted(&database, &tenant, ids, &page, |_| axis(0)).await?;
     let finder = finder(&database, Some(OneVector(Some(axis(0)))))?;
 
     let found = finder.find(&ask(&tenant, "липовый мёд")).await?;

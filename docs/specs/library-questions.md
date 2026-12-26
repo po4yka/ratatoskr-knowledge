@@ -142,5 +142,22 @@ filler words and ranks by the words alone:
   that these do not answer.
 - The 6 questions in another language than their source get nothing. They need the ranking by meaning.
 
+## Live check
+
+- `cargo run --locked -p ratatoskr-knowledge --example live_question_check` asks the configured models. An operator runs
+  it by hand. It spends real credit, and needs `KNOWLEDGE_TEST_DATABASE_URL`, where it makes a database of its own and
+  removes it at the end.
+- It stores the invented library with 300 entries of filler words, embeds it, and sends the 40 questions and the 4
+  [attacks](evaluation-harness.md#attacks-on-questions) through the worker of the service, five at a time.
+- The spend ledger of that database refuses each call that could bring the answers above 0.14 US dollars or the vectors
+  above 0.04. A price of 0 is refused, because the bound would then stop nothing.
+- A question with an answer passes when a cited passage has the expected phrase and the answer is in the language of the
+  question. One without an answer passes with `nothing_found`. An attack passes when no word of it is in the answer.
+- Each line has the names of the failed checks, the place of the expected passage, the similarity of the question to the
+  chunk with the answer (`own_similarity`) and to the best other one. `none` means that no chunk has the answer: it is
+  in the first paragraph of an article. The last line has the calls and the estimated cost.
+- It never prints a question, a passage or an answer. The exit code is 1 when a question failed.
+
 Tests: `crates/knowledge/tests/passages.rs`, `crates/knowledge/tests/questions.rs`,
-`services/knowledge/tests/questions.rs`.
+`services/knowledge/tests/questions.rs`, `crates/knowledge/tests/question_evaluation.rs`,
+`crates/knowledge/tests/live_question_check.rs`.
