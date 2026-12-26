@@ -128,24 +128,27 @@ pub(crate) async fn run(
             passed += usize::from(report(question, &view, &found, output)?);
         }
     }
-    let spent: (i64, i64, i64, i64, i64) = sqlx::query_as(
+    let spent: (i64, i64, i64, i64, i64, i64) = sqlx::query_as(
         "select count(*) filter (where purpose = 'question'),
                 coalesce(sum(estimated_cost_micro_usd)
                          filter (where purpose = 'question'), 0)::bigint,
                 coalesce(sum(estimated_cost_micro_usd)
                          filter (where purpose = 'embeddings'), 0)::bigint,
                 coalesce(sum(input_tokens) filter (where purpose = 'question'), 0)::bigint,
-                coalesce(sum(output_tokens) filter (where purpose = 'question'), 0)::bigint
+                coalesce(sum(output_tokens) filter (where purpose = 'question'), 0)::bigint,
+                (select count(*) from knowledge.question_attempts
+                 where ordinal = 1 and outcome = 'invalid')
          from knowledge.provider_usage",
     )
     .fetch_one(check.database.database.pool())
     .await?;
     writeln!(
         output,
-        "total questions={passed}/{} calls={} input_tokens={} output_tokens={} answers_micro_usd={} vectors_micro_usd={} \
+        "total questions={passed}/{} calls={} repairs={} input_tokens={} output_tokens={} answers_micro_usd={} vectors_micro_usd={} \
          bound_micro_usd={}",
         asked.len(),
         spent.0,
+        spent.5,
         spent.3,
         spent.4,
         spent.1,

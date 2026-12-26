@@ -45,6 +45,10 @@ pub(crate) fn repair(code: &str) -> String {
             "A statement used the words of a passage without its number. Say only what the listed \
              passages say."
         }
+        "unfinished" => {
+            "A statement broke off. It holds only the answer, in whole sentences, with no remark about \
+             the format or about your work."
+        }
         "link" => "Write no link and no address of a site.",
         _ => {
             "Keep to the schema: every required property, no other property, no more items than \
