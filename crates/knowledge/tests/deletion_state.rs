@@ -281,6 +281,7 @@ async fn delete_tenant_removes_all_content_bearing_state() -> Result<(), Box<dyn
         ("ai_archive_tombstones", 1),
         ("social_tombstones", 1),
         ("outbox", 1),
+        ("removed_sources", 1),
     ] {
         assert_eq!(
             rows(&database, table, U).await?,
@@ -297,6 +298,7 @@ async fn delete_tenant_removes_all_content_bearing_state() -> Result<(), Box<dyn
             repository_analysis_requests: 1,
             ai_archive_tombstones: 1,
             social_tombstones: 1,
+            removed_sources: 1,
             outbox: 1,
             ..DeletionCounts::default()
         }
