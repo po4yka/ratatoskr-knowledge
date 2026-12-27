@@ -222,10 +222,10 @@ async fn a_document_without_an_operation_reports_nothing() -> TestResult {
 async fn an_analysis_that_failed_for_good_ends_the_capture_in_part() -> TestResult {
     let _serial = BROKER.lock().await;
     let harness = Harness::start().await?;
-    let provider = scripted([Err(ProviderError::Permanent)]);
+    let provider = scripted([Err(ProviderError::Permanent), Err(ProviderError::Permanent)]);
     let worker = harness.spawn(Arc::clone(&provider));
     publish_document(&harness, EVENT_A, Some(FIRST)).await?;
-    // A repeated capture meets the same end, and nobody pays for another call.
+    // The user sends the page again, which is one new try.
     publish_document(&harness, EVENT_B, Some(SECOND)).await?;
     for report in reported(&harness, 2).await? {
         assert_eq!(report.status, OperationStatus::PartiallySucceeded);
@@ -234,7 +234,7 @@ async fn an_analysis_that_failed_for_good_ends_the_capture_in_part() -> TestResu
             warned("knowledge.analysis.provider_refused")
         );
     }
-    assert_eq!(provider.call_count()?, 1);
+    assert_eq!(provider.call_count()?, 2);
     worker.stop().await?;
     harness.database.cleanup().await?;
     Ok(())

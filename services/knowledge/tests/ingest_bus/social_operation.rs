@@ -267,12 +267,17 @@ async fn operations_that_waited_share_one_call_and_one_notification() -> TestRes
 async fn a_post_that_cannot_be_analysed_ends_in_part_with_its_cause() -> TestResult {
     let cases = [
         (
-            vec![Err(ProviderError::Permanent)],
+            vec![Err(ProviderError::Permanent), Err(ProviderError::Permanent)],
             "knowledge.analysis.provider_refused",
             "The post is stored, but the AI provider refused it.",
         ),
         (
-            vec![Ok(response("{}")), Ok(response("{}"))],
+            vec![
+                Ok(response("{}")),
+                Ok(response("{}")),
+                Ok(response("{}")),
+                Ok(response("{}")),
+            ],
             "knowledge.analysis.answer_invalid",
             "The post is stored, but the AI provider gave no usable answer.",
         ),
@@ -284,7 +289,7 @@ async fn a_post_that_cannot_be_analysed_ends_in_part_with_its_cause() -> TestRes
         let provider = scripted(answers);
         let worker = harness.spawn(Arc::clone(&provider));
         Post::sent(FIRST, EARLY).publish(&harness, EVENT_A).await?;
-        // The same post again meets the same end, and nobody pays for another call.
+        // The user sends the link again, which is one new try.
         Post::again(SECOND, LATE).publish(&harness, EVENT_B).await?;
         for report in reported(&harness, 2).await? {
             assert_eq!(report.status, OperationStatus::PartiallySucceeded);
