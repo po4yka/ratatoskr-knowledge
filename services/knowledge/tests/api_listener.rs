@@ -99,6 +99,10 @@ fn exercise(
         404
     );
 
+    let removals = "/internal/library/removals";
+    assert_eq!(request(api, "POST", removals, Some("{}"))?.status, 400);
+    assert_eq!(request(operator, "POST", removals, Some("{}"))?.status, 404);
+
     for operator_only in ["/live", "/ready", "/metrics", "/version"] {
         assert_eq!(
             request(api, "GET", operator_only, None)?.status,

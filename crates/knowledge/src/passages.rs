@@ -70,6 +70,19 @@ impl LibraryFamily {
         Self::Note,
     ];
 
+    /// The name of the family in the interfaces and in the database.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Article => "article",
+            Self::Repository => "repository",
+            Self::Social => "social",
+            Self::AiArchiveConversation => "ai_archive_conversation",
+            Self::AiArchiveProject => "ai_archive_project",
+            Self::Note => "note",
+        }
+    }
+
     const fn contract_version(self) -> &'static str {
         match self {
             Self::Article => "article_v1",

@@ -140,6 +140,15 @@ impl FamilyPipelineError {
         }
     }
 
+    /// Whether the source is not in the library any more: its owner or the user removed it.
+    #[must_use]
+    pub const fn is_removed(&self) -> bool {
+        matches!(
+            self,
+            Self::Removed | Self::Persistence(PersistenceError::SourceRemoved)
+        )
+    }
+
     /// What the analysis waits for when the provider refused it without a near end.
     #[must_use]
     pub const fn defer_reason(&self) -> Option<DeferReason> {
@@ -467,6 +476,9 @@ impl<'a, P: LlmProvider> FamilyPipeline<'a, P> {
         resolver: &R,
     ) -> Result<RepositoryAnalysisExecution, FamilyPipelineError> {
         let consumer = RepositoryAnalysisConsumer::new(self.database);
+        if consumer.is_removed(request).await? {
+            return Err(FamilyPipelineError::Removed);
+        }
         let _admission: RepositoryAnalysisAdmission = consumer.accept(request, cause).await?;
         let (readme, source) = match &request.source_revision.readme {
             ReadmeRevision::Present { content_ref } => {

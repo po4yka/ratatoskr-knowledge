@@ -10,7 +10,12 @@ use std::time::Duration;
 use uuid::Uuid;
 
 /// Analyses one revision of the note `file_id`.
-async fn analyse_note(fixture: &Fixture, file_id: Uuid, name: &str, digit: char) -> TestResult {
+pub(super) async fn analyse_note(
+    fixture: &Fixture,
+    file_id: Uuid,
+    name: &str,
+    digit: char,
+) -> TestResult {
     let provider = answer(&json!({
         "summary": "A plan.", "topics": [], "evidence_excerpt": "Buy oats"
     }));
@@ -35,7 +40,7 @@ async fn analyse_note(fixture: &Fixture, file_id: Uuid, name: &str, digit: char)
     Ok(())
 }
 
-async fn by_source(
+pub(super) async fn by_source(
     fixture: &Fixture,
     tenant: &str,
     family: &str,

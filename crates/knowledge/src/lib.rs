@@ -52,6 +52,7 @@ mod family_pipeline;
 mod github_readme;
 mod http_client;
 mod indexer;
+mod library_removal;
 mod model_usage;
 mod note_analysis;
 mod notes_inbox;
@@ -67,6 +68,7 @@ mod question_evaluation;
 mod questions;
 mod rate_limit;
 mod reindex;
+mod removed_sources;
 mod repository_analysis;
 mod result_reader_secret;
 mod run_driver;
@@ -197,6 +199,9 @@ pub use indexer::{
     EMBEDDING_STORAGE_DIMENSIONS, EmbeddingWrite, Indexer, IndexerLimits, IndexingIdentity,
     IndexingOutcome, IndexingTarget, PendingSource, count_pending_indexing, pending_indexing_batch,
     record_indexing_failure, store_embeddings,
+};
+pub use library_removal::{
+    LibraryRemovalError, LibrarySource, RemovalOutcome, bring_back, remove_from_library,
 };
 pub use model_usage::{
     DailyUsage, LimitUsage, LimitWindow, MODEL_USAGE_MAX_DAYS, ModelUsage, ModelUsageReport,

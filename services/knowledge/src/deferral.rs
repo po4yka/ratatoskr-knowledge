@@ -184,6 +184,8 @@ impl<P: LlmProvider> IngestContext<P> {
                 );
                 Outcome::Done
             }
+            // The user removed the source meanwhile, and its text must not wait here.
+            Err(PersistenceError::SourceRemoved) => Outcome::Done,
             Err(_) => Outcome::Retry(DEFERRAL),
         }
     }

@@ -14,8 +14,8 @@ use ratatoskr_knowledge::{
 };
 use ratatoskr_knowledge_service::{
     BusWorkers, HybridSearchRetriever, Lifecycle, Listener, Metrics, QuestionsApi, admin_router,
-    api_router, capabilities_router, inference_limiter, model_usage_router, questions_router,
-    spawn_questions,
+    api_router, capabilities_router, inference_limiter, library_router, model_usage_router,
+    questions_router, spawn_questions,
 };
 use ratatoskr_service_runtime::{Readiness, Supervisor};
 use tokio_util::sync::CancellationToken;
@@ -47,7 +47,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         let workers = BusWorkers::new(
             config.clone(),
             database.clone(),
-            blobs,
+            blobs.clone(),
             lifecycle.clone(),
             Arc::clone(&limiter),
             Arc::clone(&metrics),
@@ -93,6 +93,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         Planes {
             lifecycle,
             database: database.clone(),
+            blobs,
             metrics,
             retriever,
             result_reader_secret: config.channel_recap.result_reader_service_secret.clone(),
@@ -557,6 +558,7 @@ async fn bind_listeners(
 struct Planes {
     lifecycle: Lifecycle,
     database: Database,
+    blobs: BlobStore,
     metrics: Arc<Metrics>,
     retriever: Option<Arc<HybridSearchRetriever>>,
     result_reader_secret: Option<ResultReaderSecret>,
@@ -575,6 +577,7 @@ async fn serve_listeners(
     let Planes {
         lifecycle,
         database,
+        blobs,
         metrics,
         retriever,
         result_reader_secret,
@@ -589,7 +592,8 @@ async fn serve_listeners(
     .into_future();
     let api = axum::serve(
         listeners.api,
-        api_router(database, metrics, retriever, result_reader_secret)
+        api_router(database.clone(), metrics, retriever, result_reader_secret)
+            .merge(library_router(database, blobs))
             .merge(capabilities_router(&questions))
             .merge(model_usage_router(model_usage))
             .merge(questions_router(questions)),

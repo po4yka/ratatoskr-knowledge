@@ -6,6 +6,8 @@ use ratatoskr_event_envelope::{EventEnvelope, EventPayload as _};
 use ratatoskr_identifiers::{DocumentId, TenantRef};
 
 use crate::nul_text::clean_strings;
+use crate::removed_sources::admits;
+use crate::social_removal::capture_instant;
 use crate::{
     AnalysisFailure, AnalysisIdentity, ArticlePipeline, ArticleValidationError, BlobError,
     BlobStore, CaptureEnd, CaptureOperation, CaptureOperations, ContextError, Database,
@@ -26,6 +28,8 @@ pub enum DocumentIntakeOutcome {
     /// The operation of the capture was cancelled: the document is registered and no further
     /// provider call was made for it.
     Cancelled,
+    /// The user removed the document from the library after this fact was made: nothing is left of it.
+    Removed,
 }
 
 /// Why an extracted-document event was refused or could not be completed.
@@ -169,15 +173,18 @@ impl<'a> DocumentIntake<'a> {
         payload
             .validate()
             .map_err(|_| DocumentIntakeError::InvalidPayload)?;
+        let made = capture_instant(envelope.event_id.0, envelope.occurred_at);
         let Some(operation_id) = payload.operation_id else {
-            return self.analyse(tenant, &payload, None, provider, blobs).await;
+            return self
+                .admit_and_analyse(tenant, &payload, made, None, provider, blobs)
+                .await;
         };
         let operation = CaptureOperation {
             operation_id,
             tenant,
         };
         let outcome = self
-            .analyse(tenant, &payload, Some(&operation), provider, blobs)
+            .admit_and_analyse(tenant, &payload, made, Some(&operation), provider, blobs)
             .await;
         self.end_operation(&operation, envelope, outcome).await
     }
@@ -193,6 +200,9 @@ impl<'a> DocumentIntake<'a> {
         let cause = ReportCause::of_event(envelope)?;
         let end = match &outcome {
             Ok(DocumentIntakeOutcome::Cancelled) => CaptureEnd::Cancelled,
+            Ok(DocumentIntakeOutcome::Removed) => {
+                CaptureEnd::Failed(AnalysisFailure::SourceRemoved)
+            }
             Ok(_) => CaptureEnd::Analysed,
             // The run is free now, so a cancel that came during the last call is confirmed here
             // and not at the next delivery.
@@ -208,6 +218,52 @@ impl<'a> DocumentIntake<'a> {
         };
         operations.report(operation, end, &cause).await?;
         outcome
+    }
+
+    /// Analyses the document unless the user removed it from the library after the fact was made at
+    /// `made`. A later fact brings it back: the extractor makes one only when the page was sent again.
+    async fn admit_and_analyse<P: LlmProvider>(
+        &self,
+        tenant: TenantRef,
+        payload: &ContentDocumentExtracted,
+        made: jiff::Timestamp,
+        operation: Option<&CaptureOperation>,
+        provider: &P,
+        blobs: &BlobStore,
+    ) -> Result<DocumentIntakeOutcome, DocumentIntakeError> {
+        let mut transaction = self
+            .database
+            .pool()
+            .begin()
+            .await
+            .map_err(PersistenceError::Query)?;
+        let admitted = admits(
+            &mut transaction,
+            &tenant.to_string(),
+            &payload.document.document_id.to_string(),
+            Some(made),
+        )
+        .await
+        .map_err(PersistenceError::Query)?;
+        transaction
+            .commit()
+            .await
+            .map_err(PersistenceError::Query)?;
+        if !admitted {
+            return Ok(DocumentIntakeOutcome::Removed);
+        }
+        match self
+            .analyse(tenant, payload, operation, provider, blobs)
+            .await
+        {
+            Err(
+                DocumentIntakeError::Persistence(PersistenceError::SourceRemoved)
+                | DocumentIntakeError::Analysis(PipelineError::Persistence(
+                    PersistenceError::SourceRemoved,
+                )),
+            ) => Ok(DocumentIntakeOutcome::Removed),
+            outcome => outcome,
+        }
     }
 
     async fn analyse<P: LlmProvider>(

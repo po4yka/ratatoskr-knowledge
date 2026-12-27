@@ -46,6 +46,8 @@ and [waits in the database](deferred-deliveries.md).
 
 ## Terminal fact
 
+- A request for a repository that the user [removed from the library](library-removal.md) is not recorded. It gets
+  the failed fact with `not_authorized` and `retryable` false.
 - A terminal fact is created only when the request matches the pending record exactly: the request, the
   owner, the repository and the source revision. With another source revision the record stays pending and
   no fact is created.

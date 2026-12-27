@@ -107,6 +107,7 @@ fn respond<T: serde::Serialize>(served: Result<T, AnalysisReadError>, limit: usi
     };
     let (status, code) = match failure {
         AnalysisReadError::NotFound => (StatusCode::NOT_FOUND, "analysis_not_found"),
+        AnalysisReadError::Removed => (StatusCode::NOT_FOUND, "source_removed"),
         AnalysisReadError::Waits => (StatusCode::NOT_FOUND, "analysis_waits"),
         AnalysisReadError::Integrity => (StatusCode::BAD_GATEWAY, "analysis_integrity"),
         _ => (StatusCode::SERVICE_UNAVAILABLE, "analysis_unavailable"),

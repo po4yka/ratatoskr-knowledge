@@ -30,6 +30,8 @@ mod by_source;
 mod library;
 #[path = "analysis_read/post_text.rs"]
 mod post_text;
+#[path = "analysis_read/removal.rs"]
+mod removal;
 #[path = "analysis_read/structured.rs"]
 mod structured;
 

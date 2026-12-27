@@ -21,6 +21,8 @@ Tests: `services/knowledge/tests/notes_intake.rs`.
   owner returns such a file and no embedding of it remains.
 - The highest connection sequence of a file wins. An older event that arrives after a deletion or a
   disconnection creates no run and no search entry.
+- A changed note that the user [removed from the library](library-removal.md) creates none either, until the user
+  brings it back.
 
 Tests: `services/knowledge/tests/notes_intake.rs`.
 

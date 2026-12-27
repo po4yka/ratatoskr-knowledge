@@ -76,6 +76,8 @@ persists the evidence and result, and makes the result searchable.
 - atomic, audited `delete-source` and `delete-tenant` operator jobs that remove all owned derived
   data, the inbox, tombstone, request and outbox state of the scope, and only reference-safe
   Knowledge blob bytes through a durable erasure queue;
+- the [removal of one item from the library](docs/specs/library-removal.md) at the request of its user, which also keeps
+  later facts about it out until the user brings it back;
 - idempotent `reindex-embeddings` and `reindex-search-documents` subcommands for explicit
   regeneration after a model, chunking, or lexical-projection change;
 - two loopback listeners: an operator listener with `/live`, `/ready`, `/metrics` and `/version`, and
@@ -138,6 +140,8 @@ channel_recap_results
 questions
 question_passages
 question_attempts
+removed_sources
+reanalysis_requests
 ```
 
 Source bytes stay with the source-owning service. Knowledge stores the immutable Document IR

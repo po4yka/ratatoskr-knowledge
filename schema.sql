@@ -53,11 +53,14 @@ create table if not exists knowledge.analysis_runs (
     prompt_version text not null,
     context_builder_version text not null,
     model_policy text not null,
+    -- 0 for the first analysis of a revision with these versions, and one more for each repeat.
+    repeat_number integer not null default 0,
     state text not null default 'queued',
     -- Why the document was refused before any provider call.
     failure_code text,
     created_at timestamptz not null default now(),
     updated_at timestamptz not null default now(),
+    constraint analysis_runs_repeat_number_check check (repeat_number >= 0),
     constraint analysis_runs_failure_check check (failure_code is null or state = 'failed'),
     constraint analysis_runs_state_check check (state in (
         'queued',
@@ -76,7 +79,8 @@ create table if not exists knowledge.analysis_runs (
         contract_version,
         prompt_version,
         context_builder_version,
-        model_policy
+        model_policy,
+        repeat_number
     )
 );
 
@@ -173,6 +177,8 @@ create table if not exists knowledge.deletion_records (
     deferred_deliveries_deleted integer not null default 0,
     waiting_sources_deleted integer not null default 0,
     questions_deleted integer not null default 0,
+    removed_sources_deleted integer not null default 0,
+    reanalysis_requests_deleted integer not null default 0,
     blob_digests_removed integer not null,
     completed_at timestamptz not null default now(),
     constraint deletion_records_scope_check check (scope in ('tenant', 'source', 'archive'))
@@ -1006,6 +1012,54 @@ create table if not exists knowledge.blob_erasure_queue (
     enqueued_at timestamptz not null default now(),
     constraint blob_erasure_queue_digest_check check (digest_hex ~ '^[0-9a-f]{64}$')
 );
+
+-- What the user removed from the library. The row keeps a source out: a repeated or later fact about it
+-- creates nothing until the user brings it back. It names no text, title or address.
+create table if not exists knowledge.removed_sources (
+    tenant_ref      text        not null,
+    source_id       text        not null,
+    family          text        not null,
+    -- When the user asked for the removal.
+    removed_at      timestamptz not null,
+    -- When the source could come in again: the user brought it back or sent it once more.
+    brought_back_at timestamptz,
+    primary key (tenant_ref, source_id, family),
+    constraint removed_sources_family_check check (family in (
+        'article',
+        'repository',
+        'social',
+        'ai_archive_conversation',
+        'ai_archive_project',
+        'note'
+    ))
+);
+
+-- A repeated analysis that the user asked for. The row is also the queue: an open one is driven until it
+-- ends. One source has at most one open repeat, so a second click joins the first.
+create table if not exists knowledge.reanalysis_requests (
+    operation_id    uuid        primary key,
+    tenant_ref      text        not null,
+    source_ref_id   uuid        not null references knowledge.source_refs(source_ref_id),
+    run_id          uuid        not null references knowledge.analysis_runs(run_id),
+    correlation_id  text        not null,
+    requested_at    timestamptz not null default now(),
+    next_attempt_at timestamptz not null default now(),
+    ended_at        timestamptz
+);
+
+do $$ begin if to_regclass('knowledge.reanalysis_requests_open_key') is null then
+    create unique index reanalysis_requests_open_key
+        on knowledge.reanalysis_requests (source_ref_id) where ended_at is null;
+end if; end $$;
+
+do $$ begin if to_regclass('knowledge.reanalysis_requests_due_idx') is null then
+    create index reanalysis_requests_due_idx
+        on knowledge.reanalysis_requests (next_attempt_at) where ended_at is null;
+end if; end $$;
+
+do $$ begin if to_regclass('knowledge.reanalysis_requests_run_idx') is null then
+    create index reanalysis_requests_run_idx on knowledge.reanalysis_requests (run_id);
+end if; end $$;
 
 -- A question of a user about the own library. The row is also the queue: a question that was running
 -- when the process ended is queued again at the next start.

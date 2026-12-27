@@ -33,6 +33,7 @@ use ratatoskr_identifiers::BlobRef;
 use uuid::Uuid;
 
 use crate::capture_operation::{CaptureOperation, CaptureOperations};
+use crate::deletion_blobs::erase_unregistered;
 use crate::notification::raise_budget_reached;
 use crate::nul_text::holds_nul;
 use crate::run_lock::RunLock;
@@ -194,7 +195,11 @@ impl<P: LlmProvider> RunDriver<'_, P> {
             .drive_locked(run_id, request, &validate, &persist)
             .await;
         lock.release().await;
-        outcome
+        match outcome {
+            // A removal deletes the run under a running call, and then every write of it fails.
+            Err(_) if self.is_gone(run_id).await? => Err(PersistenceError::SourceRemoved.into()),
+            outcome => outcome,
+        }
     }
 
     async fn drive_locked<V, S, F>(
@@ -451,8 +456,14 @@ impl<P: LlmProvider> RunDriver<'_, P> {
             }
             Err(error) => return Err(error.into()),
         };
-        self.record_response(call, &raw, response, AttemptOutcome::ResponseReceived, None)
-            .await?;
+        let recorded = self
+            .record_response(call, &raw, response, AttemptOutcome::ResponseReceived, None)
+            .await;
+        if recorded.is_err() && self.is_gone(call.run_id).await? {
+            // No row names the answer, so no deletion would find it.
+            erase_unregistered(self.database, self.blobs, &raw).await?;
+        }
+        recorded?;
         self.transition(
             call.run_id,
             RunState::ModelRequested,
@@ -669,6 +680,17 @@ impl<P: LlmProvider> RunDriver<'_, P> {
             Some("invalid" | "response_received" | "accepted") => Err(DriveFailure::Invalid),
             _ => Err(PersistenceError::AttemptBudgetExhausted.into()),
         }
+    }
+
+    /// Whether the run was deleted with its source.
+    async fn is_gone(&self, run_id: Uuid) -> Result<bool, PersistenceError> {
+        sqlx::query_scalar(
+            "select not exists (select 1 from knowledge.analysis_runs where run_id = $1)",
+        )
+        .bind(run_id)
+        .fetch_one(self.database.pool())
+        .await
+        .map_err(PersistenceError::Query)
     }
 
     async fn accepted_output(&self, run_id: Uuid) -> Result<serde_json::Value, DriveFailure> {

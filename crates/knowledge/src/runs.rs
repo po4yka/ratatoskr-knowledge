@@ -4,6 +4,8 @@ use ratatoskr_identifiers::{
 use uuid::Uuid;
 
 use crate::blob_registry::lock_and_verify;
+use crate::deletion_blobs::erase_unregistered;
+use crate::removed_sources::admits;
 use crate::{BlobStore, Database, PersistenceError};
 
 /// Provider calls one run may spend over all of its deliveries.
@@ -483,7 +485,7 @@ impl Database {
              ) values ($1, $2, $3, $4, $5, $6)
              on conflict (
                 source_ref_id, contract_version, prompt_version,
-                context_builder_version, model_policy
+                context_builder_version, model_policy, repeat_number
              ) do update set run_id = knowledge.analysis_runs.run_id
              returning run_id",
         )
@@ -527,7 +529,12 @@ impl Database {
         blobs: &BlobStore,
         bytes: &[u8],
     ) -> Result<SourceRevision, PersistenceError> {
-        self.insert_source(source, Some((blobs, bytes))).await
+        let outcome = self.insert_source(source, Some((blobs, bytes))).await;
+        if matches!(outcome, Err(PersistenceError::SourceRemoved)) {
+            // The caller stored the snapshot already, and no row will name it.
+            erase_unregistered(self, blobs, &source.source_blob).await?;
+        }
+        outcome
     }
 
     async fn insert_source(
@@ -554,6 +561,15 @@ impl Database {
         let blob = serde_json::to_value(&source.source_blob).map_err(PersistenceError::Encode)?;
         let id = Uuid::now_v7();
         let mut transaction = self.pool().begin().await.map_err(PersistenceError::Query)?;
+        let tenant_ref = source.tenant.to_string();
+        let source_id = source.document_id.to_string();
+        // The intake asked already, but the user can remove the source right after that.
+        if !admits(&mut transaction, &tenant_ref, &source_id, None)
+            .await
+            .map_err(PersistenceError::Query)?
+        {
+            return Err(PersistenceError::SourceRemoved);
+        }
         if let Some((blobs, bytes)) = held {
             lock_and_verify(&mut transaction, blobs, &source.source_blob, Some(bytes)).await?;
         }

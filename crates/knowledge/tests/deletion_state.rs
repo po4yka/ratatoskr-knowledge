@@ -215,10 +215,18 @@ async fn seed_everything(
     seed_ai_tombstone(database, tenant, &archive).await?;
     seed_social_tombstone(database, tenant, &social_source).await?;
     seed_outbox(database, tenant).await?;
+    sqlx::query(
+        "insert into knowledge.removed_sources (tenant_ref, source_id, family, removed_at)
+         values ($1, 'removed', 'note', now())",
+    )
+    .bind(tenant)
+    .execute(database.database.pool())
+    .await?;
     Ok(())
 }
 
-const STATE_TABLES: [&str; 7] = [
+const STATE_TABLES: [&str; 8] = [
+    "removed_sources",
     "source_analysis_inbox",
     "source_analysis_heads",
     "ai_archive_object_inbox",
@@ -273,6 +281,7 @@ async fn delete_tenant_removes_all_content_bearing_state() -> Result<(), Box<dyn
         ("ai_archive_tombstones", 1),
         ("social_tombstones", 1),
         ("outbox", 1),
+        ("removed_sources", 1),
     ] {
         assert_eq!(
             rows(&database, table, U).await?,
@@ -289,6 +298,7 @@ async fn delete_tenant_removes_all_content_bearing_state() -> Result<(), Box<dyn
             repository_analysis_requests: 1,
             ai_archive_tombstones: 1,
             social_tombstones: 1,
+            removed_sources: 1,
             outbox: 1,
             ..DeletionCounts::default()
         }

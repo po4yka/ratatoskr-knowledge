@@ -34,6 +34,9 @@ pub enum AnalysisReadError {
     /// The source has no analysis yet, and one waits for a budget or an operator.
     #[error("the analysis waits")]
     Waits,
+    /// The user removed the source from the library, and it stays out.
+    #[error("the source was removed from the library")]
+    Removed,
     /// The stored analysis breaks its own contract.
     #[error("the stored analysis breaks its contract")]
     Integrity,

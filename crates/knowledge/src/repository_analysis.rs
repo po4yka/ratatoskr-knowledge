@@ -6,7 +6,9 @@ use ratatoskr_github_contracts::{
 };
 use ratatoskr_identifiers::{ContentDigest, DigestAlgorithm, DigestHex, EntityRef, Extensions};
 use sha2::{Digest as _, Sha256};
+use sqlx::{Postgres, Transaction};
 
+use crate::removed_sources::admits;
 use crate::{
     Database, EventCause, EventOutbox, EventOutboxError, OutboxFact, OutboxSubject,
     PersistenceError,
@@ -224,6 +226,48 @@ impl<'a> RepositoryAnalysisConsumer<'a> {
             .await
     }
 
+    /// Answers a request for a repository that the user removed from the library, and stores nothing
+    /// else of it. It says whether the repository is removed.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RepositoryAnalysisError`] when the answer cannot be queued.
+    pub async fn refuse_if_removed(
+        &self,
+        request: &RepositoryAnalysisRequested,
+        cause: &EventCause,
+    ) -> Result<bool, RepositoryAnalysisError> {
+        let mut transaction = self
+            .database
+            .pool()
+            .begin()
+            .await
+            .map_err(PersistenceError::Query)?;
+        let removed = is_removed(&mut transaction, request).await?;
+        if removed {
+            enqueue_refusal(&mut transaction, refusal(request), cause).await?;
+        }
+        transaction
+            .commit()
+            .await
+            .map_err(PersistenceError::Query)?;
+        Ok(removed)
+    }
+
+    /// Whether the user removed the repository of `request` from the library.
+    pub(crate) async fn is_removed(
+        &self,
+        request: &RepositoryAnalysisRequested,
+    ) -> Result<bool, PersistenceError> {
+        let mut transaction = self
+            .database
+            .pool()
+            .begin()
+            .await
+            .map_err(PersistenceError::Query)?;
+        is_removed(&mut transaction, request).await
+    }
+
     /// Ends a request that waits as the delivery `waiting`, because a newer request of the same
     /// repository replaced it. The requester learns that it can ask again, and the fact and the
     /// removal of the waiting delivery commit together.
@@ -373,6 +417,100 @@ impl<'a> RepositoryAnalysisConsumer<'a> {
             .map_err(PersistenceError::Query)?;
         Ok(true)
     }
+}
+
+async fn is_removed(
+    transaction: &mut Transaction<'_, Postgres>,
+    request: &RepositoryAnalysisRequested,
+) -> Result<bool, PersistenceError> {
+    let owner = request.owner.to_string();
+    let repository = request.repository_id.to_string();
+    admits(transaction, &owner, &repository, None)
+        .await
+        .map(|admitted| !admitted)
+        .map_err(PersistenceError::Query)
+}
+
+/// The answer to a request for a repository that is not in the library any more. The Catalog must not
+/// ask again by itself.
+fn refusal(request: &RepositoryAnalysisRequested) -> RepositoryAnalysisFailed {
+    RepositoryAnalysisFailed {
+        owner: request.owner,
+        repository_id: request.repository_id,
+        github_repository_numeric_id: request.github_repository_numeric_id,
+        request_id: request.request_id,
+        source_revision: request.source_revision.clone(),
+        failure_code: AnalysisFailureCode::NotAuthorized,
+        retryable: false,
+        failed_at: ratatoskr_identifiers::WireTimestamp::now(),
+        extensions: Extensions::new(),
+    }
+}
+
+/// Queues a refusal. A request has one failure at most, however often it is refused.
+async fn enqueue_refusal(
+    transaction: &mut Transaction<'_, Postgres>,
+    fact: RepositoryAnalysisFailed,
+    cause: &EventCause,
+) -> Result<(), RepositoryAnalysisError> {
+    EventOutbox::enqueue_in(
+        transaction,
+        &OutboxFact {
+            subject: OutboxSubject::RepositoryAnalysisFailed,
+            tenant: fact.owner,
+            aggregate_id: EntityRef::parse(&format!("repository:{}", fact.repository_id))
+                .map_err(|_| EventOutboxError::InvalidFact)?,
+            correlation_id: cause.correlation_id.clone(),
+            causation_id: Some(cause.causation_ref()?),
+            dedupe_key: format!("repo:{}:failed", fact.request_id),
+            payload: serde_json::to_value(&fact).map_err(RepositoryAnalysisError::Encode)?,
+        },
+    )
+    .await?;
+    Ok(())
+}
+
+/// Refuses every request of the repository that still has no answer. The caller deletes the rows in the
+/// same transaction, and the Catalog keeps a request open until a fact answers it.
+pub(crate) async fn answer_pending(
+    transaction: &mut Transaction<'_, Postgres>,
+    tenant_ref: &str,
+    repository_id: uuid::Uuid,
+) -> Result<(), RepositoryAnalysisError> {
+    let pending: Vec<(uuid::Uuid, i64, serde_json::Value, uuid::Uuid, String)> = sqlx::query_as(
+        "select request_id, github_repository_numeric_id, source_revision, cause_event_id,
+                cause_correlation_id
+         from knowledge.repository_analysis_requests
+         where tenant_ref = $1 and repository_id = $2 and state = 'pending'
+         order by request_id for update",
+    )
+    .bind(tenant_ref)
+    .bind(repository_id)
+    .fetch_all(&mut **transaction)
+    .await
+    .map_err(PersistenceError::Query)?;
+    let invalid = |_| EventOutboxError::InvalidFact;
+    for (request_id, numeric_id, revision, event_id, correlation_id) in pending {
+        let fact = RepositoryAnalysisFailed {
+            owner: tenant_ref.parse().map_err(invalid)?,
+            repository_id: repository_id.to_string().parse().map_err(invalid)?,
+            github_repository_numeric_id: u64::try_from(numeric_id)
+                .map_err(|_| PersistenceError::ValueOverflow)?,
+            request_id: request_id.to_string().parse().map_err(invalid)?,
+            source_revision: serde_json::from_value(revision)
+                .map_err(RepositoryAnalysisError::Encode)?,
+            failure_code: AnalysisFailureCode::NotAuthorized,
+            retryable: false,
+            failed_at: ratatoskr_identifiers::WireTimestamp::now(),
+            extensions: Extensions::new(),
+        };
+        let cause = EventCause {
+            event_id,
+            correlation_id: EntityRef::parse(&correlation_id).map_err(invalid)?,
+        };
+        enqueue_refusal(transaction, fact, &cause).await?;
+    }
+    Ok(())
 }
 
 /// The terminal state of a request together with the fact that announces it.

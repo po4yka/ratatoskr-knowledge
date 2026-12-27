@@ -17,6 +17,7 @@ use uuid::Uuid;
 
 use crate::deletion_state::delete_deferred_source;
 use crate::note_analysis::NOTES_OWNER;
+use crate::removed_sources::admits;
 use crate::{Database, DeletionScope, PersistenceError, SourceInboxError, execute_deletion};
 
 /// What Knowledge does with one file change.
@@ -24,8 +25,8 @@ use crate::{Database, DeletionScope, PersistenceError, SourceInboxError, execute
 pub enum NoteAdmission {
     /// The change is the current state of its file: analyse it, or remove the file.
     Current,
-    /// A later change of the file, or the removal of its connection, was applied first: do
-    /// nothing.
+    /// A later change of the file, or the removal of its connection, was applied first, or the user
+    /// removed the note from the library: do nothing.
     Stale,
 }
 
@@ -67,7 +68,15 @@ impl<'a> NotesInbox<'a> {
         change: &NoteChange<'_>,
     ) -> Result<NoteAdmission, SourceInboxError> {
         let mut transaction = self.begin().await?;
-        let admission = claim(&mut transaction, change, false).await?;
+        let mut admission = claim(&mut transaction, change, false).await?;
+        let file_id = change.file_id.to_string();
+        // The guard of the file keeps the order of its changes also while the note is removed.
+        if !admits(&mut transaction, change.tenant_ref, &file_id, None)
+            .await
+            .map_err(PersistenceError::Query)?
+        {
+            admission = NoteAdmission::Stale;
+        }
         commit(transaction).await?;
         Ok(admission)
     }

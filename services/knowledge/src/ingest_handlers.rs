@@ -125,7 +125,10 @@ pub(crate) fn inbox_failure(error: &SourceInboxError, retry_class: &'static str)
 /// provider, a timeout, a held run or the database and is redelivered, except for a refusal without
 /// a near end.
 pub(crate) fn analysis_failure(error: &FamilyPipelineError, retry_class: &'static str) -> Outcome {
-    if error.is_permanent() {
+    if error.is_removed() {
+        // Nothing is left to do, and nothing is wrong with the delivery.
+        Outcome::Done
+    } else if error.is_permanent() {
         Outcome::Reject("unanalysable")
     } else if let Some(reason) = error.defer_reason() {
         Outcome::Wait(reason)
@@ -455,6 +458,14 @@ impl<P: LlmProvider> IngestContext<P> {
         else {
             return Outcome::Done;
         };
+        let settlement_retry = Outcome::Retry("repository_settlement");
+        let consumer = RepositoryAnalysisConsumer::new(&self.database);
+        // The user can also remove the repository during the call.
+        match consumer.refuse_if_removed(&request, &cause).await {
+            Ok(true) => return Outcome::Done,
+            Ok(false) => {}
+            Err(_) => return settlement_retry,
+        }
         let (code, retryable) = match repository_disposition(&failure, delivered) {
             RepositoryDisposition::Wait(reason) => return Outcome::Wait(reason),
             RepositoryDisposition::RetryWithinBudget => {
@@ -462,8 +473,6 @@ impl<P: LlmProvider> IngestContext<P> {
             }
             RepositoryDisposition::Settle(code, retryable) => (code, retryable),
         };
-        let settlement_retry = Outcome::Retry("repository_settlement");
-        let consumer = RepositoryAnalysisConsumer::new(&self.database);
         // The pipeline can fail before it stored the request, and a request that is not stored
         // cannot be settled: record it first (a no-op when it exists) so the terminal fact always
         // has a row to hang on. A request that can never be recorded has no fact to carry.
