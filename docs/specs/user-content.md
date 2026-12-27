@@ -28,8 +28,9 @@ Edge calls these operations for the signed-in owner.
   another analysis of the source, they move to it from all other analyses of the source, in the same transaction.
 - The place in the collection keeps its position. What the shown analysis has already, it has once and in its own place.
   Of several older places in one collection, the first one stays. A move can give an analysis more than 100 tags.
-- The read state does not move, because the new content is unread. A highlight does not move, because it names the text
-  of one document. Feedback stays with the analysis that it judges.
+- The read state and the highlights move only between two analyses of the same text, which a
+  [repeat](library-reanalysis.md) makes. A newer text is unread, and a highlight names the text of one document. Of two
+  equal highlights one stays. Feedback stays with the analysis that it judges.
 - An older revision that finishes late is not shown, so nothing moves to it. A request without an accepted analysis
   moves nothing.
 - A page that is captured again with another content is another document with its own entry. Nothing follows there.

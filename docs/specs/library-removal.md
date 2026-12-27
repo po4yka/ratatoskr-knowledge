@@ -45,6 +45,8 @@ Both are on the API listener and take a JSON body. An unknown field is refused.
 - `kept` says that the source is not removed here, and that everything that Knowledge has of it was stored after
   `requested_at`. This happens when a restored database gets an old request again. Nothing changes.
 - A source that Knowledge does not have is removed too: its first fact can still be on the way.
+- An open [repeat](library-reanalysis.md) ends as failed with `knowledge.reanalysis.source_removed` in the same
+  transaction. Its call to the model can still run, and its answer is not kept.
 - A pending [repository request](repository-analysis.md) gets its failed fact in the same transaction, with
   `not_authorized` and not retryable.
 

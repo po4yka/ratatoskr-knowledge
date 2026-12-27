@@ -12,6 +12,7 @@ use ratatoskr_document_contracts::ContentDocumentExtracted;
 use ratatoskr_event_envelope::{CommandEnvelope, EventEnvelope, EventPayload as _};
 use ratatoskr_identifiers::{EntityRef, OperationId, TenantRef};
 use ratatoskr_operation_contracts::OperationReported;
+use sqlx::{Postgres, Transaction};
 use uuid::Uuid;
 
 use crate::notification::raise_analysis_ready;
@@ -65,6 +66,15 @@ impl ReportCause {
             &format!("command:{}", envelope.command_id.0),
             "source",
         )
+    }
+
+    /// A repeat that the user asked for with `operation`. The request came over HTTP, so the operation
+    /// is all that it answers.
+    pub(crate) fn of_repeat(operation: &CaptureOperation) -> Result<Self, EventOutboxError> {
+        let reference = format!("operation:{}", operation.operation_id.0);
+        let correlation =
+            EntityRef::parse(&reference).map_err(|_| EventOutboxError::InvalidFact)?;
+        Self::new(&correlation, &reference, "source")
     }
 
     fn new(
@@ -138,6 +148,60 @@ pub enum CaptureEnd {
     Deferred,
     /// The user cancelled the operation.
     Cancelled,
+    /// The repeat that the user asked for gave no analysis. The one that was there stays.
+    NotRepeated(RepeatFailure),
+}
+
+/// Why a repeat gave no new analysis, as far as a person can tell the causes apart.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RepeatFailure {
+    /// A spend limit refused the call.
+    LimitReached,
+    /// The provider did not answer in time, or only an operator can make it answer.
+    ProviderUnavailable,
+    /// The provider refused the content.
+    ProviderRefused,
+    /// The answers of the provider were not usable.
+    AnswerInvalid,
+    /// The source was removed meanwhile.
+    SourceRemoved,
+    /// Any other cause.
+    Other,
+}
+
+impl RepeatFailure {
+    /// The part of the error code after `knowledge.reanalysis.`, the text for a person, and whether
+    /// the same repeat can succeed later.
+    const fn told(self) -> (&'static str, &'static str, bool) {
+        match self {
+            Self::LimitReached => (
+                "limit_reached",
+                "The spend limit for the AI provider is reached, so the item was not analysed again.",
+                true,
+            ),
+            Self::ProviderUnavailable => (
+                "provider_unavailable",
+                "The AI provider is not available, so the item was not analysed again.",
+                true,
+            ),
+            Self::ProviderRefused => (
+                "provider_refused",
+                "The AI provider refused the item, so it was not analysed again.",
+                false,
+            ),
+            Self::AnswerInvalid => (
+                "answer_invalid",
+                "The AI provider gave no usable answer, so the item was not analysed again.",
+                true,
+            ),
+            Self::SourceRemoved => (
+                "source_removed",
+                "The item was removed and not analysed again.",
+                false,
+            ),
+            Self::Other => ("failed", "The item could not be analysed again.", false),
+        }
+    }
 }
 
 impl CaptureEnd {
@@ -146,12 +210,13 @@ impl CaptureEnd {
             Self::Analysed => "succeeded",
             Self::Failed(_) | Self::Deferred => "partially_succeeded",
             Self::Cancelled => "cancelled",
+            Self::NotRepeated(_) => "failed",
         }
     }
 
     fn warnings(self, captured: &str) -> serde_json::Value {
         match self {
-            Self::Analysed | Self::Cancelled => serde_json::json!([]),
+            Self::Analysed | Self::Cancelled | Self::NotRepeated(_) => serde_json::json!([]),
             Self::Failed(failure) => serde_json::json!([{
                 "code": format!("knowledge.analysis.{}", failure.code()),
                 "message": failure.message(captured)
@@ -163,6 +228,17 @@ impl CaptureEnd {
                 )
             }]),
         }
+    }
+
+    fn error(self) -> Option<serde_json::Value> {
+        let Self::NotRepeated(failure) = self else {
+            return None;
+        };
+        let (code, message, retryable) = failure.told();
+        Some(serde_json::json!({
+            "code": format!("knowledge.reanalysis.{code}"), "message": message,
+            "retryable": retryable
+        }))
     }
 }
 
@@ -177,30 +253,6 @@ impl<'a> CaptureOperations<'a> {
     #[must_use]
     pub const fn new(database: &'a Database) -> Self {
         Self { database }
-    }
-
-    /// Records that `operation` waits for `run_id`. Returns whether it was already cancelled.
-    ///
-    /// # Errors
-    ///
-    /// A persistence error when the row cannot be written.
-    pub(crate) async fn wait_for(
-        &self,
-        operation: &CaptureOperation,
-        run_id: Uuid,
-    ) -> Result<bool, PersistenceError> {
-        sqlx::query_scalar(
-            "insert into knowledge.capture_operations (tenant_ref, operation_id, run_id)
-             values ($1, $2, $3)
-             on conflict (tenant_ref, operation_id) do update set run_id = excluded.run_id
-             returning cancel_requested_at is not null",
-        )
-        .bind(operation.tenant.to_string())
-        .bind(operation.operation_id.0)
-        .bind(run_id)
-        .fetch_one(self.database.pool())
-        .await
-        .map_err(PersistenceError::Query)
     }
 
     /// Whether a cancel of `operation` was recorded.
@@ -287,10 +339,35 @@ impl<'a> CaptureOperations<'a> {
         end: CaptureEnd,
         cause: &ReportCause,
     ) -> Result<(), EventOutboxError> {
-        let tenant = operation.tenant.to_string();
-        let operation_id = operation.operation_id.0;
         let outbox = EventOutbox::new(self.database);
         let mut transaction = outbox.begin().await?;
+        Self::report_in(&mut transaction, operation, end, cause).await?;
+        outbox.commit(transaction).await
+    }
+
+    /// [`Self::report`] inside the transaction of the caller.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`EventOutboxError`] when the report cannot be written.
+    pub(crate) async fn report_in(
+        transaction: &mut Transaction<'_, Postgres>,
+        operation: &CaptureOperation,
+        end: CaptureEnd,
+        cause: &ReportCause,
+    ) -> Result<(), EventOutboxError> {
+        let tenant = operation.tenant.to_string();
+        let operation_id = operation.operation_id.0;
+        // A repeat is a queue row too, and it ends with its operation.
+        sqlx::query(
+            "update knowledge.reanalysis_requests set ended_at = now()
+             where operation_id = $1 and tenant_ref = $2 and ended_at is null",
+        )
+        .bind(operation_id)
+        .bind(&tenant)
+        .execute(&mut **transaction)
+        .await
+        .map_err(PersistenceError::Query)?;
         let first = sqlx::query(
             "insert into knowledge.capture_operations as o
                  (tenant_ref, operation_id, reported_status)
@@ -302,7 +379,7 @@ impl<'a> CaptureOperations<'a> {
         .bind(&tenant)
         .bind(operation_id)
         .bind(end.status())
-        .execute(&mut *transaction)
+        .execute(&mut **transaction)
         .await
         .map_err(PersistenceError::Query)?;
         let first = first.rows_affected() == 1;
@@ -317,7 +394,7 @@ impl<'a> CaptureOperations<'a> {
             )
             .bind(&tenant)
             .bind(operation_id)
-            .fetch_one(&mut *transaction)
+            .fetch_one(&mut **transaction)
             .await
             .map_err(PersistenceError::Query)?;
             // The operation ended before its analysis did, so only a notification can still tell
@@ -329,14 +406,14 @@ impl<'a> CaptureOperations<'a> {
                 )
                 .bind(&tenant)
                 .bind(operation_id)
-                .execute(&mut *transaction)
+                .execute(&mut **transaction)
                 .await
                 .map_err(PersistenceError::Query)?;
                 if news.rows_affected() == 1 {
-                    raise_analysis_ready(&mut transaction, operation.tenant, aggregate_id, output)
+                    raise_analysis_ready(transaction, operation.tenant, aggregate_id, output)
                         .await?;
                 }
-                return outbox.commit(transaction).await;
+                return Ok(());
             }
             results.push(serde_json::json!({
                 "result_kind": "knowledge.analysis",
@@ -346,13 +423,17 @@ impl<'a> CaptureOperations<'a> {
         if !first {
             return Ok(());
         }
-        let report: OperationReported = serde_json::from_value(serde_json::json!({
+        let mut report = serde_json::json!({
             "operation_id": operation.operation_id,
             "status": end.status(),
             "results": results,
             "warnings": end.warnings(cause.captured),
-        }))
-        .map_err(|_| EventOutboxError::InvalidFact)?;
+        });
+        if let (Some(fields), Some(error)) = (report.as_object_mut(), end.error()) {
+            fields.insert("error".to_owned(), error);
+        }
+        let report: OperationReported =
+            serde_json::from_value(report).map_err(|_| EventOutboxError::InvalidFact)?;
         report
             .validate()
             .map_err(|_| EventOutboxError::InvalidFact)?;
@@ -365,7 +446,7 @@ impl<'a> CaptureOperations<'a> {
             payload: serde_json::to_value(&report).map_err(|_| EventOutboxError::InvalidFact)?,
             dedupe_key: format!("operation:{tenant}:{operation_id}"),
         };
-        EventOutbox::enqueue_in(&mut transaction, &fact).await?;
-        outbox.commit(transaction).await
+        EventOutbox::enqueue_in(transaction, &fact).await?;
+        Ok(())
     }
 }

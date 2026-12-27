@@ -15,9 +15,9 @@ use crate::capture_operation::{
     AnalysisFailure, CaptureEnd, CaptureOperation, CaptureOperations, ReportCause,
 };
 use crate::{
-    BlobError, DeferredDeliveries, FamilyValidationError, LlmProvider, PersistenceError,
-    ProviderError, SocialAnalysis, SourceInbox, SourceInboxAdmission, social_generation_request,
-    validate_social_analysis,
+    AnalysisIdentity, BlobError, DeferredDeliveries, FamilyValidationError, LibraryFamily,
+    LlmProvider, PersistenceError, ProviderError, SocialAnalysis, SourceInbox,
+    SourceInboxAdmission, social_generation_request, validate_social_analysis,
 };
 
 /// The family of a waiting social delivery.
@@ -66,6 +66,7 @@ impl<P: LlmProvider> FamilyPipeline<'_, P> {
             provider_timeout: self.provider_timeout,
             operation: operation.as_ref(),
             work: self.work,
+            repeat: self.repeat,
         }
         .analyse_delivery(envelope, delivered)
         .await;
@@ -188,21 +189,17 @@ impl<P: LlmProvider> FamilyPipeline<'_, P> {
                 "",
             )
             .await?;
-        let run = self
-            .create_run(
-                source,
-                "social_analysis_v1",
-                "social_prompt_v1",
-                "social_context_v1",
-            )
-            .await?;
-        if let Some(operation) = self.operation
-            && CaptureOperations::new(self.database)
-                .wait_for(operation, run)
-                .await?
-        {
-            return Err(FamilyPipelineError::Cancelled);
-        }
+        let run = match self.operation {
+            Some(operation) if self.repeat.is_none() => {
+                let identity = AnalysisIdentity::of(LibraryFamily::Social, source);
+                let sent = self.database.run_of_send(&identity, operation).await?;
+                if sent.cancelled {
+                    return Err(FamilyPipelineError::Cancelled);
+                }
+                sent.run_id
+            }
+            _ => self.create_run(source, LibraryFamily::Social).await?,
+        };
         let request = social_generation_request(snapshot)?;
         let value = self
             .execute_value(

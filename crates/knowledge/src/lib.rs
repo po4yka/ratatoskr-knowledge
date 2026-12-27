@@ -40,6 +40,7 @@ mod deletion_audit;
 mod deletion_blobs;
 mod deletion_questions;
 mod deletion_recap;
+mod deletion_repeats;
 mod deletion_state;
 mod deterministic_provider;
 mod document_intake;
@@ -67,8 +68,10 @@ mod provider_secret;
 mod question_evaluation;
 mod questions;
 mod rate_limit;
+mod reanalysis;
 mod reindex;
 mod removed_sources;
+mod repeat_runs;
 mod repository_analysis;
 mod result_reader_secret;
 mod run_driver;
@@ -106,7 +109,7 @@ pub use budget::{
     BudgetWindow, TokenPrices,
 };
 pub use capture_operation::{
-    AnalysisFailure, CaptureEnd, CaptureOperation, CaptureOperations, ReportCause,
+    AnalysisFailure, CaptureEnd, CaptureOperation, CaptureOperations, RepeatFailure, ReportCause,
 };
 pub use channel_digest_recap::{
     DigestManifestAttemptError, DigestManifestAttemptOutcome, DigestManifestError,
@@ -238,6 +241,7 @@ pub use questions::{
     validate_question_answer,
 };
 pub use rate_limit::RateLimiter;
+pub use reanalysis::{Reanalyses, ReanalysisError, ReanalysisWorker};
 pub use reindex::{
     ReindexScope, ReindexSourceOutcome, ReindexSummary, count_sources_of_other_identities,
     execute_reindex, plan_reindex, rebuild_search_documents,

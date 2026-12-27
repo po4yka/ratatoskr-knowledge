@@ -21,6 +21,7 @@ use crate::inbox_cleanup::clean_up_inbox;
 use crate::ingest::{FamilyProcessor, IngestContext, IngestFamily, ingest_consumer};
 use crate::outbox_gauge::watch_outbox;
 use crate::provider_runtime::IngestProvider;
+use crate::reanalysis::repeat_analyses;
 use crate::{Lifecycle, Metrics, bus};
 
 /// The production redelivery delay: two seconds after the first failure, doubling, at most one
@@ -32,7 +33,7 @@ pub const REDELIVERY: Backoff = Backoff::new(Duration::from_secs(2), Duration::f
 /// reason since it waits, is tried again: 5 minutes, doubling, at most one hour.
 const DEFERRED_RETRY: Backoff = Backoff::new(Duration::from_mins(5), Duration::from_hours(1));
 
-/// How often the worker looks for a waiting delivery that is due.
+/// How often the workers look for a waiting delivery and for a repeat that is due.
 const DEFERRED_POLL: Duration = Duration::from_secs(5);
 
 /// The workers cannot be built from the configuration. Names the part and nothing of its settings.
@@ -79,7 +80,7 @@ pub struct BusWorkers {
     pub ack_rearm_after: Duration,
     /// The delay before a waiting delivery is tried again; 5 minutes up to one hour in production.
     pub deferred_retry: Backoff,
-    /// How often the waiting deliveries are looked at; 5 seconds in production.
+    /// How often the waiting deliveries and the repeats are looked at; 5 seconds in production.
     pub deferred_poll: Duration,
 }
 
@@ -198,6 +199,7 @@ impl BusWorkers {
         if let Some(context) = ingest {
             clean_up_inbox(&mut workers, self.database.clone());
             finish_deferred(&mut workers, Arc::clone(&context));
+            repeat_analyses(&mut workers, Arc::clone(&context));
             workers.spawn_consumer(
                 client.clone(),
                 cancel_consumer(),

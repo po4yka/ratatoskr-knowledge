@@ -11,9 +11,9 @@ use crate::social_removal::capture_instant;
 use crate::{
     AnalysisFailure, AnalysisIdentity, ArticlePipeline, ArticleValidationError, BlobError,
     BlobStore, CaptureEnd, CaptureOperation, CaptureOperations, ContextError, Database,
-    DeferReason, EventOutboxError, GenerationRequest, LlmProvider, PersistenceError, PipelineError,
-    PreparedContext, ProviderError, ReportCause, SourceReference, build_generation_request,
-    prepare_context,
+    DeferReason, EventOutboxError, GenerationRequest, LibraryFamily, LlmProvider, PersistenceError,
+    PipelineError, PreparedContext, ProviderError, ReportCause, SourceReference,
+    build_generation_request, prepare_context,
 };
 
 const PRODUCER: &str = "ratatoskr-extractor";
@@ -285,26 +285,20 @@ impl<'a> DocumentIntake<'a> {
                 source_blob: payload.document_blob.clone(),
             })
             .await?;
-        let run = self
-            .database
-            .create_run(&AnalysisIdentity {
-                source_revision_id: source.id,
-                contract_version: "article_v1".to_owned(),
-                prompt_version: "article_prompt_v1".to_owned(),
-                context_builder_version: "document_context_v1".to_owned(),
-                model_policy: "family_default_v1".to_owned(),
-            })
-            .await?;
-        if let Some(operation) = operation
-            && CaptureOperations::new(self.database)
-                .wait_for(operation, run.id)
-                .await?
-        {
-            return Ok(DocumentIntakeOutcome::Cancelled);
-        }
+        let identity = AnalysisIdentity::of(LibraryFamily::Article, source.id);
+        let run_id = match operation {
+            Some(operation) => {
+                let sent = self.database.run_of_send(&identity, operation).await?;
+                if sent.cancelled {
+                    return Ok(DocumentIntakeOutcome::Cancelled);
+                }
+                sent.run_id
+            }
+            None => self.database.create_run(&identity).await?.id,
+        };
         let state: String =
             sqlx::query_scalar("select state from knowledge.analysis_runs where run_id = $1")
-                .bind(run.id)
+                .bind(run_id)
                 .fetch_one(self.database.pool())
                 .await
                 .map_err(PersistenceError::Query)?;
@@ -327,7 +321,7 @@ impl<'a> DocumentIntake<'a> {
                 Err(error) => {
                     if error.is_permanent() {
                         self.database
-                            .refuse_run(run.id, error.failure().code())
+                            .refuse_run(run_id, error.failure().code())
                             .await?;
                     }
                     return Err(error);
@@ -335,7 +329,7 @@ impl<'a> DocumentIntake<'a> {
             };
         match ArticlePipeline::new(self.database, provider, blobs, self.provider_timeout)
             .for_operation(operation)
-            .execute(run.id, request, &context, &document)
+            .execute(run_id, request, &context, &document)
             .await
         {
             Ok(_) => Ok(DocumentIntakeOutcome::Analysed),

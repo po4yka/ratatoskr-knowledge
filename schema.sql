@@ -920,7 +920,7 @@ create table if not exists knowledge.capture_operations (
     created_at          timestamptz not null default now(),
     primary key (tenant_ref, operation_id),
     constraint capture_operations_reported_status_check
-        check (reported_status in ('succeeded', 'partially_succeeded', 'cancelled'))
+        check (reported_status in ('succeeded', 'partially_succeeded', 'failed', 'cancelled'))
 );
 
 do $$ begin if to_regclass('knowledge.capture_operations_run_idx') is null then

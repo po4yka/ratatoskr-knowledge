@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use ratatoskr_knowledge::{
     GenerationRequest, LlmProvider, ProviderError, ProviderFailure, ProviderIdentity,
-    ProviderResponse, ScriptedProvider, read_analysis,
+    ProviderResponse, Reanalyses, ScriptedProvider, read_analysis,
 };
 use ratatoskr_knowledge_service::IngestFamily;
 use ratatoskr_notification_contracts::{NotificationClass, NotificationRaised};
@@ -222,10 +222,10 @@ async fn a_document_without_an_operation_reports_nothing() -> TestResult {
 async fn an_analysis_that_failed_for_good_ends_the_capture_in_part() -> TestResult {
     let _serial = BROKER.lock().await;
     let harness = Harness::start().await?;
-    let provider = scripted([Err(ProviderError::Permanent)]);
+    let provider = scripted([Err(ProviderError::Permanent), Err(ProviderError::Permanent)]);
     let worker = harness.spawn(Arc::clone(&provider));
     publish_document(&harness, EVENT_A, Some(FIRST)).await?;
-    // A repeated capture meets the same end, and nobody pays for another call.
+    // The user sends the page again, which is one new try.
     publish_document(&harness, EVENT_B, Some(SECOND)).await?;
     for report in reported(&harness, 2).await? {
         assert_eq!(report.status, OperationStatus::PartiallySucceeded);
@@ -234,7 +234,7 @@ async fn an_analysis_that_failed_for_good_ends_the_capture_in_part() -> TestResu
             warned("knowledge.analysis.provider_refused")
         );
     }
-    assert_eq!(provider.call_count()?, 1);
+    assert_eq!(provider.call_count()?, 2);
     worker.stop().await?;
     harness.database.cleanup().await?;
     Ok(())
@@ -538,6 +538,38 @@ async fn a_cancel_of_another_owner_or_after_the_end_changes_nothing() -> TestRes
     })
     .await?;
     assert_eq!(reports(&harness).await?.len(), 1);
+    worker.stop().await?;
+    harness.database.cleanup().await?;
+    Ok(())
+}
+
+/// The process makes the repeat that the user asked for, and its operation ends on the bus.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_repeat_is_made_and_reported() -> TestResult {
+    let _broker = BROKER.lock().await;
+    let harness = Harness::start().await?;
+    let provider = Arc::new(ScriptedProvider::new([
+        Ok(response(ARTICLE_ANALYSIS)),
+        Ok(response(ARTICLE_ANALYSIS)),
+    ]));
+    let worker = harness.spawn(Arc::clone(&provider));
+    publish_document(&harness, EVENT_A, None).await?;
+    eventually("the document is analysed", || async {
+        Ok(harness.search_documents().await? == 1)
+    })
+    .await?;
+    let first = stored_analysis(&harness).await?;
+    let id = first.rsplit(':').next().unwrap_or_default().parse()?;
+    Reanalyses::new(&harness.database.database)
+        .request(OWNER, id, FIRST.parse()?)
+        .await?;
+
+    let report = reported(&harness, 1).await?.remove(0);
+    assert_eq!(report.status, OperationStatus::Succeeded);
+    let second = stored_analysis(&harness).await?;
+    assert_ne!(second, first);
+    assert_eq!(outcome(&report), (vec![second], Vec::new()));
+    assert_eq!(provider.call_count()?, 2);
     worker.stop().await?;
     harness.database.cleanup().await?;
     Ok(())

@@ -69,6 +69,9 @@ Tests: `services/knowledge/tests/ingest_bus/authorized.rs`.
   operation records it, so a later delivery raises no second one. Several operations that waited for one analysis share
   one notification, which names the first of them.
 - Any other failure that a later delivery can fix leaves the operation running.
+- When the analysis failed for good and the user sends the same page or post again, the new operation gets a new run and
+  its own provider calls. The same operation again, and a delivery without one, make no further call.
+- A [repeat](library-reanalysis.md) that the user asked for has an operation too, with its own ends.
 - A cancel is recorded in `knowledge.capture_operations`. The delivery of the cancelled operation makes no further
   provider call. A call in flight is not aborted: its answer is stored, not used, and the operation ends after it.
 - When no call runs, the cancel is confirmed at once and not at the next delivery.

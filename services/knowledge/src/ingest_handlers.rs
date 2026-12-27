@@ -138,7 +138,7 @@ pub(crate) fn analysis_failure(error: &FamilyPipelineError, retry_class: &'stati
 }
 
 impl<P: LlmProvider> IngestContext<P> {
-    fn provider_timeout(&self) -> Duration {
+    pub(crate) fn provider_timeout(&self) -> Duration {
         Duration::from_millis(self.config.limits.provider_timeout_ms)
     }
 
