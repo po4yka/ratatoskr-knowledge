@@ -31,8 +31,8 @@ async fn post(fixture: &Fixture, path: &str, body: &Value) -> TestResult<(Status
 }
 
 fn removal(tenant: &str, file_id: Uuid) -> Value {
-    json!({"tenant": tenant, "family": "note", "source_id": file_id,
-           "requested_at": WireTimestamp::now()})
+    let now = WireTimestamp::now(); // wall-clock: the database stamps the sources with its own time
+    json!({"tenant": tenant, "family": "note", "source_id": file_id, "requested_at": now})
 }
 
 fn done(state: &str) -> (StatusCode, Value) {

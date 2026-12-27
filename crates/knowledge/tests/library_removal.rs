@@ -39,6 +39,9 @@ const REMOVED: &str = "2026-08-18T10:00:00Z";
 const AFTER: &str = "2026-08-19T10:00:00Z";
 const AGAIN: &str = "2026-08-20T10:00:00Z";
 
+/// Later than the row of every source, which has the time of the database.
+const LATEST: &str = "2098-01-01T00:00:00Z";
+
 const ARTICLE: &str = r#"{"summary":"Quokkas crossed the island.","key_points":[{"text":"They were seen.","source_block_indexes":[0]}]}"#;
 const SOCIAL: &str =
     r#"{"summary":"A post.","topics":[],"evidence_excerpt":"quokka","confidence":"grounded"}"#;
@@ -254,10 +257,8 @@ async fn a_removed_article_leaves_nothing_of_its_owner() -> TestResult {
     assert_eq!((fixture.sources().await?, fixture.files()?), (2, 2));
 
     let source = item(LibraryFamily::Article, DOCUMENT)?;
-    // The sources of the test are registered now, so the request is later than now.
-    let now = WireTimestamp::now().to_string();
     assert_eq!(
-        fixture.remove(&source, &now).await?,
+        fixture.remove(&source, LATEST).await?,
         RemovalOutcome::Removed
     );
 
@@ -344,9 +345,8 @@ async fn a_repeated_request_leaves_what_came_after_it() -> TestResult {
     assert_eq!(fixture.sources().await?, 1);
 
     // A new request is another one.
-    let now = WireTimestamp::now().to_string();
     assert_eq!(
-        fixture.remove(&source, &now).await?,
+        fixture.remove(&source, LATEST).await?,
         RemovalOutcome::Removed
     );
     assert_eq!(fixture.sources().await?, 0);
@@ -369,8 +369,7 @@ impl LlmProvider for RemovedMeanwhile<'_> {
         &self,
         _request: GenerationRequest,
     ) -> Result<ProviderResponse, ProviderFailure> {
-        let now = WireTimestamp::now().to_string();
-        let removed = self.fixture.remove(&self.source, &now).await;
+        let removed = self.fixture.remove(&self.source, LATEST).await;
         assert!(matches!(removed, Ok(RemovalOutcome::Removed)));
         Ok(response(ARTICLE))
     }
@@ -410,8 +409,7 @@ async fn a_post_returns_when_its_link_is_sent_and_not_when_it_is_synchronized() 
             .await?
     );
     let source = item(LibraryFamily::Social, POST)?;
-    let now = WireTimestamp::now().to_string();
-    fixture.remove(&source, &now).await?;
+    fixture.remove(&source, LATEST).await?;
     assert_eq!((fixture.sources().await?, fixture.files()?), (0, 0));
 
     // The capture of the synchronization is later than the removal.

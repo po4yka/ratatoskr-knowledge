@@ -351,7 +351,7 @@ async fn a_request_for_a_removed_repository_fails_for_good() -> TestResult {
             family: ratatoskr_knowledge::LibraryFamily::Repository,
             source_id: request.repository_id.to_string().parse()?,
         },
-        ratatoskr_identifiers::WireTimestamp::now(),
+        "2026-08-18T10:00:00Z".parse()?,
     )
     .await?;
     let stub = HttpStub::start(vec![(readme_path(), 200, README.to_vec())]).await?;
