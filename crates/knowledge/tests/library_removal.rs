@@ -342,6 +342,21 @@ async fn a_repeated_request_leaves_what_came_after_it() -> TestResult {
         fixture.remove(&source, REMOVED).await?,
         RemovalOutcome::Kept
     );
+    // It also holds when the restored database has an earlier removal and its return.
+    sqlx::query(
+        "insert into knowledge.removed_sources
+             (tenant_ref, source_id, family, removed_at, brought_back_at)
+         values ($1, $2, 'article', $3::timestamptz, $3::timestamptz)",
+    )
+    .bind(source.tenant_ref)
+    .bind(DOCUMENT)
+    .bind(BEFORE)
+    .execute(fixture.database.database.pool())
+    .await?;
+    assert_eq!(
+        fixture.remove(&source, REMOVED).await?,
+        RemovalOutcome::Kept
+    );
     assert_eq!(fixture.sources().await?, 1);
 
     // A new request is another one.

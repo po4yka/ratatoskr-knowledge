@@ -147,7 +147,8 @@ async fn decide(
     source: &LibrarySource<'_>,
     requested_at: WireTimestamp,
 ) -> Result<Decision, PersistenceError> {
-    // The second value is about a database that was restored without the row of the removal.
+    // The second value is about a restored database, whose row can be missing or that of an earlier
+    // removal.
     let (applied, only_later): (Option<bool>, bool) = sqlx::query_as(
         "select (select removed_at >= $4::timestamptz from knowledge.removed_sources
                  where tenant_ref = $1 and source_id = $2 and family = $3),
@@ -165,7 +166,7 @@ async fn decide(
     .map_err(PersistenceError::Query)?;
     Ok(match applied {
         Some(true) => Decision::Applied,
-        None if only_later => Decision::Later,
+        Some(false) | None if only_later => Decision::Later,
         Some(false) | None => Decision::Delete,
     })
 }

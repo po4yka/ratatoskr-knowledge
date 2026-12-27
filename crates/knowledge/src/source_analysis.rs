@@ -89,7 +89,8 @@ pub struct SourceAnalysis {
 /// # Errors
 ///
 /// Returns [`AnalysisReadError::Removed`] when the user removed the source from the library,
-/// [`AnalysisReadError::Waits`] when the source has no analysis to show and a delivery of it waits for a budget or an operator, [`AnalysisReadError::NotFound`] when there is neither, and
+/// [`AnalysisReadError::Waits`] when the source has no analysis to show and a delivery of it waits for
+/// a budget or an operator, [`AnalysisReadError::NotFound`] when there is neither, and
 /// [`AnalysisReadError::Persistence`] for a database failure.
 pub async fn read_source_analysis(
     database: &Database,
