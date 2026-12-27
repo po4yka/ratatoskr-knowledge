@@ -10,12 +10,14 @@
 
 use uuid::Uuid;
 
+use crate::EventOutboxError;
 use crate::blob_store::BlobStore;
 use crate::database::Database;
 use crate::deletion_audit::insert_audit_row;
 use crate::deletion_blobs::{drain_queue, queue_scope_blobs};
 use crate::deletion_questions::remove_questions;
 use crate::deletion_recap::{delete_recap_state, recap_state_survivors};
+use crate::deletion_repeats::end_repeats;
 use crate::deletion_state::{delete_inbox_state, inbox_state_survivors};
 
 /// Scope selector for one deletion operation.
@@ -166,6 +168,9 @@ pub enum DeletionError {
     /// A deletion count exceeds its database representation.
     #[error("a deletion count exceeds its database representation")]
     ValueOverflow,
+    /// The end of an open repeat could not be reported.
+    #[error("the end of a repeated analysis could not be reported")]
+    Report(#[from] EventOutboxError),
     /// Rows survived a committed deletion.
     #[error("rows survived the committed deletion")]
     VerificationFailed,
@@ -431,6 +436,10 @@ async fn run_child_first_deletion(
         "search_projection_inputs",
     )
     .await?;
+    // With the tenant its operations are gone too, so nobody is left to tell.
+    if !matches!(scope, DeletionScope::Tenant { .. }) {
+        end_repeats(&mut *transaction, &source_ref_ids).await?;
+    }
     let analysis = delete_analysis_rows(&mut *transaction, &source_ref_ids).await?;
 
     let counts = DeletionCounts {

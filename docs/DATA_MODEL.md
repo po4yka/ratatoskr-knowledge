@@ -67,7 +67,8 @@ only `knowledge.*` objects:
   removal and of the return, and keeps later facts out ([library removal](specs/library-removal.md)). Only a tenant
   deletion removes a row;
 - `reanalysis_requests` is for the repeats that a user asks for: one row for each operation, with the run that it
-  waits for and the time of the next attempt. Nothing writes it yet;
+  waits for and the time of the next attempt ([library reanalysis](specs/library-reanalysis.md)). A row stays after its
+  end, and goes with its source;
 - `outbox` holds every message that Knowledge publishes, as a complete event envelope: the completion
   and failure facts, the operation reports and the deletion acknowledgements, committed with the state change that produced
   them. It is the outbox table of `ratatoskr-service-runtime` with one more constraint, the closed

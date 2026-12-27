@@ -16,8 +16,13 @@ Every analysis family uses the same run, except the
 ## Run identity
 
 - A run is unique by tenant, source revision, analysis contract, prompt version, context builder version,
-  model policy and repeat number. The number is 0 for every run today.
-- The same request again returns the existing run. It creates no attempt and no second result.
+  model policy and repeat number.
+- The same request again returns the existing run. It creates no attempt and no second result. Of several runs of one
+  identity it is the newest one with an accepted output, or else the newest one.
+- The number is 0 for the first run. Only a user makes a run with the next number, in two ways:
+  - with a [repeat](library-reanalysis.md) of an item that has an analysis;
+  - with a new send of a page or a post whose analysis failed for good. A later delivery of the same operation finds
+    that run again, and a delivery without an operation makes none.
 
 ## States
 

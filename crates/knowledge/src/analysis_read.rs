@@ -83,6 +83,9 @@ pub struct AnalysisView {
     pub read_state: ReadState,
     /// Whether the owner marked the analysis as a favorite.
     pub favorite: bool,
+    /// The analysis that search shows for the source, when it is another one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub newer_analysis_id: Option<Uuid>,
 }
 
 /// One statement of the result and one block that supports it.
@@ -145,7 +148,12 @@ pub async fn read_analysis(
                             order by t.normalized_name, t.tag_id), '[]'::jsonb)
                  from knowledge.analysis_taggings g
                  join knowledge.tags t on t.tag_id = g.tag_id and t.tenant_ref = g.tenant_ref
-                 where g.output_id = o.output_id and g.tenant_ref = s.tenant_ref) as tags
+                 where g.output_id = o.output_id and g.tenant_ref = s.tenant_ref) as tags,
+                (select d.latest_output_id from knowledge.search_documents d
+                 where d.tenant_ref = s.tenant_ref and d.owner_context = s.owner_context
+                   and d.document_id::text = s.source_document_id
+                   and d.latest_output_id <> o.output_id
+                 order by d.updated_at desc limit 1) as newer_analysis_id
          from knowledge.analysis_outputs o
          join knowledge.analysis_runs r on r.run_id = o.run_id
          join knowledge.source_refs s on s.source_ref_id = r.source_ref_id
@@ -208,6 +216,9 @@ pub async fn read_analysis(
         tags,
         read_state,
         favorite,
+        newer_analysis_id: row
+            .try_get("newer_analysis_id")
+            .map_err(AnalysisReadError::Persistence)?,
     })
 }
 

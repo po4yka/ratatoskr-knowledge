@@ -6,7 +6,7 @@ use std::future::Future;
 use std::pin::Pin;
 
 use ratatoskr_ai_archive_contracts::{
-    AiArchiveAnalysisCompleted, AiArchiveSubject, AiConversation,
+    AiArchiveAnalysisCompleted, AiArchiveSubject, AiConversation, AiProject,
 };
 use ratatoskr_github_contracts::{
     ReadmeRevision, RepositoryAnalysisCompleted, RepositoryAnalysisRequested,
@@ -19,7 +19,7 @@ use sha2::{Digest as _, Sha256};
 use uuid::Uuid;
 
 use crate::analyzed_document::AnalyzedDocument;
-use crate::archive_context::{archive_context, archive_context_version, archive_search_text};
+use crate::archive_context::{archive_context, archive_search_text};
 use crate::blob_registry::lock_and_verify;
 use crate::capture_operation::CaptureOperation;
 use crate::nul_text::without_nul;
@@ -28,11 +28,11 @@ use crate::run_driver::{DriveFailure, Rejected, RunDriver};
 use crate::search::{SearchDocumentProjection, show_output};
 use crate::{
     AnalysisIdentity, AnalysisWork, BlobError, BlobStore, Database, DeferReason, EventCause,
-    EventOutboxError, FamilyValidationError, GenerationRequest, LlmProvider, NoteAnalysis,
-    NoteRevision, PersistenceError, ProviderError, RepositoryAnalysis, RepositoryAnalysisAdmission,
-    RepositoryAnalysisConsumer, RepositoryAnalysisError, SourceInbox, SourceInboxError,
-    SourceReference, archive_generation_request, archive_project_generation_request,
-    note_context_version, note_generation_request, repository_generation_request,
+    EventOutboxError, FamilyValidationError, GenerationRequest, LibraryFamily, LlmProvider,
+    NoteAnalysis, NoteRevision, PersistenceError, ProviderError, RepositoryAnalysis,
+    RepositoryAnalysisAdmission, RepositoryAnalysisConsumer, RepositoryAnalysisError, SourceInbox,
+    SourceInboxError, SourceReference, archive_generation_request,
+    archive_project_generation_request, note_generation_request, repository_generation_request,
     validate_archive_analysis, validate_archive_project_analysis, validate_note_analysis,
     validate_repository_analysis,
 };
@@ -217,6 +217,15 @@ pub struct FamilyPipeline<'a, P> {
     provider_timeout: std::time::Duration,
     operation: Option<&'a CaptureOperation>,
     work: AnalysisWork,
+    /// The run of a repeat that the user asked for. Without one, the revision finds its own.
+    repeat: Option<RepeatedRun>,
+}
+
+/// A run that exists already, with the revision that it analyses.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct RepeatedRun {
+    pub(crate) source_ref_id: Uuid,
+    pub(crate) run_id: Uuid,
 }
 
 impl<'a, P: LlmProvider> FamilyPipeline<'a, P> {
@@ -236,6 +245,20 @@ impl<'a, P: LlmProvider> FamilyPipeline<'a, P> {
             provider_timeout,
             operation: None,
             work: AnalysisWork::New,
+            repeat: None,
+        }
+    }
+
+    /// The same worker for the one run of a repeat, which belongs to `operation`.
+    pub(crate) const fn repeating(
+        self,
+        repeat: RepeatedRun,
+        operation: &'a CaptureOperation,
+    ) -> Self {
+        Self {
+            repeat: Some(repeat),
+            operation: Some(operation),
+            ..self
         }
     }
 
@@ -305,12 +328,7 @@ impl<'a, P: LlmProvider> FamilyPipeline<'a, P> {
             )
             .await?;
         let run = self
-            .create_run(
-                source,
-                "archive_analysis_v1",
-                "archive_prompt_v1",
-                &archive_context_version(),
-            )
+            .create_run(source, LibraryFamily::AiArchiveConversation)
             .await?;
         let context = archive_context(conversation);
         let request = archive_generation_request(&context)?;
@@ -348,24 +366,35 @@ impl<'a, P: LlmProvider> FamilyPipeline<'a, P> {
         event_id: Uuid,
     ) -> Result<crate::ArchiveProjectAnalysis, FamilyPipelineError> {
         let source = inbox.archive_project(event_id).await?;
-        let project = &source.project;
+        self.execute_project(
+            &source.project,
+            source.provenance.owner,
+            source.content_digest,
+            &source.provenance.ai_archive_id.to_string(),
+        )
+        .await
+    }
+
+    /// Executes one project revision idempotently.
+    pub(crate) async fn execute_project(
+        &self,
+        project: &AiProject,
+        owner: TenantRef,
+        digest: ContentDigest,
+        ai_archive_id: &str,
+    ) -> Result<crate::ArchiveProjectAnalysis, FamilyPipelineError> {
         let source_ref = self
             .snapshot_source(
                 SNAPSHOT_OWNER,
-                source.provenance.owner,
+                owner,
                 &project.ai_project_id.to_string(),
-                source.content_digest,
+                digest,
                 project,
-                &source.provenance.ai_archive_id.to_string(),
+                ai_archive_id,
             )
             .await?;
         let run = self
-            .create_run(
-                source_ref,
-                "archive_project_analysis_v1",
-                "archive_project_prompt_v1",
-                "archive_project_context_v1",
-            )
+            .create_run(source_ref, LibraryFamily::AiArchiveProject)
             .await?;
         let request = archive_project_generation_request(project)?;
         let title = project.title.as_str().to_owned();
@@ -418,14 +447,7 @@ impl<'a, P: LlmProvider> FamilyPipeline<'a, P> {
                 note.blob.clone(),
             )
             .await?;
-        let run = self
-            .create_run(
-                source,
-                "note_analysis_v1",
-                "note_prompt_v1",
-                &note_context_version(),
-            )
-            .await?;
+        let run = self.create_run(source, LibraryFamily::Note).await?;
         let request = note_generation_request(note)?;
         let fields = SearchFields {
             title: note.title(),
@@ -512,22 +534,34 @@ impl<'a, P: LlmProvider> FamilyPipeline<'a, P> {
             }
             _ => return Err(FamilyPipelineError::Source),
         };
-        let run = self
-            .create_run(
-                source,
-                "repository_analysis_v1",
-                "repository_prompt_v1",
-                "repository_context_v1",
-            )
+        let run = self.create_run(source, LibraryFamily::Repository).await?;
+        let analysis = self
+            .analyse_repository(run, request, readme.as_deref())
             .await?;
-        let request_json = repository_generation_request(request, readme.as_deref())?;
+        let result_ref = EntityRef::parse(&format!("analysis:{run}"))
+            .map_err(|_| FamilyPipelineError::Source)?;
+        let completion = consumer.complete(request, result_ref).await?;
+        Ok(RepositoryAnalysisExecution {
+            analysis,
+            completion,
+        })
+    }
+
+    /// Drives `run` over the revision that `request` names, and answers no request.
+    pub(crate) async fn analyse_repository(
+        &self,
+        run: Uuid,
+        request: &RepositoryAnalysisRequested,
+        readme: Option<&str>,
+    ) -> Result<RepositoryAnalysis, FamilyPipelineError> {
+        let request_json = repository_generation_request(request, readme)?;
         let full_name = request.repository_attributes.repository_full_name.as_str();
         let lead = request
             .repository_attributes
             .description
             .as_ref()
             .map_or_else(String::new, |value| value.as_str().to_owned());
-        let body = readme.as_ref().map_or_else(|| lead.clone(), Clone::clone);
+        let body = readme.map_or_else(|| lead.clone(), str::to_owned);
         let value = self
             .execute_value(
                 run,
@@ -537,26 +571,15 @@ impl<'a, P: LlmProvider> FamilyPipeline<'a, P> {
                     lead,
                     body,
                 },
-                AnalyzedDocument::of_repository(&request.repository_attributes, readme.as_deref()),
+                AnalyzedDocument::of_repository(&request.repository_attributes, readme),
                 |value| {
-                    validate_repository_analysis(value, request, readme.as_deref()).and_then(
-                        |analysis| {
-                            serde_json::to_value(analysis)
-                                .map_err(|_| FamilyValidationError::Decode)
-                        },
-                    )
+                    validate_repository_analysis(value, request, readme).and_then(|analysis| {
+                        serde_json::to_value(analysis).map_err(|_| FamilyValidationError::Decode)
+                    })
                 },
             )
             .await?;
-        let analysis: RepositoryAnalysis =
-            serde_json::from_value(value).map_err(FamilyPipelineError::Contract)?;
-        let result_ref = EntityRef::parse(&format!("analysis:{run}"))
-            .map_err(|_| FamilyPipelineError::Source)?;
-        let completion = consumer.complete(request, result_ref).await?;
-        Ok(RepositoryAnalysisExecution {
-            analysis,
-            completion,
-        })
+        serde_json::from_value(value).map_err(FamilyPipelineError::Contract)
     }
 
     /// Registers a snapshot that Knowledge stores of a source of `owner_context`.
@@ -569,6 +592,9 @@ impl<'a, P: LlmProvider> FamilyPipeline<'a, P> {
         snapshot: &T,
         ai_archive_id: &str,
     ) -> Result<Uuid, FamilyPipelineError> {
+        if let Some(repeat) = self.repeat {
+            return Ok(repeat.source_ref_id);
+        }
         let bytes = serde_json::to_vec(snapshot)?;
         let blob = self.blobs.store_raw(&bytes).await?;
         let document_id = DocumentId::parse(source_id).map_err(|_| FamilyPipelineError::Source)?;
@@ -597,6 +623,9 @@ impl<'a, P: LlmProvider> FamilyPipeline<'a, P> {
         digest: ContentDigest,
         blob: BlobRef,
     ) -> Result<Uuid, FamilyPipelineError> {
+        if let Some(repeat) = self.repeat {
+            return Ok(repeat.source_ref_id);
+        }
         let owner_context = blob.owner_service.as_str().to_owned();
         self.register_source(tenant, source_id, digest, &owner_context, "", blob)
             .await
@@ -629,21 +658,13 @@ impl<'a, P: LlmProvider> FamilyPipeline<'a, P> {
     async fn create_run(
         &self,
         source_ref: Uuid,
-        contract: &str,
-        prompt: &str,
-        context: &str,
+        family: LibraryFamily,
     ) -> Result<Uuid, FamilyPipelineError> {
-        Ok(self
-            .database
-            .create_run(&AnalysisIdentity {
-                source_revision_id: source_ref,
-                contract_version: contract.to_owned(),
-                prompt_version: prompt.to_owned(),
-                context_builder_version: context.to_owned(),
-                model_policy: "family_default_v1".to_owned(),
-            })
-            .await?
-            .id)
+        if let Some(repeat) = self.repeat {
+            return Ok(repeat.run_id);
+        }
+        let identity = AnalysisIdentity::of(family, source_ref);
+        Ok(self.database.create_run(&identity).await?.id)
     }
 
     /// Drives the run to an accepted output, resuming it from its durable state.

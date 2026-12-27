@@ -83,7 +83,7 @@ impl LibraryFamily {
         }
     }
 
-    const fn contract_version(self) -> &'static str {
+    pub(crate) const fn contract_version(self) -> &'static str {
         match self {
             Self::Article => "article_v1",
             Self::Repository => "repository_analysis_v1",
@@ -92,6 +92,13 @@ impl LibraryFamily {
             Self::AiArchiveProject => "archive_project_analysis_v1",
             Self::Note => "note_analysis_v1",
         }
+    }
+
+    /// The family whose analyses have the contract `contract_version`.
+    pub(crate) fn of_contract(contract_version: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|family| family.contract_version() == contract_version)
     }
 }
 
@@ -374,7 +381,7 @@ impl Entry {
         Some(Self {
             source_ref_id,
             analysis_id,
-            family: family_of(contract_version)?,
+            family: LibraryFamily::of_contract(contract_version)?,
             title,
         })
     }
@@ -396,12 +403,6 @@ impl Entry {
             .map(|chunk| self.passage(without_title(chunk.text, &self.title)))
             .collect()
     }
-}
-
-fn family_of(contract_version: &str) -> Option<LibraryFamily> {
-    LibraryFamily::ALL
-        .into_iter()
-        .find(|family| family.contract_version() == contract_version)
 }
 
 /// The text of a chunk without the title that the chunker puts in front.

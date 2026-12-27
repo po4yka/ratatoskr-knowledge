@@ -22,6 +22,8 @@ routes the Knowledge domain API to) exposes only:
   analysis in pages ([analysis read](specs/analysis-read.md));
 - `POST /internal/library/removals` and `POST /internal/library/returns`, which remove an item from the library and
   let it in again ([library removal](specs/library-removal.md));
+- `POST /internal/library/reanalyses`, which has an item analysed again
+  ([library reanalysis](specs/library-reanalysis.md));
 - `POST /internal/user-content/command`, every change of the user content;
 - `GET /internal/user-content/tags`, `GET /internal/user-content/collections` and
   `GET /internal/user-content/collection`, the lists of the [user content](specs/user-content.md);

@@ -460,47 +460,6 @@ impl Database {
         Ok(())
     }
 
-    /// Returns the existing run for a complete identity or creates it once.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`PersistenceError`] when identity validation or persistence fails.
-    pub async fn create_run(
-        &self,
-        identity: &AnalysisIdentity,
-    ) -> Result<AnalysisRun, PersistenceError> {
-        for value in [
-            &identity.contract_version,
-            &identity.prompt_version,
-            &identity.context_builder_version,
-            &identity.model_policy,
-        ] {
-            validate_version(value)?;
-        }
-        let id = Uuid::now_v7();
-        let stored_id = sqlx::query_scalar(
-            "insert into knowledge.analysis_runs (
-                run_id, source_ref_id, contract_version, prompt_version,
-                context_builder_version, model_policy
-             ) values ($1, $2, $3, $4, $5, $6)
-             on conflict (
-                source_ref_id, contract_version, prompt_version,
-                context_builder_version, model_policy, repeat_number
-             ) do update set run_id = knowledge.analysis_runs.run_id
-             returning run_id",
-        )
-        .bind(id)
-        .bind(identity.source_revision_id)
-        .bind(&identity.contract_version)
-        .bind(&identity.prompt_version)
-        .bind(&identity.context_builder_version)
-        .bind(&identity.model_policy)
-        .fetch_one(self.pool())
-        .await
-        .map_err(PersistenceError::Query)?;
-        Ok(AnalysisRun { id: stored_id })
-    }
-
     /// Registers an immutable source revision whose blob another service owns.
     ///
     /// A Knowledge-owned snapshot goes through [`Database::register_snapshot_source`], which
@@ -625,7 +584,7 @@ impl Database {
     }
 }
 
-fn validate_version(value: &str) -> Result<(), PersistenceError> {
+pub(crate) fn validate_version(value: &str) -> Result<(), PersistenceError> {
     let mut characters = value.chars();
     let starts_correctly = characters
         .next()

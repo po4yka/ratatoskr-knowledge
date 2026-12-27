@@ -8,8 +8,11 @@ use super::waiting::give_waiting;
 /// Moves the tags, the favorite and the collection places of every other accepted output of a
 /// source to the output that search shows for its `current` revision.
 ///
-/// What waited for an analysis of the source goes to that output too. The read state, the
-/// highlights and the feedback stay where they are. Without a shown output nothing moves. What the shown output has already, it keeps once, with its own place.
+/// What waited for an analysis of the source goes to that output too. Without a shown output nothing
+/// moves. What the shown output has already, it keeps once, with its own place.
+///
+/// The read state and the highlights belong to the text, so they move only between the outputs of one
+/// revision. The feedback stays, because it judges one analysis.
 ///
 /// # Errors
 ///
@@ -43,6 +46,7 @@ pub(crate) async fn follow_source(
     .fetch_all(&mut **transaction)
     .await?;
     move_to_output(transaction, shown, &others).await?;
+    move_reading(transaction, shown, current).await?;
     give_waiting(transaction, shown).await
 }
 
@@ -93,6 +97,51 @@ pub(crate) async fn move_to_output(
         sqlx::query(statement)
             .bind(shown)
             .bind(others)
+            .execute(&mut **transaction)
+            .await?;
+    }
+    Ok(())
+}
+
+/// Moves the read state and the highlights of the other outputs of the revision `source_ref_id` to the
+/// output `shown` of the same revision.
+async fn move_reading(
+    transaction: &mut Transaction<'_, Postgres>,
+    shown: Uuid,
+    source_ref_id: Uuid,
+) -> Result<(), sqlx::Error> {
+    let others: Vec<Uuid> = sqlx::query_scalar(
+        "select o.output_id from knowledge.analysis_outputs o
+         join knowledge.analysis_runs r on r.run_id = o.run_id
+         where r.source_ref_id = $1 and o.output_id <> $2",
+    )
+    .bind(source_ref_id)
+    .bind(shown)
+    .fetch_all(&mut **transaction)
+    .await?;
+    if others.is_empty() {
+        return Ok(());
+    }
+    for statement in [
+        "insert into knowledge.analysis_user_states (tenant_ref, output_id, read_state)
+         select distinct tenant_ref, $1, 'read' from knowledge.analysis_user_states
+         where output_id = any($2) and read_state = 'read'
+         on conflict (tenant_ref, output_id) do update set read_state = 'read', updated_at = now()",
+        "update knowledge.analysis_user_states set read_state = 'unread', updated_at = now()
+         where output_id = any($2) and output_id <> $1 and read_state = 'read'",
+        // Of several equal highlights the shown output's own stays, or else the first.
+        "delete from knowledge.highlights h
+         where output_id = any($2) and exists (
+             select 1 from knowledge.highlights kept
+             where (kept.tenant_ref, kept.block_id, kept.start_offset, kept.end_offset, kept.style)
+                 = (h.tenant_ref, h.block_id, h.start_offset, h.end_offset, h.style)
+               and (kept.output_id = $1
+                    or kept.output_id = any($2) and kept.highlight_id < h.highlight_id))",
+        "update knowledge.highlights set output_id = $1 where output_id = any($2)",
+    ] {
+        sqlx::query(statement)
+            .bind(shown)
+            .bind(&others)
             .execute(&mut **transaction)
             .await?;
     }

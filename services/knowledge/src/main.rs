@@ -15,7 +15,7 @@ use ratatoskr_knowledge::{
 use ratatoskr_knowledge_service::{
     BusWorkers, HybridSearchRetriever, Lifecycle, Listener, Metrics, QuestionsApi, admin_router,
     api_router, capabilities_router, inference_limiter, library_router, model_usage_router,
-    questions_router, spawn_questions,
+    questions_router, reanalysis_router, spawn_questions,
 };
 use ratatoskr_service_runtime::{Readiness, Supervisor};
 use tokio_util::sync::CancellationToken;
@@ -99,6 +99,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             result_reader_secret: config.channel_recap.result_reader_service_secret.clone(),
             model_usage: ModelUsage::new(database.clone(), &config),
             questions: QuestionsApi::new(&database, wake),
+            ingests: config.ingest.enabled,
         },
         &shutdown,
         shutdown_timeout,
@@ -564,6 +565,8 @@ struct Planes {
     result_reader_secret: Option<ResultReaderSecret>,
     model_usage: ModelUsage,
     questions: QuestionsApi,
+    /// Whether this process makes the analyses of sources.
+    ingests: bool,
 }
 
 /// Serves both listeners until a signal begins the shutdown, then waits for both to
@@ -583,6 +586,7 @@ async fn serve_listeners(
         result_reader_secret,
         model_usage,
         questions,
+        ingests,
     } = planes;
     let operator = axum::serve(
         listeners.operator,
@@ -593,7 +597,8 @@ async fn serve_listeners(
     let api = axum::serve(
         listeners.api,
         api_router(database.clone(), metrics, retriever, result_reader_secret)
-            .merge(library_router(database, blobs))
+            .merge(library_router(database.clone(), blobs))
+            .merge(reanalysis_router(database, ingests))
             .merge(capabilities_router(&questions))
             .merge(model_usage_router(model_usage))
             .merge(questions_router(questions)),
