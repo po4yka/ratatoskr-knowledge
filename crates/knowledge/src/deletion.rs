@@ -127,6 +127,10 @@ pub struct DeletionCounts {
     /// Deleted `knowledge.questions` rows of a tenant, or the questions that a deleted source
     /// withdrew.
     pub questions: u64,
+    /// Deleted `knowledge.removed_sources` rows, the guards of what the user removed.
+    pub removed_sources: u64,
+    /// Deleted `knowledge.reanalysis_requests` rows, the repeats that the user asked for.
+    pub reanalysis_requests: u64,
     /// Deleted rows of the six `knowledge.channel_recap_*` tables.
     pub channel_recap_rows: u64,
     /// Deleted `knowledge.outbox` rows.
@@ -457,6 +461,8 @@ async fn run_child_first_deletion(
         budget_notices: inbox_state.budget_notices,
         deferred_deliveries: inbox_state.deferred_deliveries,
         waiting_sources: inbox_state.waiting_sources,
+        removed_sources: inbox_state.removed_sources,
+        reanalysis_requests: analysis.reanalysis_requests,
         outbox: inbox_state.outbox,
         questions,
         channel_recap_rows,
@@ -471,17 +477,25 @@ async fn run_child_first_deletion(
 
 /// Rows removed from the analysis tables themselves.
 struct AnalysisRowCounts {
+    reanalysis_requests: u64,
     analysis_attempts: u64,
     analysis_outputs: u64,
     analysis_runs: u64,
     source_refs: u64,
 }
 
-/// Deletes attempts, outputs, runs and finally the source revisions, in foreign-key order.
+/// Deletes the repeats, attempts, outputs, runs and finally the source revisions, in foreign-key order.
 async fn delete_analysis_rows(
     transaction: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     source_ref_ids: &[Uuid],
 ) -> Result<AnalysisRowCounts, DeletionError> {
+    let reanalysis_requests =
+        sqlx::query("delete from knowledge.reanalysis_requests where source_ref_id = any($1)")
+            .bind(source_ref_ids)
+            .execute(&mut **transaction)
+            .await
+            .map_err(DeletionError::Query)?
+            .rows_affected();
     let analysis_attempts = sqlx::query(
         "delete from knowledge.analysis_attempts
          where run_id in (
@@ -521,6 +535,7 @@ async fn delete_analysis_rows(
             .map_err(DeletionError::Query)?
             .rows_affected();
     Ok(AnalysisRowCounts {
+        reanalysis_requests,
         analysis_attempts,
         analysis_outputs,
         analysis_runs,

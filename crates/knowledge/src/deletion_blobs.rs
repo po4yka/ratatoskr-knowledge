@@ -17,8 +17,10 @@ use std::collections::HashSet;
 
 use uuid::Uuid;
 
+use ratatoskr_identifiers::BlobRef;
+
 use crate::blob_registry::blob_lock;
-use crate::{BlobStore, Database, DeletionError};
+use crate::{BlobStore, Database, DeletionError, PersistenceError};
 
 const KNOWLEDGE_OWNER: &str = "ratatoskr-knowledge";
 
@@ -136,6 +138,36 @@ pub async fn collect_pending_blobs(
         .into_iter()
         .map(|(digest, _)| digest)
         .collect())
+}
+
+/// Erases a stored blob whose row was refused or is gone, unless another row references it.
+///
+/// A drain that fails leaves the queue row, so the next deletion or start finishes it.
+///
+/// # Errors
+///
+/// Returns [`PersistenceError`] when the blob cannot be queued.
+pub(crate) async fn erase_unregistered(
+    database: &Database,
+    blobs: &BlobStore,
+    reference: &BlobRef,
+) -> Result<(), PersistenceError> {
+    sqlx::query(
+        "insert into knowledge.blob_erasure_queue (digest_hex, deletion_id) values ($1, $2)
+         on conflict (digest_hex) do nothing",
+    )
+    .bind(reference.digest.hex.as_str())
+    .bind(Uuid::now_v7())
+    .execute(database.pool())
+    .await
+    .map_err(PersistenceError::Query)?;
+    if drain_queue(database, blobs).await.is_err() {
+        tracing::warn!(
+            class = "blob_erasure",
+            "a queued blob waits for its erasure"
+        );
+    }
+    Ok(())
 }
 
 /// Drains the queue and reports which deletion queued each removed digest.

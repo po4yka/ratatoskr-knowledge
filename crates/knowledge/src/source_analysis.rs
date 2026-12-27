@@ -29,14 +29,25 @@ impl SourceFamily {
     /// The family that an analysis names as `name`.
     #[must_use]
     pub fn parse(name: &str) -> Option<Self> {
-        Some(match name {
-            "repository" => Self::Repository,
-            "social" => Self::Social,
-            "ai_archive_conversation" => Self::ArchiveConversation,
-            "ai_archive_project" => Self::ArchiveProject,
-            "note" => Self::Note,
-            _ => return None,
-        })
+        [
+            Self::Repository,
+            Self::Social,
+            Self::ArchiveConversation,
+            Self::ArchiveProject,
+            Self::Note,
+        ]
+        .into_iter()
+        .find(|family| family.as_str() == name)
+    }
+
+    const fn as_str(self) -> &'static str {
+        match self {
+            Self::Repository => "repository",
+            Self::Social => "social",
+            Self::ArchiveConversation => "ai_archive_conversation",
+            Self::ArchiveProject => "ai_archive_project",
+            Self::Note => "note",
+        }
     }
 
     const fn contract_version(self) -> &'static str {
@@ -77,8 +88,8 @@ pub struct SourceAnalysis {
 ///
 /// # Errors
 ///
-/// Returns [`AnalysisReadError::Waits`] when the source has no analysis to show and a delivery of
-/// it waits for a budget or an operator, [`AnalysisReadError::NotFound`] when there is neither, and
+/// Returns [`AnalysisReadError::Removed`] when the user removed the source from the library,
+/// [`AnalysisReadError::Waits`] when the source has no analysis to show and a delivery of it waits for a budget or an operator, [`AnalysisReadError::NotFound`] when there is neither, and
 /// [`AnalysisReadError::Persistence`] for a database failure.
 pub async fn read_source_analysis(
     database: &Database,
@@ -110,8 +121,12 @@ pub async fn read_source_analysis(
         });
     }
     let (deliveries, subject) = family.delivery();
-    let waits: bool = sqlx::query_scalar(
+    let (removed, waits): (bool, bool) = sqlx::query_as(
         "select exists (
+             select 1 from knowledge.removed_sources
+             where tenant_ref = $1 and source_id = $2 and family = $5
+               and brought_back_at is null),
+         exists (
              select 1 from knowledge.deferred_deliveries w
              left join knowledge.source_analysis_inbox i on i.event_id = w.event_id
              where w.tenant_ref = $1 and w.source_id = $2 and w.family = $3
@@ -121,10 +136,13 @@ pub async fn read_source_analysis(
     .bind(source_id.to_string())
     .bind(deliveries)
     .bind(subject)
+    .bind(family.as_str())
     .fetch_one(database.pool())
     .await
     .map_err(AnalysisReadError::Persistence)?;
-    Err(if waits {
+    Err(if removed {
+        AnalysisReadError::Removed
+    } else if waits {
         AnalysisReadError::Waits
     } else {
         AnalysisReadError::NotFound

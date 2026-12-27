@@ -12,6 +12,8 @@ removes what was derived. [Knowledge ingest](knowledge-ingest.md) describes the 
 - Only a fact with a greater event id becomes the current one, whatever archive it names. The import time does not
   decide ([order of revisions](knowledge-ingest.md#order-of-revisions)). A redelivery or an older revision creates no
   second analysis and no charge, and search never goes back to an older revision.
+- A conversation or project that the user [removed from the library](library-removal.md) stays out, whatever a later
+  import says, until the user brings it back. Such a fact leaves no receipt.
 
 ## Grounding
 

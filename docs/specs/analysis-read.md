@@ -22,6 +22,7 @@ How a caller reads one accepted analysis, and the exact document that this analy
 | 400 | `missing_tenant`, `invalid_analysis_id`, `invalid_parameters` | the request is wrong |
 | 400 | `invalid_family`, `invalid_source_id` | the request for a source is wrong |
 | 404 | `analysis_not_found` | the tenant has no such accepted analysis |
+| 404 | `source_removed` | the user removed the source from the library, and it [stays out](library-removal.md) |
 | 404 | `analysis_waits` | the source has no analysis to show, and one [waits](deferred-deliveries.md) |
 | 502 | `analysis_integrity` | the stored result breaks its contract, or cites a block that its document does not have |
 | 503 | `analysis_unavailable` | the database failed |

@@ -26,10 +26,11 @@ pub(crate) async fn insert_audit_row(
              channel_recap_rows_deleted, notes_files_deleted, notes_disconnections_deleted,
              capture_operations_deleted, budget_notices_deleted,
              deferred_deliveries_deleted, waiting_sources_deleted, questions_deleted,
+             removed_sources_deleted, reanalysis_requests_deleted,
              blob_digests_removed
          ) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16,
                    $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31,
-                   $32, $33, $34, $35, $36, 0)",
+                   $32, $33, $34, $35, $36, $37, $38, 0)",
     )
     .bind(deletion_id)
     .bind(scope.tenant_ref())
@@ -67,6 +68,8 @@ pub(crate) async fn insert_audit_row(
     .bind(i32_count(counts.deferred_deliveries)?)
     .bind(i32_count(counts.waiting_sources)?)
     .bind(i32_count(counts.questions)?)
+    .bind(i32_count(counts.removed_sources)?)
+    .bind(i32_count(counts.reanalysis_requests)?)
     .execute(&mut **transaction)
     .await
     .map_err(DeletionError::Query)?;

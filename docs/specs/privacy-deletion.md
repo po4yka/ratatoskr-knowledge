@@ -32,6 +32,8 @@ How Knowledge erases everything that it derived for a tenant, a source or an arc
 - A source or archive scope withdraws the [questions](library-questions.md#retention-and-deletion) whose model got a
   passage of a removed source: their statements, passages and raw responses go, and the text of the question stays. A
   tenant scope removes the questions. The audit row counts both as `questions_deleted`.
+- The [removal of an item from the library](library-removal.md) is a source deletion that also keeps later facts out.
+  Only a tenant deletion removes the rows of `removed_sources`.
 - Tags, collections, capture operations, budget notices and the [channel recap](channel-digest-recap-analysis.md) state go only with a tenant. The
   rows of all five recap tables are counted together as `channel_recap_rows`. The outbox rows of the recap facts
   are counted with the other outbox rows.
@@ -53,6 +55,7 @@ How Knowledge erases everything that it derived for a tenant, a source or an arc
 - After the commit a queued blob is removed only when no attempt, output, recap attempt or source still
   references it. A blob that another tenant shares stays readable.
 - Blobs that another service owns are never removed. The receipt lists their digests.
+- A raw response whose run was deleted during the call is queued too, and so is a snapshot whose source was refused.
 - A later deletion also collects what an interrupted one left in the queue, and reports it apart from its own
   removals.
 - Registering a reference and erasing a blob take the same per-digest lock. A registrar that finds the blob

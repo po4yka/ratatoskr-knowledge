@@ -11,6 +11,7 @@ use ratatoskr_social_contracts::SocialSourceSnapshot;
 use crate::archive_repair::{
     ArchiveFact, PreviousHead, apply_delivered_repairs, remove_earlier_revisions,
 };
+use crate::removed_sources::admits;
 use crate::social_removal::{capture_instant, removal_blocks};
 use crate::user_content::{give_to_shown, wait_after_archive};
 use crate::{Database, DeletionError, DeletionScope, PersistenceError, execute_deletion};
@@ -44,7 +45,8 @@ pub enum SourceInboxAdmission {
     AcceptedHistorical,
     /// The exact delivery was already claimed.
     Duplicate,
-    /// An authoritative tombstone is newer than this archive revision.
+    /// An authoritative tombstone is newer than this revision, or the user removed the source from the
+    /// library. Then nothing of the delivery is stored.
     Tombstoned,
 }
 
@@ -115,7 +117,19 @@ impl<'a> SourceInbox<'a> {
         subject: &str,
         snapshot: &SocialSourceSnapshot,
     ) -> Result<SourceInboxAdmission, SourceInboxError> {
+        self.accept_post(event_id, subject, snapshot, false).await
+    }
+
+    /// Claims a post. `sent` says that the user sent its link, which brings a removed post back.
+    pub(crate) async fn accept_post(
+        &self,
+        event_id: uuid::Uuid,
+        subject: &str,
+        snapshot: &SocialSourceSnapshot,
+        sent: bool,
+    ) -> Result<SourceInboxAdmission, SourceInboxError> {
         self.accept(Delivery {
+            sent: sent.then(|| capture_instant(event_id, snapshot.captured_at)),
             event_id,
             subject,
             family: "social",
@@ -170,6 +184,7 @@ impl<'a> SourceInbox<'a> {
             conversation: conversation.clone(),
         };
         self.accept(Delivery {
+            sent: None,
             event_id,
             subject,
             family: "ai_archive",
@@ -247,6 +262,7 @@ impl<'a> SourceInbox<'a> {
             .validate_project(project)
             .map_err(|_| SourceInboxError::InvalidArchiveFact)?;
         self.accept(Delivery {
+            sent: None,
             event_id,
             subject,
             family: "ai_archive",
@@ -312,6 +328,7 @@ impl<'a> SourceInbox<'a> {
             ),
         };
         let delivery = Delivery {
+            sent: None,
             event_id,
             subject,
             family: "ai_archive",
@@ -496,6 +513,17 @@ impl<'a> SourceInbox<'a> {
             .begin()
             .await
             .map_err(PersistenceError::Query)?;
+        if !admits(
+            &mut transaction,
+            &delivery.tenant_ref,
+            &delivery.source_id,
+            delivery.sent,
+        )
+        .await
+        .map_err(PersistenceError::Query)?
+        {
+            return Ok(SourceInboxAdmission::Tombstoned);
+        }
         let blocked = match delivery.family {
             "ai_archive" => tombstone_blocks(&mut transaction, &delivery).await?,
             "social" => {
@@ -765,6 +793,8 @@ impl SourceInbox<'_> {
 
 #[derive(Debug)]
 struct Delivery<'a> {
+    /// When the user sent the source, for a fact that the user asked for.
+    sent: Option<jiff::Timestamp>,
     event_id: uuid::Uuid,
     subject: &'a str,
     family: &'a str,

@@ -15,8 +15,8 @@ Every analysis family uses the same run, except the
 
 ## Run identity
 
-- A run is unique by tenant, source revision, analysis contract, prompt version, context builder version
-  and model policy.
+- A run is unique by tenant, source revision, analysis contract, prompt version, context builder version,
+  model policy and repeat number. The number is 0 for every run today.
 - The same request again returns the existing run. It creates no attempt and no second result.
 
 ## States

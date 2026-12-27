@@ -15,8 +15,8 @@ use crate::capture_operation::{
     AnalysisFailure, CaptureEnd, CaptureOperation, CaptureOperations, ReportCause,
 };
 use crate::{
-    BlobError, DeferredDeliveries, FamilyValidationError, LlmProvider, ProviderError,
-    SocialAnalysis, SourceInbox, SourceInboxAdmission, social_generation_request,
+    BlobError, DeferredDeliveries, FamilyValidationError, LlmProvider, PersistenceError,
+    ProviderError, SocialAnalysis, SourceInbox, SourceInboxAdmission, social_generation_request,
     validate_social_analysis,
 };
 
@@ -28,7 +28,9 @@ impl FamilyPipelineError {
     const fn post_failure(&self) -> AnalysisFailure {
         match self {
             Self::NoText => AnalysisFailure::PostWithoutText,
-            Self::Removed => AnalysisFailure::SourceRemoved,
+            Self::Removed | Self::Persistence(PersistenceError::SourceRemoved) => {
+                AnalysisFailure::SourceRemoved
+            }
             Self::Provider(ProviderError::Permanent) => AnalysisFailure::ProviderRefused,
             Self::Invalid | Self::Blob(BlobError::TooLarge) => AnalysisFailure::AnswerInvalid,
             _ => AnalysisFailure::Other,
@@ -76,6 +78,7 @@ impl<P: LlmProvider> FamilyPipeline<'_, P> {
             Err(
                 FamilyPipelineError::NoText
                 | FamilyPipelineError::Removed
+                | FamilyPipelineError::Persistence(PersistenceError::SourceRemoved)
                 | FamilyPipelineError::Cancelled,
             ) => Ok(None),
             outcome => outcome,
@@ -90,7 +93,12 @@ impl<P: LlmProvider> FamilyPipeline<'_, P> {
         let inbox = SourceInbox::new(self.database);
         let event_id = envelope.event_id.0;
         let admission = inbox
-            .accept_social(event_id, &envelope.event_type.to_wire(), delivered)
+            .accept_post(
+                event_id,
+                &envelope.event_type.to_wire(),
+                delivered,
+                self.operation.is_some(),
+            )
             .await?;
         // Nobody waits for an old revision. A repeated delivery can be one that waited in the
         // database while a newer capture came, so it still sees to the current revision.

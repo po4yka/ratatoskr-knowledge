@@ -27,6 +27,7 @@ pub(crate) struct InboxStateCounts {
     pub(crate) budget_notices: u64,
     pub(crate) deferred_deliveries: u64,
     pub(crate) waiting_sources: u64,
+    pub(crate) removed_sources: u64,
 }
 
 async fn delete_one(
@@ -146,6 +147,7 @@ async fn delete_tenant_state(
     let deferred_deliveries =
         delete_tenant_rows(transaction, "deferred_deliveries", tenant_ref).await?;
     let waiting_sources = delete_tenant_rows(transaction, "waiting_sources", tenant_ref).await?;
+    let removed_sources = delete_tenant_rows(transaction, "removed_sources", tenant_ref).await?;
     Ok(InboxStateCounts {
         source_analysis_inbox,
         source_analysis_heads,
@@ -160,6 +162,7 @@ async fn delete_tenant_state(
         budget_notices,
         deferred_deliveries,
         waiting_sources,
+        removed_sources,
     })
 }
 
@@ -335,7 +338,8 @@ pub(crate) async fn inbox_state_survivors(
                  + (select count(*) from knowledge.capture_operations where tenant_ref = $1)
                  + (select count(*) from knowledge.budget_notices where tenant_ref = $1)
                  + (select count(*) from knowledge.deferred_deliveries where tenant_ref = $1)
-                 + (select count(*) from knowledge.waiting_sources where tenant_ref = $1)",
+                 + (select count(*) from knowledge.waiting_sources where tenant_ref = $1)
+                 + (select count(*) from knowledge.removed_sources where tenant_ref = $1)",
             )
             .bind(tenant_ref)
             .fetch_one(pool)

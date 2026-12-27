@@ -52,6 +52,8 @@ async fn owned_schema_applies_twice_without_cross_schema_objects()
             "question_attempts",
             "question_passages",
             "questions",
+            "reanalysis_requests",
+            "removed_sources",
             "repository_analysis_requests",
             "search_documents",
             "search_projection_inputs",
@@ -611,6 +613,59 @@ async fn interrupted_recap_attempts_and_deletion_counts_exist()
         );
     }
 
+    database.cleanup().await?;
+    Ok(())
+}
+
+/// A repeated analysis is a run of its own beside the first one, a source has one open repeat, and a
+/// removed source has one row that names a family of the library.
+#[tokio::test]
+async fn a_source_has_numbered_runs_and_at_most_one_open_repeat()
+-> Result<(), Box<dyn std::error::Error>> {
+    let database = TestDatabase::create().await?;
+    let pool = database.database.pool();
+    sqlx::query(
+        "insert into knowledge.source_refs
+             (source_ref_id, tenant_ref, owner_context, source_document_id,
+              content_digest_algorithm, content_digest_hex, source_blob)
+         values ('018f0000-0000-7000-8000-000000000001', 'user:a', 'ratatoskr-extractor', 'd',
+                 'sha256', repeat('a', 64), '{}')",
+    )
+    .execute(pool)
+    .await?;
+    let run = "insert into knowledge.analysis_runs
+             (run_id, source_ref_id, contract_version, prompt_version, context_builder_version,
+              model_policy, repeat_number)
+         values (gen_random_uuid(), '018f0000-0000-7000-8000-000000000001', 'c', 'p', 'b', 'm', $1)";
+    for number in [0, 1] {
+        sqlx::query(run).bind(number).execute(pool).await?;
+    }
+    for refused in [1, -1] {
+        assert!(sqlx::query(run).bind(refused).execute(pool).await.is_err());
+    }
+
+    let repeat = "insert into knowledge.reanalysis_requests
+             (operation_id, tenant_ref, source_ref_id, run_id, correlation_id, ended_at)
+         select gen_random_uuid(), 'user:a', source_ref_id, run_id, 'operation:x',
+                case when $1 then now() end
+         from knowledge.analysis_runs where repeat_number = 1";
+    sqlx::query(repeat).bind(true).execute(pool).await?;
+    sqlx::query(repeat).bind(false).execute(pool).await?;
+    assert!(sqlx::query(repeat).bind(false).execute(pool).await.is_err());
+
+    let removed =
+        "insert into knowledge.removed_sources (tenant_ref, source_id, family, removed_at)
+         values ('user:a', '018f0000-0000-7000-8000-000000000002', $1, now())";
+    sqlx::query(removed).bind("note").execute(pool).await?;
+    for refused in ["note", "video"] {
+        assert!(
+            sqlx::query(removed)
+                .bind(refused)
+                .execute(pool)
+                .await
+                .is_err()
+        );
+    }
     database.cleanup().await?;
     Ok(())
 }

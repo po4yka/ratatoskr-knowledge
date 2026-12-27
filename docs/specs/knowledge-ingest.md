@@ -128,6 +128,9 @@ Tests: `services/knowledge/tests/ingest_bus/capture_operation.rs`,
 - A failure during a removal that can recover is redelivered without a limit. A repeat of an applied tombstone
   first finishes the pending blob erasure and is then acknowledged.
 
+- A fact about a source that the user [removed from the library](library-removal.md) is acknowledged and stores no
+  text. That document says for each family what brings the source back.
+
 Tests: `crates/knowledge/tests/social_removal.rs`, `services/knowledge/tests/ingest_bus/deletion_ack.rs`.
 
 ## How long a delivery is kept

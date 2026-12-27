@@ -335,3 +335,44 @@ async fn a_settlement_failure_on_the_fifth_delivery_is_redelivered_until_the_fai
     harness.database.cleanup().await?;
     Ok(())
 }
+
+/// The Catalog keeps a request open until it has an answer. So a request for a repository that the
+/// user removed from the library is answered at once, without a model call or a read of the README.
+#[tokio::test]
+async fn a_request_for_a_removed_repository_fails_for_good() -> TestResult {
+    let _serial = BROKER.lock().await;
+    let harness = Harness::start().await?;
+    let request = repository_request(OWNER, Some(README))?;
+    ratatoskr_knowledge::remove_from_library(
+        &harness.database.database,
+        &ratatoskr_knowledge::BlobStore::new(harness.blob_root(), 65_536),
+        &ratatoskr_knowledge::LibrarySource {
+            tenant_ref: OWNER,
+            family: ratatoskr_knowledge::LibraryFamily::Repository,
+            source_id: request.repository_id.to_string().parse()?,
+        },
+        ratatoskr_identifiers::WireTimestamp::now(),
+    )
+    .await?;
+    let stub = HttpStub::start(vec![(readme_path(), 200, README.to_vec())]).await?;
+    let config = publish_request(&harness, &stub).await?;
+    let worker = harness.spawn_with(
+        config,
+        routed(&[("repository_prompt_v1", REPOSITORY_ANALYSIS_PRESENT)]),
+    );
+    eventually("the refusal is published", || async {
+        Ok(harness.facts_on(FAILED_SUBJECT).await?.len() == 1)
+    })
+    .await?;
+    harness.settled(IngestFamily::Repository, 1).await?;
+    let failed = only_fact(&harness, FAILED_SUBJECT).await?;
+    let payload = failed.payload_as::<RepositoryAnalysisFailed>()?;
+    assert_eq!(payload.failure_code, AnalysisFailureCode::NotAuthorized);
+    assert!(!payload.retryable);
+    assert_eq!(stub.hits(&readme_path()), 0);
+    let stored = ["repository_analysis_requests", "source_refs"];
+    assert_eq!(harness.rows_in(&stored).await?, 0);
+    worker.stop().await?;
+    harness.database.cleanup().await?;
+    Ok(())
+}

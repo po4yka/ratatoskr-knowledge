@@ -16,6 +16,8 @@ How Knowledge analyses one normalized post of X, Threads or Instagram, and what 
   none that waits. Search and the [analysis of a source](analysis-read.md#the-analysis-of-a-source) keep the last text.
 - `operation_id` in the fact means that a user waits for the post. Knowledge ends that operation once, as [the operation
   of a capture](knowledge-ingest.md#the-operation-of-a-capture) says, also for a post without text or a removed one.
+- A post that the user [removed from the library](library-removal.md) returns only with an `operation_id`, so a
+  synchronization does not bring it back.
 
 ## Grounding
 

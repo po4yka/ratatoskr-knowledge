@@ -35,6 +35,9 @@ pub enum PersistenceError {
     /// A contract value could not be encoded for owned storage.
     #[error("a contract value could not be encoded")]
     Encode(#[source] serde_json::Error),
+    /// The user removed the source from the library.
+    #[error("the source was removed from the library")]
+    SourceRemoved,
     /// A Knowledge-owned blob a row would reference is missing and could not be stored again.
     #[error("the blob a row would reference is not available")]
     Blob(#[source] crate::BlobError),
@@ -61,6 +64,7 @@ impl PersistenceError {
             | Self::InvalidAnalysisIdentity
             | Self::AttemptBudgetExhausted
             | Self::ValueOverflow
+            | Self::SourceRemoved
             | Self::Encode(_) => true,
             Self::Blob(error) => error.is_permanent(),
             Self::Connect(_) | Self::Schema(_) | Self::Query(_) => false,

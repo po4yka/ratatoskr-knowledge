@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use uuid::Uuid;
 
+use crate::removed_sources::admits;
 use crate::{AnalysisWork, Database, PersistenceError};
 
 /// How long a waiting delivery may fail for another reason than a refusal before it is given up,
@@ -124,13 +125,32 @@ impl<'a> DeferredDeliveries<'a> {
     ///
     /// # Errors
     ///
-    /// Returns [`PersistenceError`] when the row cannot be written.
+    /// Returns [`PersistenceError::SourceRemoved`] when the user removed the source from the library
+    /// in the meantime, and another [`PersistenceError`] when the row cannot be written.
     pub async fn store(
         &self,
         delivery: &NewDeferredDelivery<'_>,
         reason: DeferReason,
         retry: Duration,
     ) -> Result<(), PersistenceError> {
+        let mut transaction = self
+            .database
+            .pool()
+            .begin()
+            .await
+            .map_err(PersistenceError::Query)?;
+        // The envelope has the whole text of the source.
+        if !admits(
+            &mut transaction,
+            delivery.tenant_ref,
+            delivery.source_id,
+            None,
+        )
+        .await
+        .map_err(PersistenceError::Query)?
+        {
+            return Err(PersistenceError::SourceRemoved);
+        }
         sqlx::query(
             "insert into knowledge.deferred_deliveries
                  (event_id, family, tenant_ref, source_id, archive_id, envelope, reason,
@@ -154,10 +174,10 @@ impl<'a> DeferredDeliveries<'a> {
         .bind(retry.as_secs_f64())
         .bind(delivery.operation_id)
         .bind(delivery.work.as_str())
-        .execute(self.database.pool())
+        .execute(&mut *transaction)
         .await
         .map_err(PersistenceError::Query)?;
-        Ok(())
+        transaction.commit().await.map_err(PersistenceError::Query)
     }
 
     /// Makes every delivery due that waits for `reason`: the process started, or the operator

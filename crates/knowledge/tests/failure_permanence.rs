@@ -61,6 +61,7 @@ fn a_storage_outage_recovers_and_an_unrepresentable_input_does_not() {
         PersistenceError::InvalidAnalysisIdentity,
         PersistenceError::AttemptBudgetExhausted,
         PersistenceError::ValueOverflow,
+        PersistenceError::SourceRemoved,
         PersistenceError::Encode(encode_error()),
         PersistenceError::Blob(BlobError::TooLarge),
     ] {
